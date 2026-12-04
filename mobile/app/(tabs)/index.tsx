@@ -700,9 +700,13 @@ export default function ExploreScreen() {
             Makazi <Text style={styles.brandAccent}>Go</Text>
           </Text>
         </Pressable>
-        <Link href="/agents" asChild>
-          <Pressable accessibilityRole="button" style={styles.headerNavButton}>
-            <Text style={styles.headerNavText}>Explore agents</Text>
+        <Link href="./settings" asChild>
+          <Pressable accessibilityRole="button" accessibilityLabel="Settings" style={styles.headerNavButton}>
+            <SymbolView
+              name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}
+              tintColor="#102b24"
+              size={21}
+            />
           </Pressable>
         </Link>
       </View>
@@ -1123,18 +1127,14 @@ const styles = StyleSheet.create({
     color: '#20c98b',
   },
   headerNavButton: {
+    width: 42,
     minHeight: 36,
+    alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 15,
     borderWidth: 1,
     borderColor: 'rgba(8,127,91,0.16)',
     borderRadius: 999,
     backgroundColor: 'rgba(255,255,255,0.72)',
-  },
-  headerNavText: {
-    color: '#102b24',
-    fontSize: 13,
-    fontWeight: '700',
   },
   listContent: {
     paddingBottom: 92,

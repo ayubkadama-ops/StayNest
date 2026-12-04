@@ -20,6 +20,8 @@ import { geocodeAddress } from './geocoding.js';
 import { notifyUser } from './notifications.js';
 import { sendBrandedEmail } from './email.js';
 import { getGa4Analytics } from './google-analytics.js';
+import { OAuth2Client } from 'google-auth-library';
+import { verifyGoogleIdToken } from './google-oauth.js';
 import { canAccessAdminFeature } from './admin-access.js';
 import { applySchemaMigrations } from './schema-migrations.js';
 import { buildDiscoveryPaginationSql, createDiscoveryPlan } from './discovery.js';
@@ -137,6 +139,7 @@ const identityDocumentUpload = multer({
 ]);
 const sessionStore = new MySqlSessionStore();
 const googleOAuthEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+const googleOAuthClient = new OAuth2Client();
 const googleCallbackUrl = process.env.GOOGLE_CALLBACK_URL
   || (process.env.NODE_ENV === 'production' ? `${process.env.APP_ORIGIN || 'https://staynest-np7j.onrender.com'}/api/auth/google/callback` : 'http://localhost:3000/api/auth/google/callback');
 const approvalContact = {
@@ -460,12 +463,17 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
     });
     if (!tokenResponse.ok) return redirectError('Google sign-in could not be completed.');
     const token = await tokenResponse.json();
-    if (!token.access_token) return redirectError('Google did not return a valid sign-in token.');
-    const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-      headers: { Authorization: `Bearer ${token.access_token}` }
-    });
-    if (!profileResponse.ok) return redirectError('Google profile information could not be verified.');
-    const profile = await profileResponse.json();
+    if (typeof token.id_token !== 'string') return redirectError('Google did not return an ID token.');
+    let profile;
+    try {
+      profile = await verifyGoogleIdToken(
+        googleOAuthClient,
+        token.id_token,
+        process.env.GOOGLE_CLIENT_ID
+      );
+    } catch {
+      return redirectError('Google ID token could not be verified.');
+    }
     const email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
     const googleId = typeof profile.sub === 'string' ? profile.sub.trim() : '';
     if (!googleId || !email || profile.email_verified !== true) return redirectError('Google must provide a verified email address.');

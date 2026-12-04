@@ -35,10 +35,9 @@ export default function TabLayout() {
           elevation: 12,
         },
         tabBarLabelStyle: {
-          fontSize: 8,
-          fontWeight: '700',
-          marginTop: -2,
+          display: 'none',
         },
+        tabBarShowLabel: false,
         tabBarItemStyle: {
           flex: 1,
           minWidth: 0,
@@ -64,39 +63,53 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="properties"
+        name="messages"
         options={{
-          title: 'PROPERTIES',
+          title: 'Messages',
           headerShown: false,
           tabBarIcon: ({ color }) => (
-            <SymbolView name={{ ios: 'building.2.fill', android: 'apartment', web: 'apartment' }} tintColor={color} size={19} />
+            <SymbolView name={{ ios: 'bubble.left.and.bubble.right.fill', android: 'chat', web: 'chat' }} tintColor={color} size={21} />
           ),
+          tabBarAccessibilityLabel: 'Messages',
+        }}
+      />
+      <Tabs.Screen
+        name="notifications"
+        options={{
+          title: 'Notifications',
+          headerShown: false,
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} tintColor={color} size={21} />
+          ),
+          tabBarAccessibilityLabel: 'Notifications',
         }}
       />
       <Tabs.Screen
         name="agents"
         options={{
-          title: 'AGENTS',
+          title: 'Agents',
           headerShown: false,
           tabBarIcon: ({ color }) => (
-            <SymbolView name={{ ios: 'person.2.fill', android: 'groups', web: 'groups' }} tintColor={color} size={19} />
+            <SymbolView name={{ ios: 'person.2.fill', android: 'groups', web: 'groups' }} tintColor={color} size={21} />
           ),
+          tabBarAccessibilityLabel: 'Agents',
         }}
       />
       <Tabs.Screen
         name="listings"
         options={{
-          title: 'LISTINGS',
+          title: 'Listings',
           headerShown: false,
           tabBarIcon: ({ color }) => (
-            <SymbolView name={{ ios: 'list.bullet.rectangle', android: 'view_list', web: 'view_list' }} tintColor={color} size={19} />
+            <SymbolView name={{ ios: 'list.bullet.rectangle', android: 'view_list', web: 'view_list' }} tintColor={color} size={21} />
           ),
+          tabBarAccessibilityLabel: 'Listings',
         }}
       />
       <Tabs.Screen
         name="account"
         options={{
-          title: 'ACCOUNT',
+          title: 'Account',
           headerShown: false,
           tabBarIcon: ({ color }) => (
             <SymbolView
@@ -109,16 +122,23 @@ export default function TabLayout() {
               size={22}
             />
           ),
+          tabBarAccessibilityLabel: 'Account',
         }}
       />
       <Tabs.Screen
         name="settings"
         options={{
-          title: 'SETTINGS',
+          title: 'Settings',
+          href: null,
           headerShown: false,
-          tabBarIcon: ({ color }) => (
-            <SymbolView name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }} tintColor={color} size={19} />
-          ),
+        }}
+      />
+      <Tabs.Screen
+        name="properties"
+        options={{
+          title: 'Properties',
+          href: null,
+          headerShown: false,
         }}
       />
       <Tabs.Screen
