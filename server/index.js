@@ -39,6 +39,7 @@ import { normalizeListingCategoryDetails, validateAdvertisingAuthorization } fro
 import { validateIdentityDocuments } from './identity-verification.js';
 import { securityHeaders } from './security-headers.js';
 import { resolveLegacyAiRoute } from './legacy-ai-route.js';
+import { isLoopbackDevelopmentOrigin } from './cors-origin.js';
 import {
   nextPropertyVerificationCheck,
   resetPropertyLocationChecks,
@@ -76,7 +77,6 @@ const configuredOrigins = new Set(
     .map(origin => typeof origin === 'string' ? origin.trim().replace(/\/$/, '') : '')
     .filter(Boolean)
 );
-const localOrigins = new Set(['http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:5173', 'http://127.0.0.1:5173']);
 app.set('trust proxy', trustProxy ? 1 : false);
 app.use((req, res, next) => {
   const requestId = req.get('x-request-id')?.match(/^[A-Za-z0-9._-]{8,100}$/)?.[0] || crypto.randomUUID();
@@ -92,7 +92,7 @@ app.use('/api', (_req, res, next) => {
 app.use((req, res, next) => {
   const requestOrigin = req.get('origin');
   const allowed = requestOrigin
-    && (configuredOrigins.has(requestOrigin) || (process.env.NODE_ENV !== 'production' && localOrigins.has(requestOrigin)));
+    && (configuredOrigins.has(requestOrigin) || (process.env.NODE_ENV !== 'production' && isLoopbackDevelopmentOrigin(requestOrigin)));
   if (allowed) {
     res.setHeader('Access-Control-Allow-Origin', requestOrigin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
