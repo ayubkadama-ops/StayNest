@@ -181,21 +181,65 @@ const safeMarkup=value=>{
 const setSafeMarkup=(element,markup)=>nativeInnerHTML.set.call(element,safeMarkup(markup));
 if(pageMain&&nativeInnerHTML)Object.defineProperty(pageMain,'innerHTML',{configurable:true,get:()=>nativeInnerHTML.get.call(pageMain),set:value=>setSafeMarkup(pageMain,value)});
 function closeModal(){modal.classList.remove('open');modal.querySelector('.modal')?.classList.remove('professional-workspace-modal');document.body.classList.remove('modal-open')}
-const identityRegistrationFields=`<fieldset class="identity-registration-fields" data-identity-fields hidden disabled><legend>Identity verification (required for owners and agents)</legend><p class="search-note">Submit your NIDA or passport for secure admin review. NIDA submissions need both sides; all submissions need a selfie holding the ID.</p><div class="form-grid"><label>ID type<select name="documentType" data-identity-required><option value="national_id">Tanzanian NIDA</option><option value="passport">Passport</option></select></label><label>ID number<input name="idNumber" maxlength="40" data-identity-required></label><label>Full name as shown on ID<input name="fullName" maxlength="160" data-identity-required></label><label>Date of birth<input name="dateOfBirth" type="date" data-identity-required></label><label>Front of ID (photo or PDF)<input name="document" type="file" accept="image/jpeg,image/png,application/pdf" data-identity-required></label><label data-back-document>Back of NIDA<input name="backDocument" type="file" accept="image/jpeg,image/png,application/pdf"></label><label>Selfie holding the ID<input name="selfie" type="file" accept="image/jpeg,image/png" data-identity-required></label><label class="check-row form-wide"><input name="consent" type="checkbox" value="true" data-identity-required> I consent to secure identity processing and admin review.</label></div></fieldset>`;
+const identityRegistrationFields=`<fieldset class="identity-registration-fields" data-identity-fields hidden disabled><legend>Identity verification (required for owners and agents)</legend><p class="search-note">Submit the front and back of your NIDA or passport and a selfie holding the same document. Files are submitted securely for admin review.</p><div class="form-grid"><label>ID type<select name="documentType" data-identity-required><option value="national_id">Tanzanian NIDA</option><option value="passport">Passport</option></select></label><label>ID number<input name="idNumber" maxlength="40" data-identity-required></label><label>Full name as shown on ID<input name="fullName" maxlength="160" data-identity-required></label><label>Date of birth<input name="dateOfBirth" type="date" data-identity-required></label><label><span data-front-document-label>Front of NIDA (photo or PDF)</span><input name="document" type="file" accept="image/jpeg,image/png,application/pdf"></label><label><span data-back-document-label>Back of NIDA (photo or PDF)</span><input name="backDocument" type="file" accept="image/jpeg,image/png,application/pdf"></label><label>Capture front with camera<input name="documentCamera" type="file" accept="image/jpeg,image/png" capture="environment"></label><label>Capture back with camera<input name="backDocumentCamera" type="file" accept="image/jpeg,image/png" capture="environment"></label><label><span data-selfie-label>Selfie holding the NIDA</span><input name="selfie" type="file" accept="image/jpeg,image/png"></label><label>Take selfie with camera<input name="selfieCamera" type="file" accept="image/jpeg,image/png" capture="user"></label><label class="check-row form-wide"><input name="consent" type="checkbox" value="true" data-identity-required> I consent to secure identity processing and admin review.</label></div></fieldset>`;
 function setupIdentityRegistrationFields(form){
   const fieldset=form.querySelector('[data-identity-fields]');
   if(!fieldset)return;
+  const documentType=form.elements.documentType;
+  const updateDocumentLabels=()=>{
+    const isPassport=documentType.value==='passport';
+    fieldset.querySelector('[data-front-document-label]').textContent=`Front of ${isPassport?'passport':'NIDA'} (photo or PDF)`;
+    fieldset.querySelector('[data-back-document-label]').textContent=`Back of ${isPassport?'passport':'NIDA'} (photo or PDF)`;
+    fieldset.querySelector('[data-selfie-label]').textContent=`Selfie holding the ${isPassport?'passport':'NIDA'}`;
+    form.elements.idNumber.maxLength=isPassport?40:20;
+    form.elements.idNumber.inputMode=isPassport?'text':'numeric';
+  };
   const update=()=>{
     const required=['agent','property_owner'].includes(form.elements.role?.value);
     fieldset.hidden=!required;
     fieldset.disabled=!required;
     fieldset.querySelectorAll('[data-identity-required]').forEach(field=>{field.required=required});
-    const backDocument=fieldset.querySelector('[name="backDocument"]');
-    backDocument.required=required&&form.elements.documentType.value==='national_id';
+    fieldset.querySelector('[name="backDocument"]').required=required;
   };
+  documentType?.addEventListener('change',()=>{
+    ['document','backDocument','selfie','documentCamera','backDocumentCamera','selfieCamera'].forEach(name=>{form.elements.namedItem(name).value=''});
+    form.elements.idNumber.value='';
+    updateDocumentLabels();
+    update();
+  });
   form.querySelectorAll('[name="role"]').forEach(role=>role.addEventListener('change',update));
-  form.elements.documentType?.addEventListener('change',update);
+  updateDocumentLabels();
   update();
+}
+function validateIdentityRegistration(form){
+  if(!['agent','property_owner'].includes(form.elements.role?.value))return {submission:new FormData(form)};
+  const documentType=form.elements.documentType.value;
+  const idNumber=form.elements.idNumber.value.trim();
+  const dateOfBirth=form.elements.dateOfBirth.value;
+  if(documentType==='national_id'){
+    if(!/^\d{20}$/.test(idNumber))return {error:'NIDA number must be 20 digits: YYYYMMDD followed by 12 digits.'};
+    const datePrefix=`${idNumber.slice(0,4)}-${idNumber.slice(4,6)}-${idNumber.slice(6,8)}`;
+    if(datePrefix!==dateOfBirth)return {error:'The date in the NIDA number must match the date of birth.'};
+  }
+  const fields=['document','backDocument','selfie'];
+  const files={};
+  for(const name of fields){
+    const upload=form.elements.namedItem(name);
+    const camera=form.elements.namedItem(`${name}Camera`);
+    const file=upload.files?.[0]||camera.files?.[0];
+    if(!file)return {error:`Add the ${name==='document'?'front':name==='backDocument'?'back':'selfie'} image or capture it with your camera.`};
+    if(file.size>8*1024*1024)return {error:'Each identity photo or document must be 8 MB or smaller.'};
+    const allowed=name==='selfie'?['image/jpeg','image/png']:['image/jpeg','image/png','application/pdf'];
+    if(!allowed.includes(file.type))return {error:'Identity documents must be JPG, PNG, or PDF. Selfies must be JPG or PNG.'};
+    files[name]=file;
+  }
+  const submission=new FormData(form);
+  fields.forEach(name=>{
+    submission.delete(`${name}Camera`);
+    submission.set(name,files[name],files[name].name);
+  });
+  submission.set('idNumber',idNumber);
+  return {submission};
 }
 function openModal(html){
   modal.querySelector('.modal')?.classList.remove('professional-workspace-modal');
@@ -1333,11 +1377,13 @@ function openGoogleSetupWithPassword() {
           form.elements.password.value !== form.elements.confirmPassword.value
         )
           throw new Error("Passwords do not match.");
+        const identity = validateIdentityRegistration(form);
+        if (identity.error) throw new Error(identity.error);
         const csrf = (await apiJson("/api/auth/csrf")).token;
         const result = await apiJson("/api/auth/google/complete", {
           method: "POST",
           headers: { "X-CSRF-Token": csrf },
-          body: new FormData(form),
+          body: identity.submission,
         });
         if (result.requiresLogin) {
           location.assign("/login/?googleSignup=1");
@@ -1382,11 +1428,13 @@ document.addEventListener('submit',async event=>{
   event.preventDefault();
   event.stopImmediatePropagation();
   const errorNode=form.querySelector('.form-error'),button=form.querySelector('[type="submit"]');
-  button.disabled=true;
   errorNode.textContent='';
+  const identity=validateIdentityRegistration(form);
+  if(identity.error){errorNode.textContent=identity.error;return}
+  button.disabled=true;
   try{
     const csrf=(await apiJson('/api/auth/csrf')).token;
-    const result=await apiJson('/api/auth/register',{method:'POST',headers:{'X-CSRF-Token':csrf},body:new FormData(form)});
+    const result=await apiJson('/api/auth/register',{method:'POST',headers:{'X-CSRF-Token':csrf},body:identity.submission});
     if(result.pendingApproval){showAgentApproval(result);return}
     auth('login',`Your account was created. Sign in using ${result.email} and your password.`);
     const loginForm=content.querySelector('[data-auth="login"]');

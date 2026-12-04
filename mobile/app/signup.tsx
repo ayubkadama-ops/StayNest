@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -9,7 +9,7 @@ import {
   Switch,
   TextInput,
 } from 'react-native';
-import { File } from 'expo-file-system';
+import { File as ExpoFile } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import { Link } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -30,7 +30,16 @@ type IdentityPhoto = { uri: string; name: string; file: Blob };
 
 const steps = ['Account type', 'Contact details', 'Secure your account'];
 
-function getIdentityPhoto(asset: ImagePicker.ImagePickerAsset): IdentityPhoto {
+function validateIdentityPhoto(file: Blob): void {
+  if (!['image/jpeg', 'image/png'].includes(file.type.toLowerCase())) {
+    throw new Error('Choose a JPG or PNG image. Other formats are not accepted for identity photos.');
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    throw new Error('Each identity photo must be 8 MB or smaller.');
+  }
+}
+
+async function getIdentityPhoto(asset: ImagePicker.ImagePickerAsset): Promise<IdentityPhoto> {
   const mimeType = asset.mimeType?.toLowerCase();
   const uriName = asset.fileName || asset.uri.split('/').pop()?.split('?')[0] || '';
   const extension = uriName.split('.').pop()?.toLowerCase();
@@ -49,7 +58,18 @@ function getIdentityPhoto(asset: ImagePicker.ImagePickerAsset): IdentityPhoto {
     || (filenameExtension === 'jpg' && uriName.toLowerCase().endsWith('.jpeg'))
     ? uriName
     : `identity-${Date.now()}.${filenameExtension}`;
-  return { uri: asset.uri, name, file: new File(asset.uri) };
+  const file = Platform.OS === 'web'
+    ? new globalThis.File(
+      [await fetch(asset.uri).then((response) => {
+        if (!response.ok) throw new Error('The selected identity photo could not be read.');
+        return response.blob();
+      })],
+      name,
+      { type: detectedMimeType },
+    )
+    : new ExpoFile(asset.uri);
+  validateIdentityPhoto(file);
+  return { uri: asset.uri, name, file };
 }
 
 export default function SignupScreen() {
@@ -81,7 +101,12 @@ export default function SignupScreen() {
     backDocument: null,
     selfie: null,
   });
+  const cameraPhotoUrls = useRef<string[]>([]);
   const needsIdentity = form.role === 'agent' || form.role === 'property_owner';
+
+  useEffect(() => () => {
+    cameraPhotoUrls.current.forEach((uri) => URL.revokeObjectURL(uri));
+  }, []);
 
   const updateText = (field: TextField, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -92,13 +117,22 @@ export default function SignupScreen() {
     const photo = identityPhotos[key];
     return (
       <View key={key} style={styles.photoSlot}>
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          onPress={() => void chooseIdentityPhoto(key)}
-          style={styles.photoPickerButton}>
-          <Text style={styles.photoPickerText}>{photo ? `Replace ${label.toLowerCase()}` : `Add ${label.toLowerCase()}`}</Text>
-        </Pressable>
+        <View style={styles.photoActions}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void chooseIdentityPhoto(key, 'library')}
+            style={styles.photoPickerButton}>
+            <Text style={styles.photoPickerText}>{photo ? `Replace ${label.toLowerCase()}` : `Upload ${label.toLowerCase()}`}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void chooseIdentityPhoto(key, 'camera')}
+            style={styles.photoPickerButton}>
+            <Text style={styles.photoPickerText}>Use camera</Text>
+          </Pressable>
+        </View>
         {photo ? (
           <View style={styles.photoPreview}>
             <Image accessibilityLabel={`${label} preview`} source={{ uri: photo.uri }} style={styles.photoThumbnail} />
@@ -153,6 +187,10 @@ export default function SignupScreen() {
         setError('Enter the ID number and full name exactly as shown on your document.');
         return false;
       }
+      if (documentType === 'national_id' && !/^\d{20}$/.test(idNumber.trim())) {
+        setError('NIDA number must be 20 digits: YYYYMMDD followed by 12 digits.');
+        return false;
+      }
       if (!/^[A-Z]{2}$/.test(documentCountry.trim().toUpperCase())) {
         setError('Enter the two-letter country code that issued your identity document.');
         return false;
@@ -163,11 +201,13 @@ export default function SignupScreen() {
         setError('Enter a valid date of birth in YYYY-MM-DD format.');
         return false;
       }
-      if (!identityPhotos.document || !identityPhotos.selfie
-        || (documentType === 'national_id' && !identityPhotos.backDocument)) {
-        setError(documentType === 'national_id'
-          ? 'Add the front and back of your NIDA and a selfie holding the ID.'
-          : 'Add your passport photo and a selfie holding the passport.');
+      if (documentType === 'national_id'
+        && `${idNumber.trim().slice(0, 4)}-${idNumber.trim().slice(4, 6)}-${idNumber.trim().slice(6, 8)}` !== dateOfBirth) {
+        setError('The date in the NIDA number must match the date of birth.');
+        return false;
+      }
+      if (!identityPhotos.document || !identityPhotos.backDocument || !identityPhotos.selfie) {
+        setError(`Add the front and back of your ${documentType === 'national_id' ? 'NIDA' : 'passport'} and a selfie holding it.`);
         return false;
       }
       if (!identityConsent) {
@@ -184,14 +224,37 @@ export default function SignupScreen() {
     setStep((current) => Math.min(current + 1, steps.length - 1));
   };
 
-  const chooseIdentityPhoto = async (key: IdentityPhotoKey) => {
+  const chooseIdentityPhoto = async (key: IdentityPhotoKey, source: 'library' | 'camera') => {
     setError(null);
+    if (Platform.OS === 'web' && source === 'camera') {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/jpeg,image/png';
+      input.setAttribute('capture', key === 'selfie' ? 'user' : 'environment');
+      input.onchange = () => {
+        const selected = input.files?.[0];
+        if (!selected) return;
+        try {
+          validateIdentityPhoto(selected);
+          const uri = URL.createObjectURL(selected);
+          cameraPhotoUrls.current.push(uri);
+          setIdentityPhotos((current) => ({
+            ...current,
+            [key]: { uri, name: selected.name, file: selected },
+          }));
+        } catch (cameraError: unknown) {
+          setError(cameraError instanceof Error ? cameraError.message : 'The camera photo could not be selected.');
+        }
+      };
+      input.click();
+      return;
+    }
     try {
       let pickerResult: ImagePicker.ImagePickerResult;
-      if (key === 'selfie' && Platform.OS !== 'web') {
+      if (source === 'camera' && Platform.OS !== 'web') {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) {
-          setError('Allow camera access to take a selfie holding your ID.');
+          setError('Allow camera access to photograph your identity document.');
           return;
         }
         pickerResult = await ImagePicker.launchCameraAsync({
@@ -200,10 +263,12 @@ export default function SignupScreen() {
           quality: 0.9,
         });
       } else {
-        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permission.granted) {
-          setError('Allow photo-library access to select your identity document image.');
-          return;
+        if (Platform.OS !== 'web') {
+          const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (!permission.granted) {
+            setError('Allow photo-library access to select your identity document image.');
+            return;
+          }
         }
         pickerResult = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
@@ -212,7 +277,7 @@ export default function SignupScreen() {
         });
       }
       if (!pickerResult.canceled && pickerResult.assets[0]) {
-        const photo = getIdentityPhoto(pickerResult.assets[0]);
+        const photo = await getIdentityPhoto(pickerResult.assets[0]);
         setIdentityPhotos((current) => ({ ...current, [key]: photo }));
       }
     } catch (pickerError: unknown) {
@@ -231,8 +296,8 @@ export default function SignupScreen() {
         const document = identityPhotos.document;
         const backDocument = identityPhotos.backDocument;
         const selfie = identityPhotos.selfie;
-        if (!document || !selfie || (documentType === 'national_id' && !backDocument)) {
-          setError('Add all required identity photos before creating your account.');
+        if (!document || !backDocument || !selfie) {
+          setError('Add the front and back of your identity document and a selfie before creating your account.');
           return;
         }
         identityDocuments = {
@@ -243,12 +308,8 @@ export default function SignupScreen() {
           dateOfBirth,
           document: document.file,
           documentFilename: document.name,
-          ...(documentType === 'national_id' && backDocument
-            ? {
-              backDocument: backDocument.file,
-              backDocumentFilename: backDocument.name,
-            }
-            : {}),
+          backDocument: backDocument.file,
+          backDocumentFilename: backDocument.name,
           selfie: selfie.file,
           selfieFilename: selfie.name,
         };
@@ -507,7 +568,7 @@ export default function SignupScreen() {
                   <View style={styles.identitySection}>
                     <Text style={styles.identityTitle}>Identity verification</Text>
                     <Text style={styles.identityHint}>
-                      Upload a clear ID image and a selfie holding the same ID. Files are submitted securely for manual review.
+                      Upload or photograph both sides of your NIDA or passport, then add a selfie holding the same document. Files are submitted securely for manual review.
                     </Text>
                     <View style={styles.documentTypeRow}>
                       {([
@@ -518,7 +579,12 @@ export default function SignupScreen() {
                           accessibilityRole="radio"
                           accessibilityState={{ checked: documentType === value }}
                           key={value}
-                          onPress={() => setDocumentType(value)}
+                          onPress={() => {
+                            setDocumentType(value);
+                            setIdNumber('');
+                            setIdentityPhotos({ document: null, backDocument: null, selfie: null });
+                            setError(null);
+                          }}
                           style={[styles.documentTypeButton, documentType === value && styles.documentTypeButtonSelected]}>
                           <Text style={[styles.documentTypeText, documentType === value && styles.documentTypeTextSelected]}>
                             {label}
@@ -531,8 +597,12 @@ export default function SignupScreen() {
                       accessibilityLabel="ID number"
                       autoCapitalize="characters"
                       autoCorrect={false}
-                      maxLength={40}
-                      onChangeText={(value) => { setIdNumber(value); setError(null); }}
+                      keyboardType={documentType === 'national_id' ? 'number-pad' : 'default'}
+                      maxLength={documentType === 'national_id' ? 20 : 40}
+                      onChangeText={(value) => {
+                        setIdNumber(documentType === 'national_id' ? value.replace(/\D/g, '').slice(0, 20) : value);
+                        setError(null);
+                      }}
                       placeholder={documentType === 'national_id' ? 'NIDA number' : 'Passport number'}
                       placeholderTextColor="#52655a"
                       style={styles.input}
@@ -577,11 +647,9 @@ export default function SignupScreen() {
                         />
                       </View>
                     </View>
-                    {renderPhotoPicker('document', 'Front of ID')}
-                    {documentType === 'national_id'
-                      ? renderPhotoPicker('backDocument', 'Back of NIDA')
-                      : null}
-                    {renderPhotoPicker('selfie', Platform.OS === 'web' ? 'Selfie holding your ID' : 'Take selfie holding your ID')}
+                    {renderPhotoPicker('document', `Front of ${documentType === 'national_id' ? 'NIDA' : 'passport'}`)}
+                    {renderPhotoPicker('backDocument', `Back of ${documentType === 'national_id' ? 'NIDA' : 'passport'}`)}
+                    {renderPhotoPicker('selfie', `selfie holding your ${documentType === 'national_id' ? 'NIDA' : 'passport'}`)}
                     <View style={styles.consentRow}>
                       <Switch
                         accessibilityLabel="Consent to secure identity review"
@@ -839,6 +907,11 @@ const styles = StyleSheet.create({
   },
   photoSlot: {
     marginTop: 12,
+  },
+  photoActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   photoPickerButton: {
     minHeight: 44,

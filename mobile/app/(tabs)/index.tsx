@@ -165,6 +165,9 @@ export default function ExploreScreen() {
     setTypePickerOpen(false);
     scrollToResults();
   };
+  const openCategoryPage = (propertyType: string) => {
+    router.push(`./category/${propertyType}`);
+  };
   const refreshListings = () => {
     setRefreshing(true);
     setRefreshKey((key) => key + 1);
@@ -263,7 +266,7 @@ export default function ExploreScreen() {
             <Pressable
               accessibilityRole="button"
               key={category.value}
-              onPress={() => chooseCategory(category.value)}
+              onPress={() => openCategoryPage(category.value)}
               style={({ pressed }) => [styles.quickNavItem, pressed && styles.pressed]}>
               <CategorySymbol propertyType={category.value} />
               <Text style={styles.quickNavText}>{category.label}</Text>
@@ -627,7 +630,7 @@ export default function ExploreScreen() {
             <Pressable
               accessibilityRole="button"
               key={category.value}
-              onPress={() => chooseCategory(category.value)}
+              onPress={() => openCategoryPage(category.value)}
               style={({ pressed }) => [styles.categoryCard, pressed && styles.cardPressed]}>
               <Image source={category.image} resizeMode="cover" style={styles.categoryImage} />
               <View pointerEvents="none" style={styles.categoryShade} />
@@ -1386,7 +1389,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.68)',
-    borderRadius: 20,
+    borderRadius: 24,
     backgroundColor: 'rgba(10,52,41,0.78)',
     shadowColor: '#06372b',
     shadowOpacity: 0.12,
@@ -1411,17 +1414,29 @@ const styles = StyleSheet.create({
     right: 10,
     bottom: 10,
     left: 10,
-    gap: 2,
+    alignItems: 'flex-start',
+    gap: 7,
   },
   categoryTitle: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '700',
+    overflow: 'hidden',
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.97)',
+    color: '#0b2c21',
+    fontSize: 13,
+    fontWeight: '800',
   },
   categoryCaption: {
-    color: '#e1eee8',
-    fontSize: 10,
+    overflow: 'hidden',
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: 'rgba(3,31,23,0.93)',
+    color: '#ffffff',
+    fontSize: 11,
     lineHeight: 14,
+    fontWeight: '700',
   },
   contentSection: {
     paddingHorizontal: 16,

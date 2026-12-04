@@ -15,6 +15,19 @@ export function validateIdentitySubmission(body) {
   if (!idNumber || idNumber.length > 40) return { error: 'Enter a valid ID number' };
   if (!fullName || fullName.length > 160) return { error: 'Enter the full name shown on the ID' };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) return { error: 'Enter the date of birth shown on the ID' };
+  const parsedDateOfBirth = new Date(`${dateOfBirth}T00:00:00Z`);
+  if (Number.isNaN(parsedDateOfBirth.getTime())
+    || parsedDateOfBirth.toISOString().slice(0, 10) !== dateOfBirth
+    || parsedDateOfBirth.getTime() > Date.now()) {
+    return { error: 'Enter a valid date of birth shown on the ID' };
+  }
+  if (documentType === 'national_id') {
+    if (!/^\d{20}$/.test(idNumber)) {
+      return { error: 'NIDA number must be 20 digits: YYYYMMDD followed by 12 digits' };
+    }
+    const nidaDate = `${idNumber.slice(0, 4)}-${idNumber.slice(4, 6)}-${idNumber.slice(6, 8)}`;
+    if (nidaDate !== dateOfBirth) return { error: 'The date in the NIDA number must match the date of birth' };
+  }
   if (body?.consent !== 'true' && body?.consent !== true) return { error: 'Consent is required to process identity documents' };
   return { value: { documentType, idNumber, fullName, dateOfBirth } };
 }
@@ -24,8 +37,12 @@ export function validateIdentityDocuments(body, files) {
   const backDocument = files?.backDocument?.[0];
   const selfie = files?.selfie?.[0];
   if (!document || !selfie) return { error: 'Add the ID document and a selfie holding the ID' };
-  if (body?.documentType === 'national_id' && !backDocument) {
-    return { error: 'Add the back of the NIDA document' };
+  if (!backDocument) {
+    return {
+      error: body?.documentType === 'passport'
+        ? 'Add the back of the passport document'
+        : 'Add the back of the NIDA document'
+    };
   }
   const submission = validateIdentitySubmission(body);
   if (submission.error) return submission;

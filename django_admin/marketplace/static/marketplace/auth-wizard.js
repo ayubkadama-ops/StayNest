@@ -94,12 +94,13 @@ if(signupForm){
   let currentStep=0;
   const identityFields=signupForm.querySelector('[data-identity-fields]');
   const documentType=signupForm.elements.documentType;
-  const syncRole=()=>{const role=signupForm.elements.role.value,agent=role==='agent',requiresIdentity=agent||role==='property_owner';agentFields.forEach(field=>{field.hidden=!agent});if(identityFields){identityFields.hidden=!requiresIdentity;identityFields.disabled=!requiresIdentity;identityFields.querySelectorAll('[data-identity-required]').forEach(field=>{field.required=requiresIdentity});signupForm.elements.backDocument.required=requiresIdentity&&documentType.value==='national_id'}};
+  const syncRole=()=>{const role=signupForm.elements.role.value,agent=role==='agent',requiresIdentity=agent||role==='property_owner';agentFields.forEach(field=>{field.hidden=!agent});if(identityFields){identityFields.hidden=!requiresIdentity;identityFields.disabled=!requiresIdentity;identityFields.querySelectorAll('[data-identity-required]').forEach(field=>{field.required=requiresIdentity});signupForm.elements.backDocument.required=requiresIdentity;const passport=documentType.value==='passport';identityFields.querySelector('[data-front-document-label]').textContent=`Front of ${passport?'passport':'NIDA'} (photo or PDF)`;identityFields.querySelector('[data-back-document-label]').textContent=`Back of ${passport?'passport':'NIDA'} (photo or PDF)`;identityFields.querySelector('[data-selfie-label]').textContent=`Selfie holding the ${passport?'passport':'NIDA'}`;signupForm.elements.idNumber.maxLength=passport?40:20;signupForm.elements.idNumber.inputMode=passport?'text':'numeric'}};
+  const identityError=()=>{if(!['agent','property_owner'].includes(signupForm.elements.role.value))return null;const isNida=documentType.value==='national_id',idNumber=signupForm.elements.idNumber.value.trim(),dateOfBirth=signupForm.elements.dateOfBirth.value;if(isNida){if(!/^\d{20}$/.test(idNumber))return 'NIDA number must be 20 digits: YYYYMMDD followed by 12 digits.';const datePrefix=`${idNumber.slice(0,4)}-${idNumber.slice(4,6)}-${idNumber.slice(6,8)}`;if(datePrefix!==dateOfBirth)return 'The date in the NIDA number must match the date of birth.'}for(const [name,label] of [['document','front'],['backDocument','back'],['selfie','selfie']]){const file=signupForm.elements[name].files[0]||signupForm.elements[`${name}Camera`].files[0];if(!file)return `Add the ${label} image or capture it with your camera.`;if(file.size>8*1024*1024)return 'Each identity photo or document must be 8 MB or smaller.';if(name==='selfie'?!['image/jpeg','image/png'].includes(file.type):!['image/jpeg','image/png','application/pdf'].includes(file.type))return 'Identity documents must be JPG, PNG, or PDF. Selfies must be JPG or PNG.'}return null};
   const showStep=index=>{currentStep=index;steps.forEach((step,stepIndex)=>{step.hidden=stepIndex!==index});progress.style.width=`${((index+1)/steps.length)*100}%`;stepLabel.textContent=`Step ${index+1} of ${steps.length} · ${stepNames[index]}`;steps[index].querySelector('input:not([type="hidden"]),select,textarea')?.focus()};
   const validateStep=index=>{for(const field of steps[index].querySelectorAll('input,select,textarea')){if(field.type==='radio'){if(!signupForm.querySelector(`[name="${field.name}"]:checked`))return false;continue}if(field.required&&!field.reportValidity())return false}return true};
   roleInputs.forEach(input=>input.addEventListener('change',syncRole));
-  documentType?.addEventListener('change',syncRole);
-  signupForm.querySelectorAll('[data-signup-next]').forEach(button=>button.addEventListener('click',()=>{if(!validateStep(currentStep))return;if(currentStep===0)syncRole();if(currentStep<steps.length-1)showStep(currentStep+1)}));
+  documentType?.addEventListener('change',()=>{for(const name of ['document','backDocument','selfie','documentCamera','backDocumentCamera','selfieCamera'])signupForm.elements[name].value='';signupForm.elements.idNumber.value='';syncRole()});
+  signupForm.querySelectorAll('[data-signup-next]').forEach(button=>button.addEventListener('click',()=>{if(!validateStep(currentStep))return;if(currentStep===1){const error=identityError();if(error){messages[0].textContent=error;return}}if(currentStep===0)syncRole();if(currentStep<steps.length-1)showStep(currentStep+1)}));
   signupForm.querySelectorAll('[data-signup-back]').forEach(button=>button.addEventListener('click',()=>showStep(Math.max(0,currentStep-1))));
   signupForm.addEventListener('input',()=>{
     const summary=document.querySelector('[data-signup-summary]');
@@ -116,12 +117,14 @@ if(signupForm){
     data.rememberMe=signupForm.elements.rememberMe.checked;
     if(data.password!==data.confirmPassword){messages[currentStep].textContent='Passwords do not match.';return}
     if(data.password.length<12){messages[currentStep].textContent='Use a password with at least 12 characters.';return}
+    const identityFailure=identityError();if(identityFailure){messages[0].textContent=identityFailure;showStep(1);return}
     delete data.confirmPassword;
     const submit=signupForm.querySelector('[type="submit"]');
     submit.disabled=true;
     try{
       const submission=new FormData(signupForm);
       submission.delete('confirmPassword');
+      for(const name of ['document','backDocument','selfie']){const camera=signupForm.elements[`${name}Camera`].files[0],upload=signupForm.elements[name].files[0];submission.delete(`${name}Camera`);if(camera&&!upload)submission.set(name,camera,camera.name)}
       const result=await authRequest('/api/auth/register',{method:'POST',headers:{'X-CSRF-Token':await authCsrf()},body:submission});
       if(result.pendingApproval){signupForm.parentElement.innerHTML='<div class="signup-success"><p class="eyebrow">Application received</p><h2>Your agent profile is under review.</h2><p>Your NIDA or passport documents are in the admin identity-check queue. Your agent account also needs administrator approval.</p><a class="button primary" href="/login/">Continue to sign in</a></div>';return}
       location.assign(data.next||'/account/dashboard/');

@@ -8,7 +8,7 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link, Stack } from 'expo-router';
+import { Link } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -61,7 +61,6 @@ export default function AgentsScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
-      <Stack.Screen options={{ title: 'Explore agents', headerShown: true }} />
       <StatusBar style="dark" />
       <View style={styles.searchWrap}>
         <TextInput

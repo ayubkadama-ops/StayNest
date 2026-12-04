@@ -596,8 +596,8 @@ export type RegistrationIdentityDocuments = {
   dateOfBirth: string;
   document: Blob;
   documentFilename: string;
-  backDocument?: Blob;
-  backDocumentFilename?: string;
+  backDocument: Blob;
+  backDocumentFilename: string;
   selfie: Blob;
   selfieFilename: string;
 };
@@ -1823,6 +1823,9 @@ export async function registerAccount(
   if (identityRequired && !identityDocuments) {
     throw new Error('Add your identity document and selfie before creating this account.');
   }
+  if (identityDocuments && (!identityDocuments.document || !identityDocuments.backDocument || !identityDocuments.selfie)) {
+    throw new Error('Add the front and back of your identity document and a selfie before creating this account.');
+  }
 
   const accountDetails = {
     ...input,
@@ -1847,9 +1850,7 @@ export async function registerAccount(
     form.append('dateOfBirth', identityDocuments.dateOfBirth.trim());
     form.append('consent', 'true');
     form.append('document', identityDocuments.document, identityDocuments.documentFilename);
-    if (identityDocuments.backDocument && identityDocuments.backDocumentFilename) {
-      form.append('backDocument', identityDocuments.backDocument, identityDocuments.backDocumentFilename);
-    }
+    form.append('backDocument', identityDocuments.backDocument, identityDocuments.backDocumentFilename);
     form.append('selfie', identityDocuments.selfie, identityDocuments.selfieFilename);
 
     const response = await fetch(apiUrl('/api/auth/register'), {

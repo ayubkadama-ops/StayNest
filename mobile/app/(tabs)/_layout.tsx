@@ -4,11 +4,9 @@ import { Tabs } from 'expo-router';
 import Colors from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
 import { useClientOnlyValue } from '@/components/useClientOnlyValue';
-import { useAuth } from '@/components/AuthProvider';
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
-  const { user } = useAuth();
 
   return (
     <Tabs
@@ -24,8 +22,9 @@ export default function TabLayout() {
           height: 68,
           paddingTop: 8,
           paddingBottom: 8,
+          paddingHorizontal: 2,
           borderTopWidth: 0,
-          borderRadius: 24,
+          borderRadius: 22,
           backgroundColor: 'rgba(255, 255, 255, 0.94)',
           borderWidth: 1,
           borderColor: 'rgba(255, 255, 255, 0.78)',
@@ -36,14 +35,20 @@ export default function TabLayout() {
           elevation: 12,
         },
         tabBarLabelStyle: {
-          fontSize: 11,
+          fontSize: 8,
           fontWeight: '700',
+          marginTop: -2,
+        },
+        tabBarItemStyle: {
+          flex: 1,
+          minWidth: 0,
+          paddingHorizontal: 0,
         },
       }}>
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Explore',
+          title: 'HOME',
           headerShown: false,
           tabBarIcon: ({ color }) => (
             <SymbolView
@@ -59,9 +64,40 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="properties"
+        options={{
+          title: 'PROPERTIES',
+          headerShown: false,
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={{ ios: 'building.2.fill', android: 'apartment', web: 'apartment' }} tintColor={color} size={19} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="agents"
+        options={{
+          title: 'AGENTS',
+          headerShown: false,
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={{ ios: 'person.2.fill', android: 'groups', web: 'groups' }} tintColor={color} size={19} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="listings"
+        options={{
+          title: 'LISTINGS',
+          headerShown: false,
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={{ ios: 'list.bullet.rectangle', android: 'view_list', web: 'view_list' }} tintColor={color} size={19} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="account"
         options={{
-          title: 'Account',
+          title: 'ACCOUNT',
+          headerShown: false,
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{
@@ -76,11 +112,21 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="settings"
+        options={{
+          title: 'SETTINGS',
+          headerShown: false,
+          tabBarIcon: ({ color }) => (
+            <SymbolView name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }} tintColor={color} size={19} />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="agent"
         options={{
           title: 'Workspace',
           headerShown: false,
-          href: user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role)) ? '/(tabs)/agent' : null,
+          href: null,
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{
@@ -98,7 +144,7 @@ export default function TabLayout() {
         name="admin"
         options={{
           title: 'Admin',
-          href: user?.roles.includes('administrator') ? '/(tabs)/admin' : null,
+          href: null,
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{
