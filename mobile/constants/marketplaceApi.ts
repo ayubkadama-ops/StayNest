@@ -363,6 +363,7 @@ export type TenantProfile = {
   city: string | null;
   bio: string | null;
   avatarUrl: string | null;
+  wishlist: TenantWishlistItem[];
   following: {
     id: number;
     firstName: string;
@@ -372,6 +373,16 @@ export type TenantProfile = {
     followers: number;
     badgeLabel: string | null;
   }[];
+};
+
+export type TenantWishlistItem = {
+  id: number;
+  title: string;
+  city: string | null;
+  currency: string | null;
+  nightlyPrice: number | null;
+  monthlyPrice: number | null;
+  coverUrl: string | null;
 };
 
 export type TenantProfileInput = Pick<TenantProfile, 'firstName' | 'lastName' | 'phone' | 'city' | 'bio'>;
@@ -1062,7 +1073,10 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
 
 export async function getTenantProfile(): Promise<TenantProfile> {
   const payload = await getJson('/api/tenant/profile');
-  if (!isRecord(payload) || !isRecord(payload.profile) || !Array.isArray(payload.following)) {
+  if (!isRecord(payload)
+    || !isRecord(payload.profile)
+    || !Array.isArray(payload.following)
+    || !Array.isArray(payload.wishlist)) {
     throw new Error('The server returned an invalid tenant profile response.');
   }
   const profile = payload.profile;
@@ -1077,6 +1091,18 @@ export async function getTenantProfile(): Promise<TenantProfile> {
     city: nullableString(profile.city, 'profile city'),
     bio: nullableString(profile.bio, 'profile bio'),
     avatarUrl: nullableString(profile.avatarUrl, 'profile photo'),
+    wishlist: payload.wishlist.map((value) => {
+      if (!isRecord(value)) throw new Error('The server returned an invalid saved property.');
+      return {
+        id: requiredId(value.id),
+        title: nullableString(value.title, 'saved property title') ?? 'Saved property',
+        city: nullableString(value.city, 'saved property city'),
+        currency: nullableString(value.currency, 'saved property currency'),
+        nightlyPrice: nullableNumber(value.nightlyPrice, 'saved property nightly price'),
+        monthlyPrice: nullableNumber(value.monthlyPrice, 'saved property monthly price'),
+        coverUrl: nullableString(value.coverUrl, 'saved property cover image'),
+      };
+    }),
     following: payload.following.map((value) => {
       if (!isRecord(value)) throw new Error('The server returned an invalid followed agent.');
       return {
@@ -1092,7 +1118,7 @@ export async function getTenantProfile(): Promise<TenantProfile> {
   };
 }
 
-export async function updateTenantProfile(input: TenantProfileInput): Promise<Omit<TenantProfile, 'id' | 'email' | 'avatarUrl' | 'following'>> {
+export async function updateTenantProfile(input: TenantProfileInput): Promise<Omit<TenantProfile, 'id' | 'email' | 'avatarUrl' | 'wishlist' | 'following'>> {
   const firstName = input.firstName.trim();
   const lastName = input.lastName.trim();
   const phone = input.phone?.trim() ?? '';
@@ -1104,8 +1130,8 @@ export async function updateTenantProfile(input: TenantProfileInput): Promise<Om
   if (phone && !/^\+?[0-9][0-9\s().-]{6,24}$/.test(phone)) {
     throw new Error('Enter a valid phone number.');
   }
-  if (city.length > 80 || bio.length > 5000) {
-    throw new Error('City must be 80 characters or fewer and your bio must be 5,000 characters or fewer.');
+  if (city.length > 100 || bio.length > 5000) {
+    throw new Error('City must be 100 characters or fewer and your bio must be 5,000 characters or fewer.');
   }
   const payload = await patchJson('/api/tenant/profile', { firstName, lastName, phone, city, bio });
   if (!isRecord(payload) || payload.ok !== true || !isRecord(payload.profile)) {
