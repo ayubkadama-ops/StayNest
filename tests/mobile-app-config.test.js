@@ -85,12 +85,12 @@ test('API configuration rejects non-origin paths and embedded credentials', () =
   }), /must be an HTTP\(S\) origin/);
 });
 
-test('profile photo selection requests photo-library access without camera or microphone access', () => {
+test('identity photos request camera and photo-library access without microphone access', () => {
   const imagePickerPlugin = baseConfig.plugins.find(
     plugin => Array.isArray(plugin) && plugin[0] === 'expo-image-picker',
   );
   assert.ok(imagePickerPlugin);
-  assert.match(imagePickerPlugin[1].photosPermission, /profile picture/);
-  assert.equal(imagePickerPlugin[1].cameraPermission, false);
+  assert.match(imagePickerPlugin[1].photosPermission, /identity document and profile pictures/);
+  assert.match(imagePickerPlugin[1].cameraPermission, /selfie holding your identity document/);
   assert.equal(imagePickerPlugin[1].microphonePermission, false);
 });

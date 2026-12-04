@@ -1,12 +1,16 @@
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
   TextInput,
 } from 'react-native';
+import { File } from 'expo-file-system';
+import * as ImagePicker from 'expo-image-picker';
 import { Link } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -14,14 +18,39 @@ import { StatusBar } from 'expo-status-bar';
 import { Text, View } from '@/components/Themed';
 import {
   registerAccount,
+  type RegistrationIdentityDocuments,
   type RegistrationInput,
   type RegistrationResult,
 } from '@/constants/marketplaceApi';
 
 type RegistrationForm = RegistrationInput & { confirmPassword: string };
 type TextField = Exclude<keyof RegistrationForm, 'role' | 'rememberMe'>;
+type IdentityPhotoKey = 'document' | 'backDocument' | 'selfie';
+type IdentityPhoto = { uri: string; name: string; file: Blob };
 
 const steps = ['Account type', 'Contact details', 'Secure your account'];
+
+function getIdentityPhoto(asset: ImagePicker.ImagePickerAsset): IdentityPhoto {
+  const mimeType = asset.mimeType?.toLowerCase();
+  const uriName = asset.fileName || asset.uri.split('/').pop()?.split('?')[0] || '';
+  const extension = uriName.split('.').pop()?.toLowerCase();
+  const detectedMimeType = mimeType || (
+    extension === 'png'
+      ? 'image/png'
+      : extension === 'jpg' || extension === 'jpeg'
+        ? 'image/jpeg'
+        : null
+  );
+  if (!detectedMimeType || !['image/jpeg', 'image/png'].includes(detectedMimeType)) {
+    throw new Error('Choose a JPG or PNG image. Other formats are not accepted for identity documents.');
+  }
+  const filenameExtension = detectedMimeType === 'image/png' ? 'png' : 'jpg';
+  const name = uriName.toLowerCase().endsWith(`.${filenameExtension}`)
+    || (filenameExtension === 'jpg' && uriName.toLowerCase().endsWith('.jpeg'))
+    ? uriName
+    : `identity-${Date.now()}.${filenameExtension}`;
+  return { uri: asset.uri, name, file: new File(asset.uri) };
+}
 
 export default function SignupScreen() {
   const [step, setStep] = useState(0);
@@ -41,10 +70,43 @@ export default function SignupScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RegistrationResult | null>(null);
+  const [documentType, setDocumentType] = useState<'national_id' | 'passport'>('national_id');
+  const [documentCountry, setDocumentCountry] = useState('TZ');
+  const [idNumber, setIdNumber] = useState('');
+  const [idFullName, setIdFullName] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [identityConsent, setIdentityConsent] = useState(false);
+  const [identityPhotos, setIdentityPhotos] = useState<Record<IdentityPhotoKey, IdentityPhoto | null>>({
+    document: null,
+    backDocument: null,
+    selfie: null,
+  });
+  const needsIdentity = form.role === 'agent' || form.role === 'property_owner';
 
   const updateText = (field: TextField, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
     setError(null);
+  };
+
+  const renderPhotoPicker = (key: IdentityPhotoKey, label: string) => {
+    const photo = identityPhotos[key];
+    return (
+      <View key={key} style={styles.photoSlot}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => void chooseIdentityPhoto(key)}
+          style={styles.photoPickerButton}>
+          <Text style={styles.photoPickerText}>{photo ? `Replace ${label.toLowerCase()}` : `Add ${label.toLowerCase()}`}</Text>
+        </Pressable>
+        {photo ? (
+          <View style={styles.photoPreview}>
+            <Image accessibilityLabel={`${label} preview`} source={{ uri: photo.uri }} style={styles.photoThumbnail} />
+            <Text numberOfLines={1} style={styles.photoFilename}>{photo.name}</Text>
+          </View>
+        ) : null}
+      </View>
+    );
   };
 
   const validateStep = (currentStep: number): boolean => {
@@ -86,6 +148,33 @@ export default function SignupScreen() {
       setError('Passwords do not match.');
       return false;
     }
+    if (needsIdentity) {
+      if (!idNumber.trim() || idNumber.trim().length > 40 || !idFullName.trim()) {
+        setError('Enter the ID number and full name exactly as shown on your document.');
+        return false;
+      }
+      if (!/^[A-Z]{2}$/.test(documentCountry.trim().toUpperCase())) {
+        setError('Enter the two-letter country code that issued your identity document.');
+        return false;
+      }
+      const date = new Date(`${dateOfBirth}T00:00:00Z`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth) || Number.isNaN(date.getTime())
+        || date.toISOString().slice(0, 10) !== dateOfBirth || date.getTime() > Date.now()) {
+        setError('Enter a valid date of birth in YYYY-MM-DD format.');
+        return false;
+      }
+      if (!identityPhotos.document || !identityPhotos.selfie
+        || (documentType === 'national_id' && !identityPhotos.backDocument)) {
+        setError(documentType === 'national_id'
+          ? 'Add the front and back of your NIDA and a selfie holding the ID.'
+          : 'Add your passport photo and a selfie holding the passport.');
+        return false;
+      }
+      if (!identityConsent) {
+        setError('Consent to secure identity review is required to continue.');
+        return false;
+      }
+    }
     return true;
   };
 
@@ -95,13 +184,76 @@ export default function SignupScreen() {
     setStep((current) => Math.min(current + 1, steps.length - 1));
   };
 
+  const chooseIdentityPhoto = async (key: IdentityPhotoKey) => {
+    setError(null);
+    try {
+      let pickerResult: ImagePicker.ImagePickerResult;
+      if (key === 'selfie' && Platform.OS !== 'web') {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          setError('Allow camera access to take a selfie holding your ID.');
+          return;
+        }
+        pickerResult = await ImagePicker.launchCameraAsync({
+          mediaTypes: ['images'],
+          allowsEditing: false,
+          quality: 0.9,
+        });
+      } else {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) {
+          setError('Allow photo-library access to select your identity document image.');
+          return;
+        }
+        pickerResult = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsEditing: false,
+          quality: 0.9,
+        });
+      }
+      if (!pickerResult.canceled && pickerResult.assets[0]) {
+        const photo = getIdentityPhoto(pickerResult.assets[0]);
+        setIdentityPhotos((current) => ({ ...current, [key]: photo }));
+      }
+    } catch (pickerError: unknown) {
+      setError(pickerError instanceof Error ? pickerError.message : 'The identity photo could not be selected.');
+    }
+  };
+
   const submit = async () => {
     if (!validateStep(2)) return;
     setBusy(true);
     setError(null);
     try {
       const { confirmPassword: _confirmPassword, ...input } = form;
-      setResult(await registerAccount(input));
+      let identityDocuments: RegistrationIdentityDocuments | undefined;
+      if (needsIdentity) {
+        const document = identityPhotos.document;
+        const backDocument = identityPhotos.backDocument;
+        const selfie = identityPhotos.selfie;
+        if (!document || !selfie || (documentType === 'national_id' && !backDocument)) {
+          setError('Add all required identity photos before creating your account.');
+          return;
+        }
+        identityDocuments = {
+          documentType,
+          documentCountry,
+          idNumber,
+          fullName: idFullName,
+          dateOfBirth,
+          document: document.file,
+          documentFilename: document.name,
+          ...(documentType === 'national_id' && backDocument
+            ? {
+              backDocument: backDocument.file,
+              backDocumentFilename: backDocument.name,
+            }
+            : {}),
+          selfie: selfie.file,
+          selfieFilename: selfie.name,
+        };
+      }
+      setResult(await registerAccount(input, identityDocuments));
     } catch (requestError: unknown) {
       setError(
         requestError instanceof Error
@@ -143,9 +295,7 @@ export default function SignupScreen() {
             <Text style={styles.bodyText}>
               {result.pendingApproval
                 ? result.message || 'You can sign in after an administrator approves your agent account.'
-                : result.emailVerificationSent
-                  ? 'Check your email and verify your address before signing in.'
-                  : 'Your account was created, but we could not send the verification email. Contact support before signing in.'}
+                : 'Your account is ready. Sign in with the email address and password you created.'}
             </Text>
             {result.approvalContact ? (
               <Text style={styles.bodyText}>
@@ -353,6 +503,98 @@ export default function SignupScreen() {
                     value={form.rememberMe}
                   />
                 </View>
+                {needsIdentity ? (
+                  <View style={styles.identitySection}>
+                    <Text style={styles.identityTitle}>Identity verification</Text>
+                    <Text style={styles.identityHint}>
+                      Upload a clear ID image and a selfie holding the same ID. Files are submitted securely for manual review.
+                    </Text>
+                    <View style={styles.documentTypeRow}>
+                      {([
+                        ['national_id', 'NIDA'],
+                        ['passport', 'Passport'],
+                      ] as const).map(([value, label]) => (
+                        <Pressable
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: documentType === value }}
+                          key={value}
+                          onPress={() => setDocumentType(value)}
+                          style={[styles.documentTypeButton, documentType === value && styles.documentTypeButtonSelected]}>
+                          <Text style={[styles.documentTypeText, documentType === value && styles.documentTypeTextSelected]}>
+                            {label}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    <Text style={styles.fieldLabel}>ID number</Text>
+                    <TextInput
+                      accessibilityLabel="ID number"
+                      autoCapitalize="characters"
+                      autoCorrect={false}
+                      maxLength={40}
+                      onChangeText={(value) => { setIdNumber(value); setError(null); }}
+                      placeholder={documentType === 'national_id' ? 'NIDA number' : 'Passport number'}
+                      placeholderTextColor="#52655a"
+                      style={styles.input}
+                      value={idNumber}
+                    />
+                    <Text style={styles.fieldLabel}>Full name as shown on ID</Text>
+                    <TextInput
+                      accessibilityLabel="Full name as shown on ID"
+                      autoCapitalize="words"
+                      autoCorrect={false}
+                      maxLength={160}
+                      onChangeText={(value) => { setIdFullName(value); setError(null); }}
+                      placeholder="Name printed on your ID"
+                      placeholderTextColor="#52655a"
+                      style={styles.input}
+                      value={idFullName}
+                    />
+                    <View style={styles.identityFields}>
+                      <View style={styles.birthField}>
+                        <Text style={styles.fieldLabel}>Date of birth</Text>
+                        <TextInput
+                          accessibilityLabel="Date of birth"
+                          maxLength={10}
+                          onChangeText={(value) => { setDateOfBirth(value); setError(null); }}
+                          placeholder="YYYY-MM-DD"
+                          placeholderTextColor="#52655a"
+                          style={styles.input}
+                          value={dateOfBirth}
+                        />
+                      </View>
+                      <View style={styles.countryField}>
+                        <Text style={styles.fieldLabel}>Country code</Text>
+                        <TextInput
+                          accessibilityLabel="Country code"
+                          autoCapitalize="characters"
+                          maxLength={2}
+                          onChangeText={(value) => { setDocumentCountry(value.toUpperCase()); setError(null); }}
+                          placeholder="TZ"
+                          placeholderTextColor="#52655a"
+                          style={styles.input}
+                          value={documentCountry}
+                        />
+                      </View>
+                    </View>
+                    {renderPhotoPicker('document', 'Front of ID')}
+                    {documentType === 'national_id'
+                      ? renderPhotoPicker('backDocument', 'Back of NIDA')
+                      : null}
+                    {renderPhotoPicker('selfie', Platform.OS === 'web' ? 'Selfie holding your ID' : 'Take selfie holding your ID')}
+                    <View style={styles.consentRow}>
+                      <Switch
+                        accessibilityLabel="Consent to secure identity review"
+                        onValueChange={(value) => { setIdentityConsent(value); setError(null); }}
+                        trackColor={{ false: '#aebdb4', true: '#4e9a73' }}
+                        value={identityConsent}
+                      />
+                      <Text style={styles.consentText}>
+                        I consent to secure processing of these identity documents for verification.
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
               </>
             ) : null}
 
@@ -542,6 +784,106 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: 8,
   },
+  identitySection: {
+    marginTop: 20,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#dce6e0',
+  },
+  identityTitle: {
+    color: '#173222',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  identityHint: {
+    marginTop: 6,
+    color: '#52655a',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  documentTypeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+  },
+  documentTypeButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#aebdb4',
+    backgroundColor: '#ffffff',
+  },
+  documentTypeButtonSelected: {
+    borderColor: '#087f5b',
+    backgroundColor: '#e8f3ec',
+  },
+  documentTypeText: {
+    color: '#354b40',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  documentTypeTextSelected: {
+    color: '#087f5b',
+  },
+  identityFields: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  birthField: {
+    flex: 1,
+  },
+  countryField: {
+    width: 88,
+  },
+  photoSlot: {
+    marginTop: 12,
+  },
+  photoPickerButton: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#087f5b',
+    backgroundColor: '#f4faf6',
+  },
+  photoPickerText: {
+    color: '#087f5b',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  photoPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
+  },
+  photoThumbnail: {
+    width: 50,
+    height: 50,
+    borderRadius: 10,
+    backgroundColor: '#e8f3ec',
+  },
+  photoFilename: {
+    flex: 1,
+    color: '#52655a',
+    fontSize: 12,
+  },
+  consentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 10,
+  },
+  consentText: {
+    flex: 1,
+    color: '#354b40',
+    fontSize: 12,
+    lineHeight: 18,
+  },
   errorText: {
     marginTop: 12,
     color: '#8f211a',
@@ -566,7 +908,7 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 18,
     paddingHorizontal: 15,
-    borderRadius: 11,
+    borderRadius: 999,
     backgroundColor: '#07583d',
   },
   primaryButtonText: {
@@ -579,7 +921,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 11,
+    borderRadius: 999,
     borderWidth: 1,
     borderColor: '#879b8e',
     backgroundColor: '#ffffff',

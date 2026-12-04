@@ -88,7 +88,6 @@ export default function ExploreScreen() {
   const [error, setError] = useState<string | null>(null);
   const [saveSearchMessage, setSaveSearchMessage] = useState('');
   const [savingSearch, setSavingSearch] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [typePickerOpen, setTypePickerOpen] = useState(false);
   const loadingMoreRef = useRef(false);
@@ -146,7 +145,6 @@ export default function ExploreScreen() {
     });
     setRefreshKey((key) => key + 1);
     setTypePickerOpen(false);
-    setMenuOpen(false);
     scrollToResults();
   };
   const chooseCategory = (propertyType: string) => {
@@ -165,7 +163,6 @@ export default function ExploreScreen() {
     });
     setRefreshKey((key) => key + 1);
     setTypePickerOpen(false);
-    setMenuOpen(false);
     scrollToResults();
   };
   const refreshListings = () => {
@@ -689,7 +686,6 @@ export default function ExploreScreen() {
         <Pressable
           accessibilityRole="button"
           onPress={() => {
-            setMenuOpen(false);
             listRef.current?.scrollToOffset({ offset: 0, animated: true });
           }}
           style={styles.brandLockup}>
@@ -701,67 +697,12 @@ export default function ExploreScreen() {
             Makazi <Text style={styles.brandAccent}>Go</Text>
           </Text>
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: menuOpen }}
-          onPress={() => setMenuOpen((open) => !open)}
-          style={({ pressed }) => [styles.menuButton, pressed && styles.pressed]}>
-          <Text style={styles.menuButtonText}>{menuOpen ? 'Close' : 'Menu'}</Text>
-        </Pressable>
+        <Link href="/agents" asChild>
+          <Pressable accessibilityRole="button" style={styles.headerNavButton}>
+            <Text style={styles.headerNavText}>Explore agents</Text>
+          </Pressable>
+        </Link>
       </View>
-      {menuOpen ? (
-        <View style={styles.menuPanel}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              setMenuOpen(false);
-              listRef.current?.scrollToOffset({ offset: 0, animated: true });
-            }}
-            style={styles.menuLink}>
-            <Text style={styles.menuLinkText}>Explore properties</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              setMenuOpen(false);
-              router.push('/(tabs)/account');
-            }}
-            style={styles.menuLink}>
-            <Text style={styles.menuLinkText}>{user ? 'Your account' : 'Sign in'}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              setMenuOpen(false);
-              router.push('/agents');
-            }}
-            style={styles.menuLink}>
-            <Text style={styles.menuLinkText}>Explore agents</Text>
-          </Pressable>
-          {user?.roles.includes('agent') ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                setMenuOpen(false);
-                router.push('/(tabs)/agent');
-              }}
-              style={styles.menuLink}>
-              <Text style={styles.menuLinkText}>Agent workspace</Text>
-            </Pressable>
-          ) : null}
-          {user?.roles.includes('administrator') ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                setMenuOpen(false);
-                router.push('/(tabs)/admin');
-              }}
-              style={styles.menuLink}>
-              <Text style={styles.menuLinkText}>Admin workspace</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
       <FlatList
         ref={listRef}
         data={listings}
@@ -1178,37 +1119,19 @@ const styles = StyleSheet.create({
   brandAccent: {
     color: '#20c98b',
   },
-  menuButton: {
+  headerNavButton: {
     minHeight: 36,
     justifyContent: 'center',
-    paddingHorizontal: 11,
+    paddingHorizontal: 15,
     borderWidth: 1,
     borderColor: 'rgba(8,127,91,0.16)',
-    borderRadius: 18,
+    borderRadius: 999,
     backgroundColor: 'rgba(255,255,255,0.72)',
   },
-  menuButtonText: {
+  headerNavText: {
     color: '#102b24',
     fontSize: 13,
     fontWeight: '700',
-  },
-  menuPanel: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 18,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.62)',
-    backgroundColor: 'rgba(247,251,249,0.96)',
-  },
-  menuLink: {
-    paddingVertical: 4,
-  },
-  menuLinkText: {
-    color: '#40584e',
-    fontSize: 14,
-    fontWeight: '600',
   },
   listContent: {
     paddingBottom: 92,

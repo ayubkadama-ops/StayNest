@@ -27,8 +27,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Makazi Go to access your photos to update your profile picture.",
-          "cameraPermission": false,
+          "photosPermission": "Allow Makazi Go to select identity document and profile pictures.",
+          "cameraPermission": "Allow Makazi Go to take a selfie holding your identity document.",
           "microphonePermission": false
         }
       ],

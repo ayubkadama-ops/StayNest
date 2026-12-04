@@ -170,7 +170,7 @@ export default function AccountScreen() {
                 </Link>
                 <Link href="/account-settings" asChild>
                   <Pressable accessibilityRole="button" style={styles.primaryButton}>
-                    <Text style={styles.primaryButtonText}>Account settings</Text>
+                    <Text style={styles.primaryButtonText}>Settings &amp; security</Text>
                   </Pressable>
                 </Link>
                 <Link href="/search-alerts" asChild>
@@ -199,7 +199,7 @@ export default function AccountScreen() {
             {!user.roles.includes('tenant') ? (
               <Link href="/account-settings" asChild>
                 <Pressable accessibilityRole="button" style={styles.primaryButton}>
-                  <Text style={styles.primaryButtonText}>Account settings</Text>
+                  <Text style={styles.primaryButtonText}>Settings &amp; security</Text>
                 </Pressable>
               </Link>
             ) : null}
@@ -396,6 +396,11 @@ export default function AccountScreen() {
                     </Pressable>
                   </Link>
                 </View>
+                <Link href="/account-settings" asChild>
+                  <Pressable accessibilityRole="button" style={styles.modeButton}>
+                    <Text style={styles.modeButtonText}>Settings &amp; privacy</Text>
+                  </Pressable>
+                </Link>
               </>
             ) : null}
 
@@ -508,7 +513,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 16,
     paddingHorizontal: 15,
-    borderRadius: 12,
+    borderRadius: 999,
     backgroundColor: '#087f5b',
   },
   primaryButtonText: {
@@ -521,7 +526,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 12,
-    borderRadius: 12,
+    borderRadius: 999,
     borderWidth: 1,
     borderColor: '#dce8df',
     backgroundColor: '#ffffff',
@@ -537,7 +542,12 @@ const styles = StyleSheet.create({
   modeButton: {
     alignSelf: 'center',
     marginTop: 18,
-    paddingVertical: 8,
+    paddingVertical: 9,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: '#dce8df',
+    borderRadius: 999,
+    backgroundColor: '#ffffff',
   },
   modeButtonText: {
     color: '#086747',

@@ -164,10 +164,10 @@ export default function AccountSettingsScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
-      <Stack.Screen options={{ title: 'Account settings', headerShown: true }} />
+      <Stack.Screen options={{ title: 'Settings & privacy', headerShown: true }} />
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text accessibilityRole="header" style={styles.title}>Account settings</Text>
+        <Text accessibilityRole="header" style={styles.title}>Settings &amp; privacy</Text>
         <Text style={styles.intro}>
           Manage your password, notification preferences, and account access.
         </Text>
@@ -326,11 +326,11 @@ const styles = StyleSheet.create({
   preferenceLabel: { flex: 1, color: '#344a3c', fontSize: 14, lineHeight: 20 },
   input: { minHeight: 48, marginTop: 12, paddingHorizontal: 13, borderRadius: 10, borderWidth: 1, borderColor: '#cbd9ce', backgroundColor: '#fff', color: '#173222', fontSize: 14 },
   reasonInput: { minHeight: 84, paddingTop: 12, textAlignVertical: 'top' },
-  primaryButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 14, paddingHorizontal: 14, borderRadius: 11, backgroundColor: '#087f5b' },
+  primaryButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 14, paddingHorizontal: 14, borderRadius: 999, backgroundColor: '#087f5b' },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '700' },
-  secondaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', marginTop: 14, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: '#b8d7c2' },
+  secondaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start', marginTop: 14, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: '#b8d7c2' },
   secondaryText: { color: '#176b48', fontSize: 13, fontWeight: '700' },
-  dangerButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 14, paddingHorizontal: 14, borderRadius: 11, backgroundColor: '#a12622' },
+  dangerButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 14, paddingHorizontal: 14, borderRadius: 999, backgroundColor: '#a12622' },
   dangerText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   success: { marginTop: 10, color: '#176b48', fontSize: 13, lineHeight: 19 },
   error: { marginTop: 10, color: '#a12622', fontSize: 13, lineHeight: 19 },

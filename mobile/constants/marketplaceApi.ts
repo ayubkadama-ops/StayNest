@@ -588,6 +588,20 @@ export type RegistrationInput = {
   rememberMe: boolean;
 };
 
+export type RegistrationIdentityDocuments = {
+  documentType: 'national_id' | 'passport';
+  documentCountry: string;
+  idNumber: string;
+  fullName: string;
+  dateOfBirth: string;
+  document: Blob;
+  documentFilename: string;
+  backDocument?: Blob;
+  backDocumentFilename?: string;
+  selfie: Blob;
+  selfieFilename: string;
+};
+
 export type RegistrationResult = {
   role: RegistrationRole;
   pendingApproval: boolean;
@@ -1801,8 +1815,16 @@ export async function signIn(
   return { mfaRequired: false, user };
 }
 
-export async function registerAccount(input: RegistrationInput): Promise<RegistrationResult> {
-  const payload = await postJson('/api/auth/register', {
+export async function registerAccount(
+  input: RegistrationInput,
+  identityDocuments?: RegistrationIdentityDocuments,
+): Promise<RegistrationResult> {
+  const identityRequired = input.role === 'agent' || input.role === 'property_owner';
+  if (identityRequired && !identityDocuments) {
+    throw new Error('Add your identity document and selfie before creating this account.');
+  }
+
+  const accountDetails = {
     ...input,
     firstName: input.firstName.trim(),
     lastName: input.lastName.trim(),
@@ -1811,13 +1833,41 @@ export async function registerAccount(input: RegistrationInput): Promise<Registr
     city: input.city.trim(),
     agencyName: input.agencyName.trim(),
     bio: input.bio.trim(),
-  }, true);
+  };
+  let payload: unknown;
+  if (identityDocuments) {
+    const form = new FormData();
+    Object.entries(accountDetails).forEach(([key, value]) => {
+      form.append(key, typeof value === 'boolean' ? String(value) : value);
+    });
+    form.append('documentType', identityDocuments.documentType);
+    form.append('documentCountry', identityDocuments.documentCountry.trim().toUpperCase());
+    form.append('idNumber', identityDocuments.idNumber.trim());
+    form.append('fullName', identityDocuments.fullName.trim());
+    form.append('dateOfBirth', identityDocuments.dateOfBirth.trim());
+    form.append('consent', 'true');
+    form.append('document', identityDocuments.document, identityDocuments.documentFilename);
+    if (identityDocuments.backDocument && identityDocuments.backDocumentFilename) {
+      form.append('backDocument', identityDocuments.backDocument, identityDocuments.backDocumentFilename);
+    }
+    form.append('selfie', identityDocuments.selfie, identityDocuments.selfieFilename);
+
+    const response = await fetch(apiUrl('/api/auth/register'), {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+      credentials: 'include',
+      body: form,
+    });
+    payload = await responseJson(response);
+    if (!response.ok) throw responseError(payload, response.status);
+  } else {
+    payload = await postJson('/api/auth/register', accountDetails, true);
+  }
 
   if (
     !isRecord(payload) ||
     payload.ok !== true ||
-    payload.role !== input.role ||
-    typeof payload.emailVerificationSent !== 'boolean'
+    payload.role !== input.role
   ) {
     throw new Error('The server returned an invalid account-creation response.');
   }
@@ -1845,7 +1895,7 @@ export async function registerAccount(input: RegistrationInput): Promise<Registr
   return {
     role: input.role,
     pendingApproval,
-    emailVerificationSent: payload.emailVerificationSent,
+    emailVerificationSent: payload.emailVerificationSent === true,
     message: nullableString(payload.message, 'registration message'),
     approvalContact,
   };
