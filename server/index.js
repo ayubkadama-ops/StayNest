@@ -1971,6 +1971,9 @@ app.get('/api/host/listings', requireAuth, requireAgentAccess('listings.manage')
               l.sale_price, l.nightly_price, l.monthly_price, l.yearly_price, l.average_rating,
               l.review_count, l.updated_at, l.description, l.address_line1, l.neighborhood,
               l.district, l.ward, l.city, l.region, l.property_size, l.furnished,
+              COALESCE((SELECT GROUP_CONCAT(la.name ORDER BY la.name SEPARATOR ',')
+                FROM listing_amenity_map lam JOIN listing_amenities la ON la.id=lam.amenity_id
+                WHERE lam.listing_id=l.id), '') amenities,
               l.plot_size, l.plot_size_unit, l.land_use, l.title_status, l.floor_area,
               l.commercial_use, l.category_details, l.advertising_authorization,
               l.authorization_notes, l.authorization_attested_at, l.bedrooms, l.beds, l.bathrooms, l.max_guests,
@@ -2154,6 +2157,28 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
         nextListingStatus, listingId
       ]
     );
+    if (Object.hasOwn(input, 'amenities')) {
+      const amenities = (Array.isArray(input.amenities)
+        ? input.amenities
+        : String(input.amenities || '').split(','))
+        .map(value => String(value || '').trim().slice(0, 80))
+        .filter(Boolean)
+        .slice(0, 20);
+      await connection.execute('DELETE FROM listing_amenity_map WHERE listing_id=?', [listingId]);
+      for (const name of new Set(amenities)) {
+        const [amenityResult] = await connection.execute(
+          'INSERT INTO listing_amenities (name) VALUES (?) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)',
+          [name]
+        );
+        const amenityId = amenityResult.insertId;
+        if (amenityId) {
+          await connection.execute(
+            'INSERT IGNORE INTO listing_amenity_map (listing_id, amenity_id) VALUES (?, ?)',
+            [listingId, amenityId]
+          );
+        }
+      }
+    }
     if (propertyLocationChanged) {
       const [[verification]] = await connection.execute(
         'SELECT verification_status, identity_status FROM listing_verifications WHERE listing_id=? FOR UPDATE',
@@ -3823,21 +3848,54 @@ app.post('/api/admin/agent-verifications/:id/decision', requireAuth, requireAdmi
 });
 
 app.post('/api/admin/users/:id/status', requireAuth, requireAdminAccess('users'), async (req, res, next) => {
+  const connection = await pool.getConnection();
   try {
     const status = ['pending', 'active', 'suspended', 'deleted'].includes(req.body.status) ? req.body.status : null;
     const userId = Number(req.params.id);
     if (!status || !Number.isSafeInteger(userId) || userId < 1) return res.status(400).json({ error: 'Invalid user status or ID' });
-    if (!req.session.adminGate && await isAdministratorAccount(userId)) return res.status(403).json({ error: 'Only the founder administrator can change administrator account status' });
-    if (userId === req.session.user.id && status !== 'active') return res.status(400).json({ error: 'You cannot deactivate your own administrator account' });
-    const [result] = await pool.execute('UPDATE users SET status=?, deleted_at=IF(?="deleted", UTC_TIMESTAMP(), NULL) WHERE id=?', [status, status, userId]);
-    if (!result.affectedRows) return res.status(404).json({ error: 'User not found' });
-    if (status !== 'active') {
-      await pool.execute('UPDATE agent_subaccounts SET status=? WHERE subagent_user_id=?', [status === 'deleted' ? 'revoked' : 'suspended', userId]);
-      await sessionStore.destroyUserSessions(userId);
+    await connection.beginTransaction();
+    const [[adminRole]] = await connection.query('SELECT id FROM roles WHERE name="administrator" FOR UPDATE');
+    const [[target]] = await connection.query(
+      `SELECT u.id, u.status, EXISTS(
+        SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id AND ur.role_id=?
+      ) isAdministrator FROM users u WHERE u.id=? FOR UPDATE`,
+      [adminRole?.id || 0, userId]
+    );
+    if (!target) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'User not found' });
     }
+    if (!req.session.adminGate && target.isAdministrator) {
+      await connection.rollback();
+      return res.status(403).json({ error: 'Only the founder administrator can change administrator account status' });
+    }
+    if (userId === req.session.user.id && status !== 'active') {
+      await connection.rollback();
+      return res.status(400).json({ error: 'You cannot deactivate your own administrator account' });
+    }
+    if (target.isAdministrator && target.status === 'active' && status !== 'active') {
+      const [[activeAdmins]] = await connection.query(
+        `SELECT COUNT(*) count FROM user_roles ur JOIN users u ON u.id=ur.user_id
+         WHERE ur.role_id=? AND u.status='active'`,
+        [adminRole.id]
+      );
+      if (Number(activeAdmins.count) <= 1) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'The last active administrator cannot be deactivated' });
+      }
+    }
+    await connection.execute('UPDATE users SET status=?, deleted_at=IF(?="deleted", UTC_TIMESTAMP(), NULL) WHERE id=?', [status, status, userId]);
+    if (status !== 'active') {
+      await connection.execute('UPDATE agent_subaccounts SET status=? WHERE subagent_user_id=?', [status === 'deleted' ? 'revoked' : 'suspended', userId]);
+    }
+    await connection.commit();
+    if (status !== 'active') await sessionStore.destroyUserSessions(userId);
     await audit(req, `user_${status}`, 'user', userId, { reason: String(req.body.reason || '') });
     res.json({ ok: true, status });
-  } catch (error) { next(error); }
+  } catch (error) {
+    try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    next(error);
+  } finally { connection.release(); }
 });
 
 app.post('/api/admin/users/:id/mfa/reset', requireAuth, requireAdminAccess('users'), async (req, res, next) => {

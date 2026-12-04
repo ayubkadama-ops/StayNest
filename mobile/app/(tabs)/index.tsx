@@ -729,6 +729,15 @@ export default function ExploreScreen() {
             style={styles.menuLink}>
             <Text style={styles.menuLinkText}>{user ? 'Your account' : 'Sign in'}</Text>
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setMenuOpen(false);
+              router.push('/agents');
+            }}
+            style={styles.menuLink}>
+            <Text style={styles.menuLinkText}>Explore agents</Text>
+          </Pressable>
           {user?.roles.includes('agent') ? (
             <Pressable
               accessibilityRole="button"
@@ -1139,7 +1148,7 @@ function HowStep({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#eef5f1',
   },
   siteHeader: {
     minHeight: 64,
@@ -1148,8 +1157,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#dce6e0',
-    backgroundColor: '#ffffff',
+    borderBottomColor: 'rgba(255,255,255,0.62)',
+    backgroundColor: 'rgba(247,251,249,0.92)',
   },
   brandLockup: {
     flexDirection: 'row',
@@ -1174,8 +1183,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 11,
     borderWidth: 1,
-    borderColor: '#dce6e0',
-    borderRadius: 4,
+    borderColor: 'rgba(8,127,91,0.16)',
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.72)',
   },
   menuButtonText: {
     color: '#102b24',
@@ -1189,8 +1199,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 13,
     borderBottomWidth: 1,
-    borderBottomColor: '#dce6e0',
-    backgroundColor: '#ffffff',
+    borderBottomColor: 'rgba(255,255,255,0.62)',
+    backgroundColor: 'rgba(247,251,249,0.96)',
   },
   menuLink: {
     paddingVertical: 4,
@@ -1201,13 +1211,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   listContent: {
-    paddingBottom: 0,
-    backgroundColor: '#ffffff',
+    paddingBottom: 92,
+    backgroundColor: '#eef5f1',
   },
   quickNav: {
     minHeight: 68,
     justifyContent: 'center',
-    backgroundColor: '#0b3b2e',
+    backgroundColor: '#071f19',
   },
   quickNavContent: {
     alignItems: 'center',
@@ -1228,9 +1238,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   hero: {
-    paddingHorizontal: 20,
-    paddingTop: 38,
-    paddingBottom: 24,
+    paddingHorizontal: 16,
+    paddingTop: 36,
+    paddingBottom: 28,
     backgroundColor: '#062b22',
   },
   heroEyebrow: {
@@ -1263,9 +1273,16 @@ const styles = StyleSheet.create({
   searchPanel: {
     gap: 10,
     marginTop: 22,
-    padding: 12,
-    borderRadius: 5,
-    backgroundColor: '#ffffff',
+    padding: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.46)',
+    borderRadius: 24,
+    backgroundColor: 'rgba(255,255,255,0.86)',
+    shadowColor: '#00140e',
+    shadowOpacity: 0.18,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 8,
   },
   formField: {
     gap: 5,
@@ -1280,7 +1297,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderWidth: 1,
     borderColor: '#dce6e0',
-    borderRadius: 4,
+    borderRadius: 12,
     color: '#102b24',
     backgroundColor: '#ffffff',
     fontSize: 14,
@@ -1293,7 +1310,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderWidth: 1,
     borderColor: '#dce6e0',
-    borderRadius: 4,
+    borderRadius: 12,
     backgroundColor: '#ffffff',
   },
   selectText: {
@@ -1325,7 +1342,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 2,
     paddingHorizontal: 14,
-    borderRadius: 4,
+    borderRadius: 14,
     backgroundColor: '#087f5b',
   },
   searchButtonText: {
@@ -1339,7 +1356,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#b7cec2',
-    borderRadius: 4,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.62)',
   },
   saveSearchButtonText: {
     color: '#087f5b',
@@ -1416,6 +1434,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 34,
     paddingBottom: 12,
+    backgroundColor: '#eef5f1',
   },
   eyebrow: {
     marginBottom: 8,
@@ -1442,7 +1461,15 @@ const styles = StyleSheet.create({
     width: '48%',
     height: 190,
     overflow: 'hidden',
-    backgroundColor: '#0a3429',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.68)',
+    borderRadius: 20,
+    backgroundColor: 'rgba(10,52,41,0.78)',
+    shadowColor: '#06372b',
+    shadowOpacity: 0.12,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 5,
   },
   categoryImage: {
     width: '100%',
@@ -1477,6 +1504,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 34,
     paddingBottom: 10,
+    backgroundColor: '#eef5f1',
   },
   sectionHeading: {
     flexDirection: 'row',
@@ -1580,9 +1608,14 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#dce6e0',
-    borderRadius: 4,
-    backgroundColor: '#ffffff',
+    borderColor: 'rgba(255,255,255,0.82)',
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.88)',
+    shadowColor: '#06372b',
+    shadowOpacity: 0.10,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
   },
   cardContent: {
     flex: 1,

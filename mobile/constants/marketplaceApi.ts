@@ -78,6 +78,7 @@ export type ListingSummary = {
   profileImageUrl: string | null;
   coverUrl: string | null;
   saved: boolean | null;
+  liked: boolean | null;
 };
 
 export type ListingMedia = {
@@ -159,6 +160,56 @@ export type PublicAgentProfile = {
   agentRating: number | null;
   agentReviewCount: number;
   reviews: PublicAgentReview[];
+  following: boolean;
+  phone: string | null;
+  city: string | null;
+  specializations: string[];
+  serviceAreas: string[];
+};
+
+export type AgentTeamSettings = {
+  ownerName: string;
+  permissions: { key: string; label: string }[];
+  subagents: {
+    id: number;
+    userId: number;
+    label: string;
+    status: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+    permissions: string[];
+  }[];
+};
+
+export type AgentPostListing = {
+  id: number;
+  title: string;
+  city: string | null;
+};
+
+export type AgentProfessionalDetails = {
+  specializations: string[];
+  serviceAreas: string[];
+  identityVerified: boolean;
+  businessStatus: string | null;
+  businessType: string | null;
+  businessName: string | null;
+};
+
+export type AgentDirectoryItem = {
+  id: number;
+  firstName: string;
+  lastName: string;
+  city: string | null;
+  profileImageUrl: string | null;
+  bio: string | null;
+  online: boolean;
+  badgeLabel: string | null;
+  followers: number;
+  listings: number;
+  rating: number;
+  reviewCount: number;
 };
 
 export type PropertyVerification = {
@@ -345,6 +396,59 @@ export type AgentListing = {
   rating: number | null;
   reviewCount: number | null;
   updatedAt: string | null;
+  description?: string | null;
+  addressLine1?: string | null;
+  city?: string | null;
+  region?: string | null;
+  district?: string | null;
+  neighborhood?: string | null;
+  propertySize?: number | null;
+  furnished?: string | null;
+  plotSize?: number | null;
+  plotSizeUnit?: string | null;
+  landUse?: string | null;
+  titleStatus?: string | null;
+  floorArea?: number | null;
+  commercialUse?: string | null;
+  propertyType?: string | null;
+  bedrooms?: number | null;
+  beds?: number | null;
+  bathrooms?: number | null;
+  maxGuests?: number | null;
+};
+
+export type AgentListingInput = {
+  title: string;
+  description: string;
+  propertyType: string;
+  transactionType: 'sale' | 'rent' | 'stay' | 'both';
+  rentalMode: 'short_term' | 'long_term' | 'both';
+  city: string;
+  addressLine1: string;
+  region: string;
+  district: string;
+  neighborhood: string;
+  salePrice: string;
+  nightlyPrice: string;
+  monthlyPrice: string;
+  yearlyPrice: string;
+  bedrooms: string;
+  beds: string;
+  bathrooms: string;
+  maxGuests: string;
+  propertySize: string;
+  furnished: string;
+  plotSize: string;
+  plotSizeUnit: string;
+  landUse: string;
+  titleStatus: string;
+  floorArea: string;
+  commercialUse: string;
+  amenities: string[];
+  advertisingAuthorization: string;
+  authorizationNotes: string;
+  authorizationAttested: boolean;
+  documentType: string;
 };
 
 export type AgentBooking = {
@@ -449,6 +553,20 @@ export type AdminUser = {
   emailVerifiedAt: string | null;
   lastLoginAt: string | null;
   createdAt: string | null;
+};
+
+export type AdminAgentVerification = {
+  id: number;
+  type: 'agent' | 'subagent';
+  status: string;
+  firstName: string;
+  lastName: string;
+  email: string | null;
+  phone: string | null;
+  city: string | null;
+  createdAt: string | null;
+  managerName: string | null;
+  accountLabel: string | null;
 };
 
 export type LoginResult =
@@ -648,6 +766,7 @@ function parseListing(value: unknown): ListingSummary {
     profileImageUrl: nullableString(value.profileImageUrl, 'agent photo'),
     coverUrl: nullableString(value.coverUrl, 'cover image'),
     saved: nullableBoolean(value.saved, 'saved state'),
+    liked: nullableBoolean(value.liked, 'liked state'),
   };
 }
 
@@ -683,6 +802,25 @@ function parseAgentListing(value: unknown): AgentListing {
     rating: nullableNumber(value.average_rating, 'listing rating'),
     reviewCount: nullableNumber(value.review_count, 'review count'),
     updatedAt: nullableString(value.updated_at, 'listing update time'),
+    description: nullableString(value.description, 'listing description'),
+    addressLine1: nullableString(value.address_line1, 'listing address'),
+    city: nullableString(value.city, 'listing city'),
+    region: nullableString(value.region, 'listing region'),
+    district: nullableString(value.district, 'listing district'),
+    neighborhood: nullableString(value.neighborhood, 'listing neighborhood'),
+    propertySize: nullableNumber(value.property_size, 'property size'),
+    furnished: nullableString(value.furnished, 'furnishing'),
+    plotSize: nullableNumber(value.plot_size, 'plot size'),
+    plotSizeUnit: nullableString(value.plot_size_unit, 'plot size unit'),
+    landUse: nullableString(value.land_use, 'land use'),
+    titleStatus: nullableString(value.title_status, 'title status'),
+    floorArea: nullableNumber(value.floor_area, 'floor area'),
+    commercialUse: nullableString(value.commercial_use, 'commercial use'),
+    propertyType: nullableString(value.property_type, 'listing property type'),
+    bedrooms: nullableNumber(value.bedrooms, 'bedrooms'),
+    beds: nullableNumber(value.beds, 'beds'),
+    bathrooms: nullableNumber(value.bathrooms, 'bathrooms'),
+    maxGuests: nullableNumber(value.max_guests, 'maximum guests'),
   };
 }
 
@@ -898,7 +1036,6 @@ async function deleteJson(path: string): Promise<void> {
   if (response.status === 204) return;
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
-  throw new Error('The server returned an unexpected response for this request.');
 }
 
 export async function getCurrentUser(): Promise<SessionUser | null> {
@@ -1250,6 +1387,216 @@ export async function setListingSaved(listingId: number, saved: boolean): Promis
   await deleteJson(`/api/listings/${listingId}/save`);
 }
 
+export async function setListingLiked(listingId: number, liked: boolean): Promise<void> {
+  if (!Number.isSafeInteger(listingId) || listingId < 1) {
+    throw new Error('Choose a valid property.');
+  }
+  if (liked) {
+    await postJson(`/api/listings/${listingId}/like`, {}, true);
+  } else {
+    await deleteJson(`/api/listings/${listingId}/like`);
+  }
+}
+
+export async function reportListing(listingId: number, reason: string, details = ''): Promise<void> {
+  if (!Number.isSafeInteger(listingId) || listingId < 1) {
+    throw new Error('Choose a valid property.');
+  }
+  await postJson('/api/reports', {
+    entityType: 'listing',
+    entityId: listingId,
+    reason: reason.trim().slice(0, 120),
+    details: details.trim().slice(0, 500),
+  }, true);
+}
+
+export async function getAgentDirectory(page = 1): Promise<{ agents: AgentDirectoryItem[]; page: number }> {
+  if (!Number.isInteger(page) || page < 1) throw new Error('Choose a valid results page.');
+  const payload = await getJson(`/api/agents?page=${page}&limit=100`);
+  if (!isRecord(payload) || !Array.isArray(payload.agents)) {
+    throw new Error('The server returned an invalid agent directory response.');
+  }
+  return {
+    page: Number(payload.page) === page ? page : 1,
+    agents: payload.agents.map((value): AgentDirectoryItem => {
+      if (!isRecord(value)) throw new Error('The server returned an invalid agent.');
+      return {
+        id: requiredId(value.id),
+        firstName: nullableString(value.firstName, 'agent first name') ?? 'Makazi',
+        lastName: nullableString(value.lastName, 'agent last name') ?? 'Go',
+        city: nullableString(value.city, 'agent city'),
+        profileImageUrl: nullableString(value.profileImageUrl, 'agent photo'),
+        bio: nullableString(value.bio, 'agent biography'),
+        online: value.online === true || value.online === 1,
+        badgeLabel: nullableString(value.badgeLabel, 'agent badge'),
+        followers: nullableNumber(value.followers, 'agent followers') ?? 0,
+        listings: nullableNumber(value.listings, 'agent listings') ?? 0,
+        rating: nullableNumber(value.rating, 'agent rating') ?? 0,
+        reviewCount: nullableNumber(value.reviewCount, 'agent review count') ?? 0,
+      };
+    }),
+  };
+}
+
+export async function setAgentFollowed(agentId: number, followed: boolean): Promise<void> {
+  if (!Number.isSafeInteger(agentId) || agentId < 1) {
+    throw new Error('Choose a valid agent profile.');
+  }
+  if (followed) {
+    await postJson(`/api/agents/${agentId}/follow`, {}, true);
+  } else {
+    await deleteJson(`/api/agents/${agentId}/follow`);
+  }
+}
+
+export async function updateAgentProfile(input: {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  city: string;
+  bio: string;
+}): Promise<void> {
+  const payload = await patchJson('/api/agent/profile', input);
+  if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the profile update.');
+}
+
+export async function updateAgentProfessionalDetails(input: {
+  specializations: string[];
+  serviceAreas: string[];
+}): Promise<void> {
+  const payload = await patchJson('/api/agent/professional-profile', input);
+  if (!isRecord(payload) || payload.ok !== true) {
+    throw new Error('The server did not confirm the professional profile update.');
+  }
+}
+
+export async function getAgentProfessionalDetails(): Promise<AgentProfessionalDetails> {
+  const payload = await getJson('/api/agent/professional-profile');
+  if (!isRecord(payload) || !isRecord(payload.profile)) {
+    throw new Error('The server returned an invalid professional profile.');
+  }
+  const profile = payload.profile;
+  return {
+    specializations: Array.isArray(profile.specializations)
+      ? profile.specializations.filter((value): value is string => typeof value === 'string')
+      : [],
+    serviceAreas: Array.isArray(profile.serviceAreas)
+      ? profile.serviceAreas.filter((value): value is string => typeof value === 'string')
+      : [],
+    identityVerified: profile.identityVerified === true,
+    businessStatus: nullableString(profile.businessStatus, 'business verification status'),
+    businessType: nullableString(profile.businessType, 'business type'),
+    businessName: nullableString(profile.businessName, 'business name'),
+  };
+}
+
+export async function uploadAgentProfilePhoto(file: Blob, filename: string): Promise<string> {
+  const form = new FormData();
+  form.append('profilePic', file, filename);
+  const response = await fetch(apiUrl('/api/agent/profile/photo'), {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    credentials: 'include',
+    body: form,
+  });
+  const payload = await responseJson(response);
+  if (!response.ok) throw responseError(payload, response.status);
+  if (!isRecord(payload) || typeof payload.profileImageUrl !== 'string') {
+    throw new Error('The server returned an invalid profile photo response.');
+  }
+  return payload.profileImageUrl;
+}
+
+export async function getAgentTeamSettings(): Promise<AgentTeamSettings> {
+  const payload = await getJson('/api/agent/settings');
+  if (!isRecord(payload) || !Array.isArray(payload.permissions) || !Array.isArray(payload.subagents)) {
+    throw new Error('The server returned invalid team settings.');
+  }
+  return {
+    ownerName: isRecord(payload.owner)
+      ? [payload.owner.firstName, payload.owner.lastName].filter((part) => typeof part === 'string').join(' ')
+      : '',
+    permissions: payload.permissions.map((item) => {
+      if (!isRecord(item) || typeof item.key !== 'string' || typeof item.label !== 'string') {
+        throw new Error('The server returned an invalid team permission.');
+      }
+      return { key: item.key, label: item.label };
+    }),
+    subagents: payload.subagents.map((item) => {
+      if (!isRecord(item) || !Array.isArray(item.permissions)) throw new Error('The server returned an invalid team member.');
+      return {
+        id: requiredId(item.id),
+        userId: requiredId(item.userId),
+        label: nullableString(item.label, 'sub-agent label') ?? '',
+        status: nullableString(item.status, 'sub-agent status') ?? 'pending',
+        email: nullableString(item.email, 'sub-agent email') ?? '',
+        firstName: nullableString(item.firstName, 'sub-agent first name') ?? '',
+        lastName: nullableString(item.lastName, 'sub-agent last name') ?? '',
+        permissions: item.permissions.map((permission) => {
+          if (typeof permission !== 'string') throw new Error('The server returned an invalid team permission.');
+          return permission;
+        }),
+      };
+    }),
+  };
+}
+
+export async function createAgentSubagent(input: {
+  email: string;
+  phone: string;
+  location: string;
+  firstName: string;
+  lastName: string;
+  label: string;
+  password: string;
+  permissions: string[];
+}): Promise<void> {
+  const payload = await postJson('/api/agent/subagents', {
+    ...input,
+    permissions: JSON.stringify(input.permissions),
+  }, true);
+  if (!isRecord(payload) || !Number.isSafeInteger(Number(payload.id)) || payload.pendingApproval !== true) {
+    throw new Error('The server did not confirm sub-agent registration.');
+  }
+}
+
+export async function updateAgentSubagent(
+  subaccountId: number,
+  permissions: string[],
+  status?: 'active' | 'suspended' | 'revoked',
+): Promise<void> {
+  if (!Number.isSafeInteger(subaccountId) || subaccountId < 1 || !permissions.length) {
+    throw new Error('Keep at least one sub-agent permission enabled.');
+  }
+  const payload = await patchJson(`/api/agent/subagents/${subaccountId}`, { permissions, ...(status ? { status } : {}) });
+  if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the team update.');
+}
+
+export async function getAgentPostListings(): Promise<AgentPostListing[]> {
+  const payload = await getJson('/api/agent/posts/listings');
+  if (!isRecord(payload) || !Array.isArray(payload.listings)) throw new Error('The server returned an invalid post listing list.');
+  return payload.listings.map((item): AgentPostListing => {
+    if (!isRecord(item)) throw new Error('The server returned an invalid post listing.');
+    return {
+      id: requiredId(item.id),
+      title: nullableString(item.title, 'post listing title') ?? '',
+      city: nullableString(item.city, 'post listing city'),
+    };
+  });
+}
+
+export async function createAgentPost(input: {
+  listingId: number;
+  postType: 'new_listing' | 'price_drop' | 'fresh_photos' | 'now_available';
+  caption: string;
+  amenityTags: { en: string; sw: string }[];
+}): Promise<void> {
+  const payload = await postJson('/api/agent/posts', input, true);
+  if (!isRecord(payload) || payload.status !== 'pending_review') {
+    throw new Error('The server did not confirm post submission for review.');
+  }
+}
+
 export async function getSavedListings(): Promise<SavedListing[]> {
   const payload = await getJson('/api/account/saved-listings');
   if (!isRecord(payload) || !Array.isArray(payload.listings)) {
@@ -1299,6 +1646,116 @@ export async function getAgentListings(): Promise<AgentListing[]> {
     throw new Error('The server returned an invalid agent listings response.');
   }
   return payload.listings.map(parseAgentListing);
+}
+
+export async function createAgentListing(
+  input: AgentListingInput,
+  document: Blob,
+  documentFilename: string,
+  media: { file: Blob; filename: string }[],
+): Promise<{ id: number; status: string }> {
+  if (media.length < 5 || media.length > 10) {
+    throw new Error('Choose between five and ten property photos or videos.');
+  }
+  const form = new FormData();
+  for (const [key, value] of Object.entries(input)) {
+    if (Array.isArray(value)) form.append(key, value.join(','));
+    else if (typeof value === 'boolean') form.append(key, value ? 'true' : 'false');
+    else form.append(key, String(value));
+  }
+  form.append('document', document, documentFilename);
+  media.forEach(({ file, filename }, index) => {
+    form.append('media', file, filename);
+    form.append(`caption${index}`, '');
+  });
+  const response = await fetch(apiUrl('/api/agent/listings'), {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'X-CSRF-Token': await getCsrfToken(),
+    },
+    credentials: 'include',
+    body: form,
+  });
+  const payload = await responseJson(response);
+  if (!response.ok) throw responseError(payload, response.status);
+  if (!isRecord(payload) || payload.status !== 'pending_review') {
+    throw new Error('The server did not confirm listing submission for review.');
+  }
+  return { id: requiredId(payload.id), status: payload.status };
+}
+
+export async function updateAgentListing(id: number, input: AgentListingInput): Promise<string> {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid property.');
+  const payload = await patchJson(`/api/agent/listings/${id}`, {
+    title: input.title,
+    description: input.description,
+    propertyType: input.propertyType,
+    transactionType: input.transactionType,
+    rentalMode: input.rentalMode,
+    city: input.city,
+    addressLine1: input.addressLine1,
+    region: input.region,
+    district: input.district,
+    neighborhood: input.neighborhood,
+    salePrice: input.salePrice || null,
+    nightlyPrice: input.nightlyPrice || null,
+    monthlyPrice: input.monthlyPrice || null,
+    yearlyPrice: input.yearlyPrice || null,
+    bedrooms: input.bedrooms || '0',
+    beds: input.beds || '0',
+    bathrooms: input.bathrooms || '1',
+    maxGuests: input.maxGuests || '1',
+    propertySize: input.propertySize || null,
+    furnished: input.furnished || null,
+    plotSize: input.plotSize || null,
+    plotSizeUnit: input.plotSizeUnit || null,
+    landUse: input.landUse || null,
+    titleStatus: input.titleStatus || null,
+    floorArea: input.floorArea || null,
+    commercialUse: input.commercialUse || null,
+    amenities: input.amenities.join(','),
+  });
+  if (!isRecord(payload) || payload.ok !== true || typeof payload.status !== 'string') {
+    throw new Error('The server did not confirm the property update.');
+  }
+  return payload.status;
+}
+
+export async function archiveAgentListing(id: number): Promise<void> {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid property.');
+  const response = await fetch(apiUrl(`/api/agent/listings/${id}`), {
+    method: 'DELETE',
+    headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    credentials: 'include',
+  });
+  const payload = await responseJson(response);
+  if (!response.ok) throw responseError(payload, response.status);
+  if (!isRecord(payload) || payload.ok !== true || payload.status !== 'archived') {
+    throw new Error('The server did not confirm the listing was archived.');
+  }
+}
+
+export async function uploadAgentListingMedia(
+  listingId: number,
+  files: { file: Blob; filename: string }[],
+): Promise<void> {
+  if (!Number.isSafeInteger(listingId) || listingId < 1 || files.length < 1 || files.length > 10) {
+    throw new Error('Choose one to ten property photos.');
+  }
+  const form = new FormData();
+  files.forEach(({ file, filename }) => form.append('images', file, filename));
+  const response = await fetch(apiUrl(`/api/listings/${listingId}/media`), {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    credentials: 'include',
+    body: form,
+  });
+  const payload = await responseJson(response);
+  if (!response.ok) throw responseError(payload, response.status);
+  if (!isRecord(payload) || !Array.isArray(payload.files) || payload.files.length !== files.length) {
+    throw new Error('The server did not confirm all property photos were uploaded.');
+  }
 }
 
 export async function getAgentBookings(): Promise<AgentBooking[]> {
@@ -1597,6 +2054,63 @@ export async function getAdminUsers(
       createdAt: nullableString(value.created_at, 'account creation time'),
     };
   });
+}
+
+export async function getAdminAgentVerifications(): Promise<AdminAgentVerification[]> {
+  const payload = await getJson('/api/admin/agent-verifications');
+  if (!isRecord(payload) || !Array.isArray(payload.verifications)) {
+    throw new Error('The server returned an invalid agent verification response.');
+  }
+  return payload.verifications.map((value): AdminAgentVerification => {
+    if (!isRecord(value) || (value.verification_type !== 'agent' && value.verification_type !== 'subagent')) {
+      throw new Error('The server returned an invalid agent verification record.');
+    }
+    const status = nullableString(value.verification_status, 'agent verification status');
+    if (!status) throw new Error('The server returned an invalid agent verification status.');
+    return {
+      id: requiredId(value.id),
+      type: value.verification_type,
+      status,
+      firstName: nullableString(value.first_name, 'first name') ?? '',
+      lastName: nullableString(value.last_name, 'last name') ?? '',
+      email: nullableString(value.email, 'email address'),
+      phone: nullableString(value.phone, 'phone number'),
+      city: nullableString(value.city, 'city'),
+      createdAt: nullableString(value.created_at, 'creation time'),
+      managerName: nullableString(value.main_agent_name, 'manager name'),
+      accountLabel: nullableString(value.account_label, 'account label'),
+    };
+  });
+}
+
+export async function decideAdminAgentVerification(
+  userId: number,
+  status: 'approved' | 'rejected',
+): Promise<void> {
+  await postJson(`/api/admin/agent-verifications/${userId}/decision`, { status }, true);
+}
+
+export async function updateAdminUserStatus(
+  userId: number,
+  status: AdminUserStatus,
+): Promise<void> {
+  await postJson(`/api/admin/users/${userId}/status`, { status }, true);
+}
+
+export async function resetAdminUserMfa(userId: number): Promise<void> {
+  await postJson(`/api/admin/users/${userId}/mfa/reset`, {}, true);
+}
+
+export async function verifyAdminUserEmail(userId: number): Promise<void> {
+  await postJson(`/api/admin/users/${userId}/email/verify`, {}, true);
+}
+
+export async function assignAdminUserRole(userId: number, role: string): Promise<void> {
+  await postJson(`/api/admin/users/${userId}/role`, { role }, true);
+}
+
+export async function removeAdminUserRole(userId: number, role: string): Promise<void> {
+  await deleteJson(`/api/admin/users/${userId}/role/${encodeURIComponent(role)}`);
 }
 
 export async function discoverListings(filters: DiscoveryFilters, page = 1): Promise<DiscoveryResult> {
@@ -2066,6 +2580,15 @@ export async function getPublicAgentProfile(id: string): Promise<PublicAgentProf
     agencyName: nullableString(profile.agencyName, 'agency name'),
     agentRating: rating,
     agentReviewCount: count,
+    following: payload.following === true,
+    phone: nullableString(profile.phone, 'agent phone'),
+    city: nullableString(profile.city, 'agent city'),
+    specializations: Array.isArray(profile.specializations)
+      ? profile.specializations.filter((value): value is string => typeof value === 'string')
+      : [],
+    serviceAreas: Array.isArray(profile.serviceAreas)
+      ? profile.serviceAreas.filter((value): value is string => typeof value === 'string')
+      : [],
     reviews: payload.reviews.map((value): PublicAgentReview => {
       if (!isRecord(value)) throw new Error('The server returned an invalid agent review.');
       const reviewRating = nullableNumber(value.rating, 'agent review rating');

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -16,6 +17,9 @@ import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
 import {
   getAdminUsers,
+  resetAdminUserMfa,
+  updateAdminUserStatus,
+  verifyAdminUserEmail,
   type AdminUser,
   type AdminUserStatus,
 } from '@/constants/marketplaceApi';
@@ -38,6 +42,8 @@ export default function AdminUsersScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyUserId, setBusyUserId] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -79,6 +85,39 @@ export default function AdminUsersScreen() {
   const refresh = () => {
     setRefreshing(true);
     setRefreshKey((key) => key + 1);
+  };
+
+  const runUserAction = async (account: AdminUser, action: 'activate' | 'suspend' | 'reset-mfa' | 'verify-email') => {
+    setBusyUserId(account.id);
+    setActionError(null);
+    try {
+      if (action === 'activate') await updateAdminUserStatus(account.id, 'active');
+      if (action === 'suspend') await updateAdminUserStatus(account.id, 'suspended');
+      if (action === 'reset-mfa') await resetAdminUserMfa(account.id);
+      if (action === 'verify-email') await verifyAdminUserEmail(account.id);
+      refresh();
+    } catch (requestError: unknown) {
+      setActionError(requestError instanceof Error ? requestError.message : 'The account action could not be completed.');
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const confirmUserAction = (account: AdminUser, action: 'activate' | 'suspend' | 'reset-mfa' | 'verify-email') => {
+    const descriptions = {
+      activate: 'This will reactivate the account.',
+      suspend: 'This will suspend the account and revoke its sessions.',
+      'reset-mfa': 'This will disable MFA for the account.',
+      'verify-email': 'This will mark the account email as verified.',
+    };
+    Alert.alert('Confirm account action', descriptions[action], [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Confirm',
+        style: action === 'suspend' ? 'destructive' : 'default',
+        onPress: () => { void runUserAction(account, action); },
+      },
+    ]);
   };
 
   if (authLoading) {
@@ -128,8 +167,13 @@ export default function AdminUsersScreen() {
             <Text style={styles.eyebrow}>ADMIN WORKSPACE</Text>
             <Text accessibilityRole="header" style={styles.title}>People and access</Text>
             <Text style={styles.bodyText}>
-              Search shared account records by name, email, or phone. This view is read-only while account-safety actions are reconciled.
+              Search shared account records by name, email, or phone. Account actions are confirmed and enforced by the shared API.
             </Text>
+            {actionError ? (
+              <View accessibilityRole="alert" style={styles.errorCard}>
+                <Text style={styles.errorText}>{actionError}</Text>
+              </View>
+            ) : null}
             <View style={styles.searchRow}>
               <TextInput
                 accessibilityLabel="Search accounts"
@@ -204,13 +248,27 @@ export default function AdminUsersScreen() {
             tintColor="#087f5b"
           />
         }
-        renderItem={({ item }) => <AdminUserCard account={item} />}
+        renderItem={({ item }) => (
+          <AdminUserCard
+            account={item}
+            busy={busyUserId === item.id}
+            onAction={(action) => confirmUserAction(item, action)}
+          />
+        )}
       />
     </SafeAreaView>
   );
 }
 
-function AdminUserCard({ account }: { account: AdminUser }) {
+function AdminUserCard({
+  account,
+  busy,
+  onAction,
+}: {
+  account: AdminUser;
+  busy: boolean;
+  onAction: (action: 'activate' | 'suspend' | 'reset-mfa' | 'verify-email') => void;
+}) {
   const name = [account.firstName, account.lastName].filter(Boolean).join(' ');
   return (
     <View style={styles.card}>
@@ -228,6 +286,31 @@ function AdminUserCard({ account }: { account: AdminUser }) {
       {account.emailVerifiedAt ? <Text style={styles.bodyText}>Email verified</Text> : null}
       {account.createdAt ? <Text style={styles.bodyText}>Created {account.createdAt}</Text> : null}
       {account.lastLoginAt ? <Text style={styles.bodyText}>Last sign-in {account.lastLoginAt}</Text> : null}
+      {busy ? (
+        <ActivityIndicator color="#087f5b" style={styles.actionLoading} />
+      ) : (
+        <View style={styles.actionRow}>
+          {account.status !== 'active' ? (
+            <Pressable accessibilityRole="button" onPress={() => onAction('activate')} style={styles.actionButton}>
+              <Text style={styles.actionText}>Activate</Text>
+            </Pressable>
+          ) : (
+            <Pressable accessibilityRole="button" onPress={() => onAction('suspend')} style={styles.actionButton}>
+              <Text style={styles.actionText}>Suspend</Text>
+            </Pressable>
+          )}
+          {account.mfaEnabled ? (
+            <Pressable accessibilityRole="button" onPress={() => onAction('reset-mfa')} style={styles.actionButton}>
+              <Text style={styles.actionText}>Reset MFA</Text>
+            </Pressable>
+          ) : null}
+          {!account.emailVerifiedAt && account.email ? (
+            <Pressable accessibilityRole="button" onPress={() => onAction('verify-email')} style={styles.actionButton}>
+              <Text style={styles.actionText}>Verify email</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
     </View>
   );
 }
@@ -399,6 +482,28 @@ const styles = StyleSheet.create({
     fontSize: 17,
     lineHeight: 22,
     fontWeight: '800',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 14,
+  },
+  actionButton: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    backgroundColor: '#e8f3ec',
+  },
+  actionText: {
+    color: '#087f5b',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  actionLoading: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
   },
   primaryButton: {
     minHeight: 46,

@@ -1,5 +1,15 @@
 # Makazi Go mobile app
 
+The mobile app uses the shared Express API and database as the web app. Public discovery, agent
+profiles and following, listing save/like/report/share actions, bookings, messaging, tenant
+accounts, agent decisions, and administrator listing/post queues are implemented where the
+existing API exposes them.
+
+The following web capabilities are not yet complete in the native client and are not silently
+emulated locally: listing creation/editing and media management, full agent profile verification,
+sub-agent management, public post/showcase creation, complete agent/owner/workspace settings,
+and the full Django-style administrator settings/access/verifications/reports/audit queues.
+
 This folder contains the isolated Expo + React Native + TypeScript app. The web app and API remain at the repository root.
 
 ## Current stage

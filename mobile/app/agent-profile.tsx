@@ -16,6 +16,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import {
   getPublicAgentProfile,
+  setAgentFollowed,
   replyToAgentReview,
   reportAgentReview,
   resolveMediaUrl,
@@ -32,6 +33,7 @@ export default function AgentProfileScreen() {
   const [retryKey, setRetryKey] = useState(0);
   const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
   const [replyingTo, setReplyingTo] = useState<number | null>(null);
+  const [updatingFollow, setUpdatingFollow] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -68,6 +70,27 @@ export default function AgentProfileScreen() {
         },
       },
     ]);
+  };
+
+  const toggleFollow = async () => {
+    if (!profile || updatingFollow) return;
+    if (!user) {
+      Alert.alert('Sign in to follow agents', 'Followed agents can appear in your tenant profile.');
+      return;
+    }
+    setUpdatingFollow(true);
+    try {
+      const followed = !profile.following;
+      await setAgentFollowed(profile.id, followed);
+      setProfile((current) => current ? { ...current, following: followed } : current);
+    } catch (requestError: unknown) {
+      Alert.alert(
+        'Could not update follow',
+        requestError instanceof Error ? requestError.message : 'Please try again.',
+      );
+    } finally {
+      setUpdatingFollow(false);
+    }
   };
 
   const submitReply = async (reviewId: number) => {
@@ -125,19 +148,31 @@ export default function AgentProfileScreen() {
             )}
             {profile.bio ? <Text style={styles.bodyText}>{profile.bio}</Text> : null}
             {user?.id !== profile.id ? (
-              <Link
-                href={{
-                  pathname: '/compose-message',
-                  params: {
-                    id: String(profile.id),
-                    name: [profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Makazi Go agent',
-                  },
-                }}
-                asChild>
-                <Pressable accessibilityRole="button" style={styles.messageButton}>
-                  <Text style={styles.messageButtonText}>Message agent</Text>
+              <View style={styles.profileActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: profile.following, disabled: updatingFollow }}
+                  disabled={updatingFollow}
+                  onPress={() => void toggleFollow()}
+                  style={styles.followButton}>
+                  <Text style={styles.followButtonText}>
+                    {updatingFollow ? 'Saving…' : profile.following ? 'Following' : 'Follow agent'}
+                  </Text>
                 </Pressable>
-              </Link>
+                <Link
+                  href={{
+                    pathname: '/compose-message',
+                    params: {
+                      id: String(profile.id),
+                      name: [profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Makazi Go agent',
+                    },
+                  }}
+                  asChild>
+                  <Pressable accessibilityRole="button" style={styles.messageButton}>
+                    <Text style={styles.messageButtonText}>Message agent</Text>
+                  </Pressable>
+                </Link>
+              </View>
             ) : null}
           </View>
 
@@ -202,6 +237,9 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
   content: { padding: 18, paddingBottom: 36, gap: 14 },
   profileCard: { alignItems: 'flex-start', padding: 18, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df', gap: 8 },
+  profileActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
+  followButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15, borderWidth: 1, borderColor: '#087f5b', borderRadius: 11, backgroundColor: '#eef7f2' },
+  followButtonText: { color: '#087f5b', fontSize: 14, fontWeight: '700' },
   messageButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 6, paddingHorizontal: 15, borderRadius: 11, backgroundColor: '#087f5b' },
   messageButtonText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   avatar: { width: 76, height: 76, borderRadius: 38, backgroundColor: '#e8f3ec' },

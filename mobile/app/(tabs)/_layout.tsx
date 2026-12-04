@@ -16,13 +16,35 @@ export default function TabLayout() {
         tabBarActiveTintColor: Colors[colorScheme].tint,
         tabBarInactiveTintColor: Colors[colorScheme].tabIconDefault,
         headerShown: useClientOnlyValue(false, true),
+        tabBarStyle: {
+          position: 'absolute',
+          left: 12,
+          right: 12,
+          bottom: 10,
+          height: 68,
+          paddingTop: 8,
+          paddingBottom: 8,
+          borderTopWidth: 0,
+          borderRadius: 24,
+          backgroundColor: 'rgba(255, 255, 255, 0.94)',
+          borderWidth: 1,
+          borderColor: 'rgba(255, 255, 255, 0.78)',
+          shadowColor: '#06372b',
+          shadowOpacity: 0.16,
+          shadowRadius: 22,
+          shadowOffset: { width: 0, height: 8 },
+          elevation: 12,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '700',
+        },
       }}>
       <Tabs.Screen
         name="index"
         options={{
           title: 'Explore',
           headerShown: false,
-          tabBarStyle: { display: 'none' },
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{

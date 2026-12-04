@@ -272,6 +272,11 @@ export default function AdminScreen() {
                 <Text style={styles.peopleButtonText}>People and access</Text>
               </Pressable>
             </Link>
+            <Link href="./admin-agent-verifications" asChild>
+              <Pressable accessibilityRole="button" style={styles.peopleButton}>
+                <Text style={styles.peopleButtonText}>Agent approvals</Text>
+              </Pressable>
+            </Link>
             <ScrollView
               horizontal
               contentContainerStyle={styles.statusRow}

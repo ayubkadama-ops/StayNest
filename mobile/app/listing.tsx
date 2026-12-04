@@ -6,6 +6,7 @@ import {
   Linking,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   TextInput,
 } from 'react-native';
@@ -19,7 +20,9 @@ import {
   createBookingRequest,
   getListingDetails,
   reportReview,
+  reportListing,
   resolveMediaUrl,
+  setListingLiked,
   setListingSaved,
   type BookingRequestReceipt,
   type ListingDetails,
@@ -46,6 +49,7 @@ export default function ListingScreen() {
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
   const [bookingReceipt, setBookingReceipt] = useState<BookingRequestReceipt | null>(null);
   const [savingListing, setSavingListing] = useState(false);
+  const [updatingLike, setUpdatingLike] = useState(false);
   const idempotencyKey = useRef<string | null>(null);
   const bookingInFlight = useRef(false);
 
@@ -212,6 +216,64 @@ export default function ListingScreen() {
     }
   };
 
+  const toggleLikedListing = async () => {
+    if (!listing) return;
+    if (!user) {
+      Alert.alert('Sign in to like properties', 'A signed-in account is required.');
+      return;
+    }
+    if (updatingLike) return;
+    setUpdatingLike(true);
+    try {
+      const liked = listing.liked !== true;
+      await setListingLiked(listing.id, liked);
+      setDetails((current) => current
+        ? { ...current, listing: { ...current.listing, liked } }
+        : current);
+    } catch (requestError: unknown) {
+      Alert.alert('Could not update like', requestError instanceof Error ? requestError.message : 'Please try again.');
+    } finally {
+      setUpdatingLike(false);
+    }
+  };
+
+  const shareListing = async () => {
+    if (!listing) return;
+    const webUrl = `https://makazigo.com/properties/${encodeURIComponent(String(listing.id))}`;
+    await Share.share({
+      title: listing.title,
+      message: `${listing.title} — ${webUrl}`,
+      url: webUrl,
+    });
+  };
+
+  const reportListingAction = () => {
+    if (!listing) return;
+    if (!user) {
+      Alert.alert('Sign in to report', 'A signed-in account is required.');
+      return;
+    }
+    Alert.alert(
+      'Report this property?',
+      'The Makazi Go safety team will assess the listing.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Report',
+          style: 'destructive',
+          onPress: () => {
+            void reportListing(listing.id, 'Potentially inappropriate listing')
+              .then(() => Alert.alert('Report sent', 'Thank you for helping keep Makazi Go safe.'))
+              .catch((requestError: unknown) => Alert.alert(
+                'Report not sent',
+                requestError instanceof Error ? requestError.message : 'Please try again.',
+              ));
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <Stack.Screen options={{ title: 'Property details', headerShown: true }} />
@@ -305,6 +367,24 @@ export default function ListingScreen() {
                 {savingListing ? 'Saving…' : listing.saved === true ? 'Remove from saved properties' : 'Save property'}
               </Text>
             </Pressable>
+            <View style={styles.propertyActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: listing.liked === true, disabled: updatingLike }}
+                disabled={updatingLike}
+                onPress={() => void toggleLikedListing()}
+                style={styles.propertyActionButton}>
+                <Text style={styles.propertyActionText}>
+                  {updatingLike ? 'Saving…' : listing.liked === true ? '♥ Liked' : '♡ Like'}
+                </Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={() => void shareListing()} style={styles.propertyActionButton}>
+                <Text style={styles.propertyActionText}>Share</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={reportListingAction} style={styles.propertyActionButton}>
+                <Text style={styles.propertyActionText}>Report</Text>
+              </Pressable>
+            </View>
 
             <View style={styles.factsCard}>
               <Fact label="Property" value={listing.propertyType} />
@@ -930,6 +1010,27 @@ const styles = StyleSheet.create({
   savePropertyText: {
     color: '#176b48',
     fontSize: 14,
+    fontWeight: '700',
+  },
+  propertyActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  propertyActionButton: {
+    minHeight: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: '#b8d7c2',
+    borderRadius: 12,
+    backgroundColor: '#eef7f2',
+  },
+  propertyActionText: {
+    color: '#176b48',
+    fontSize: 13,
     fontWeight: '700',
   },
   factsCard: {

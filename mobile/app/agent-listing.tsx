@@ -1,0 +1,476 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+} from 'react-native';
+import { File } from 'expo-file-system';
+import * as ImagePicker from 'expo-image-picker';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { Text, View } from '@/components/Themed';
+import {
+  createAgentListing,
+  getAgentListings,
+  updateAgentListing,
+  uploadAgentListingMedia,
+  type AgentListingInput,
+} from '@/constants/marketplaceApi';
+
+type UploadAsset = { uri: string; name: string; mimeType: string };
+type ListingForm = AgentListingInput;
+
+const initialForm: ListingForm = {
+  title: '',
+  description: '',
+  propertyType: 'house',
+  transactionType: 'stay',
+  rentalMode: 'short_term',
+  city: '',
+  addressLine1: '',
+  region: '',
+  district: '',
+  neighborhood: '',
+  salePrice: '',
+  nightlyPrice: '',
+  monthlyPrice: '',
+  yearlyPrice: '',
+  bedrooms: '1',
+  beds: '1',
+  bathrooms: '1',
+  maxGuests: '1',
+  propertySize: '',
+  furnished: '',
+  plotSize: '',
+  plotSizeUnit: 'sqm',
+  landUse: '',
+  titleStatus: '',
+  floorArea: '',
+  commercialUse: '',
+  amenities: [],
+  advertisingAuthorization: '',
+  authorizationNotes: '',
+  authorizationAttested: false,
+  documentType: 'business_license',
+};
+
+const categories = [
+  ['house', 'House'],
+  ['apartment', 'Apartment'],
+  ['room', 'Room'],
+  ['hotel', 'Hotel'],
+  ['land', 'Land'],
+  ['commercial', 'Commercial'],
+] as const;
+
+function assetFile(asset: UploadAsset): Blob {
+  return new File(asset.uri);
+}
+
+function getUploadAsset(asset: ImagePicker.ImagePickerAsset): UploadAsset {
+  const uriParts = asset.uri.split('/');
+  const extension = asset.mimeType?.split('/')[1] || 'jpg';
+  return {
+    uri: asset.uri,
+    name: asset.fileName || uriParts[uriParts.length - 1] || `upload.${extension}`,
+    mimeType: asset.mimeType || `image/${extension}`,
+  };
+}
+
+export default function AgentListingScreen() {
+  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const rawId = Array.isArray(params.id) ? params.id[0] : params.id;
+  const listingId = rawId && /^[1-9]\d*$/.test(rawId) ? Number(rawId) : null;
+  const router = useRouter();
+  const [form, setForm] = useState(initialForm);
+  const [document, setDocument] = useState<UploadAsset | null>(null);
+  const [media, setMedia] = useState<UploadAsset[]>([]);
+  const [loading, setLoading] = useState(Boolean(rawId));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const isEditing = listingId !== null;
+  const allowedTransactions = useMemo(() => (
+    form.propertyType === 'land' || form.propertyType === 'commercial'
+      ? [['sale', 'Buy'], ['rent', 'Rent']] as const
+      : [['stay', 'Stay'], ['rent', 'Rent'], ['sale', 'Buy'], ['both', 'Both']] as const
+  ), [form.propertyType]);
+
+  useEffect(() => {
+    if (!rawId) return;
+    if (!listingId) {
+      setError('This property link is invalid.');
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    void getAgentListings()
+      .then((listings) => {
+        const listing = listings.find((item) => item.id === listingId);
+        if (!listing) throw new Error('You do not have access to edit this property.');
+        if (active) {
+          const transaction = (['sale', 'rent', 'stay', 'both'].includes(listing.transactionType || '')
+            ? listing.transactionType
+            : 'rent') as ListingForm['transactionType'];
+          setForm((current) => ({
+            ...current,
+            title: listing.title,
+            description: listing.description || '',
+            propertyType: listing.propertyType || 'house',
+            transactionType: transaction,
+            rentalMode: transaction === 'sale' || transaction === 'rent'
+              ? 'long_term'
+              : transaction === 'both' ? 'both' : 'short_term',
+            city: listing.city || '',
+            addressLine1: listing.addressLine1 || '',
+            region: listing.region || '',
+            district: listing.district || '',
+            neighborhood: listing.neighborhood || '',
+            salePrice: listing.salePrice?.toString() || '',
+            nightlyPrice: listing.nightlyPrice?.toString() || '',
+            monthlyPrice: listing.monthlyPrice?.toString() || '',
+            yearlyPrice: listing.yearlyPrice?.toString() || '',
+            bedrooms: listing.bedrooms?.toString() || '0',
+            beds: listing.beds?.toString() || '0',
+            bathrooms: listing.bathrooms?.toString() || '1',
+            maxGuests: listing.maxGuests?.toString() || '1',
+            propertySize: listing.propertySize?.toString() || '',
+            furnished: listing.furnished || '',
+            plotSize: listing.plotSize?.toString() || '',
+            plotSizeUnit: listing.plotSizeUnit || 'sqm',
+            landUse: listing.landUse || '',
+            titleStatus: listing.titleStatus || '',
+            floorArea: listing.floorArea?.toString() || '',
+            commercialUse: listing.commercialUse || '',
+          }));
+        }
+      })
+      .catch((requestError: unknown) => {
+        if (active) setError(requestError instanceof Error ? requestError.message : 'Property details could not be loaded.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [listingId, rawId]);
+
+  const setField = <K extends keyof ListingForm>(key: K, value: ListingForm[K]) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setError(null);
+  };
+
+  const chooseDocument = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 0.9,
+      });
+      if (!result.canceled && result.assets[0]) setDocument(getUploadAsset(result.assets[0]));
+    } catch (pickerError: unknown) {
+      setError(pickerError instanceof Error ? pickerError.message : 'The document photo picker could not be opened.');
+    }
+  };
+
+  const chooseMedia = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: isEditing ? ['images'] : ['images', 'videos'],
+        allowsMultipleSelection: true,
+        selectionLimit: 10,
+        quality: 0.85,
+      });
+      if (!result.canceled) {
+        setMedia(result.assets.slice(0, 10).map(getUploadAsset));
+      }
+    } catch (pickerError: unknown) {
+      setError(pickerError instanceof Error ? pickerError.message : 'The property media picker could not be opened.');
+    }
+  };
+
+  const submit = async () => {
+    setError(null);
+    if (!form.title.trim() || !form.description.trim() || !form.city.trim() || !form.addressLine1.trim()) {
+      setError('Title, description, city, and street address are required.');
+      return;
+    }
+    if (!isEditing && (!document || media.length < 5)) {
+      setError('A registration document photo and at least five property photos or videos are required.');
+      return;
+    }
+    if (form.advertisingAuthorization && !form.authorizationAttested) {
+      setError('Confirm that you own or are authorized to advertise this property.');
+      return;
+    }
+    setSaving(true);
+    try {
+      if (isEditing && listingId) {
+        const status = await updateAgentListing(listingId, form);
+        if (media.length) await uploadAgentListingMedia(listingId, media.map((item) => ({
+          file: assetFile(item),
+          filename: item.name,
+        })));
+        Alert.alert('Property updated', `Your changes were saved. Current status: ${status.replace(/_/g, ' ')}.`);
+      } else if (document) {
+        await createAgentListing(
+          form,
+          assetFile(document),
+          document.name,
+          media.map((item) => ({ file: assetFile(item), filename: item.name })),
+        );
+        Alert.alert('Submitted for review', 'Your property and supporting media were submitted to the moderation queue.');
+      }
+      router.replace('/(tabs)/agent');
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The property could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const transactionChange = (transactionType: ListingForm['transactionType']) => {
+    const rentalMode = transactionType === 'sale' || transactionType === 'rent'
+      ? 'long_term'
+      : transactionType === 'both' ? 'both' : 'short_term';
+    setForm((current) => ({ ...current, transactionType, rentalMode }));
+  };
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.centered}><ActivityIndicator color="#087f5b" /><Text>Loading your property…</Text></View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.safeArea}>
+      <Stack.Screen options={{ title: isEditing ? 'Edit property' : 'Create property', headerShown: true }} />
+      <StatusBar style="dark" />
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Text style={styles.eyebrow}>AGENT WORKSPACE</Text>
+        <Text accessibilityRole="header" style={styles.title}>
+          {isEditing ? 'Update your property' : 'List a property'}
+        </Text>
+        <Text style={styles.intro}>
+          New listings need a registration document and at least five photos or videos. Submissions enter review before publication.
+        </Text>
+
+        <Section title="1. Property type">
+          <ChoiceRow values={categories} selected={form.propertyType} onSelect={(value) => {
+            const nextType = value;
+            const nextTransaction = ['land', 'commercial'].includes(nextType)
+              && ['stay', 'both'].includes(form.transactionType) ? 'rent' : form.transactionType;
+            setForm((current) => ({
+              ...current,
+              propertyType: nextType,
+              transactionType: nextTransaction,
+              rentalMode: nextTransaction === 'sale' || nextTransaction === 'rent'
+                ? 'long_term' : nextTransaction === 'both' ? 'both' : 'short_term',
+            }));
+          }} />
+          <Text style={styles.label}>Offer</Text>
+          <ChoiceRow values={allowedTransactions} selected={form.transactionType} onSelect={transactionChange} />
+        </Section>
+
+        <Section title="2. Description and location">
+          <Field label="Property title" value={form.title} onChangeText={(value) => setField('title', value)} />
+          <Field label="Description" value={form.description} onChangeText={(value) => setField('description', value)} multiline />
+          <Field label="City" value={form.city} onChangeText={(value) => setField('city', value)} />
+          <Field label="Street address" value={form.addressLine1} onChangeText={(value) => setField('addressLine1', value)} />
+          <Field label="Region" value={form.region} onChangeText={(value) => setField('region', value)} />
+          <Field label="District" value={form.district} onChangeText={(value) => setField('district', value)} />
+          <Field label="Neighborhood" value={form.neighborhood} onChangeText={(value) => setField('neighborhood', value)} />
+        </Section>
+
+        <Section title="3. Price and property details">
+          {form.transactionType === 'sale' ? <Field label="Sale price (TZS)" value={form.salePrice} onChangeText={(value) => setField('salePrice', value)} numeric /> : null}
+          {['stay', 'both'].includes(form.transactionType) ? <Field label="Nightly price (TZS)" value={form.nightlyPrice} onChangeText={(value) => setField('nightlyPrice', value)} numeric /> : null}
+          {['rent', 'both'].includes(form.transactionType) ? (
+            <>
+              <Field label="Monthly price (TZS)" value={form.monthlyPrice} onChangeText={(value) => setField('monthlyPrice', value)} numeric />
+              <Field label="Yearly price (TZS)" value={form.yearlyPrice} onChangeText={(value) => setField('yearlyPrice', value)} numeric />
+            </>
+          ) : null}
+          {form.propertyType === 'land' ? (
+            <>
+              <Field label="Plot size" value={form.plotSize} onChangeText={(value) => setField('plotSize', value)} numeric />
+              <Text style={styles.label}>Plot unit</Text>
+              <ChoiceRow values={[['sqm', 'm²'], ['acres', 'Acres'], ['hectares', 'Hectares']]} selected={form.plotSizeUnit} onSelect={(value) => setField('plotSizeUnit', value)} />
+              <Field label="Land use or zoning" value={form.landUse} onChangeText={(value) => setField('landUse', value)} />
+              <Text style={styles.label}>Advertiser-reported title status</Text>
+              <ChoiceRow values={ [['unknown', 'Unknown'], ['title_deed', 'Title deed'], ['offer', 'Offer'], ['customary', 'Customary'], ['other', 'Other']] } selected={form.titleStatus} onSelect={(value) => setField('titleStatus', value)} />
+            </>
+          ) : null}
+          {form.propertyType === 'commercial' ? (
+            <>
+              <Field label="Floor area (m²)" value={form.floorArea} onChangeText={(value) => setField('floorArea', value)} numeric />
+              <Text style={styles.label}>Commercial use</Text>
+              <ChoiceRow values={ [['office', 'Office'], ['retail', 'Retail'], ['hospitality', 'Hospitality'], ['warehouse', 'Warehouse'], ['mixed_use', 'Mixed use'], ['other', 'Other']] } selected={form.commercialUse} onSelect={(value) => setField('commercialUse', value)} />
+            </>
+          ) : null}
+          {!['land', 'commercial'].includes(form.propertyType) ? (
+            <>
+              <Field label="Property area (m²)" value={form.propertySize} onChangeText={(value) => setField('propertySize', value)} numeric />
+              <Text style={styles.label}>Furnishing</Text>
+              <ChoiceRow values={ [['', 'Not specified'], ['furnished', 'Furnished'], ['partially_furnished', 'Partly furnished'], ['unfurnished', 'Unfurnished']] } selected={form.furnished} onSelect={(value) => setField('furnished', value)} />
+              <Field label="Bedrooms" value={form.bedrooms} onChangeText={(value) => setField('bedrooms', value)} numeric />
+              <Field label="Beds" value={form.beds} onChangeText={(value) => setField('beds', value)} numeric />
+              <Field label="Bathrooms" value={form.bathrooms} onChangeText={(value) => setField('bathrooms', value)} numeric />
+              <Field label="Maximum guests" value={form.maxGuests} onChangeText={(value) => setField('maxGuests', value)} numeric />
+            </>
+          ) : null}
+          <Field
+            label="Amenities (comma separated)"
+            value={form.amenities.join(', ')}
+            onChangeText={(value) => setField('amenities', value.split(',').map((item) => item.trim()).filter(Boolean).slice(0, 20))}
+          />
+        </Section>
+
+        <Section title="4. Advertising authority">
+          <Text style={styles.label}>Your authority to list</Text>
+          <ChoiceRow values={ [['owner', 'Owner'], ['authorized_agent', 'Authorized agent'], ['agency', 'Agency'], ['other', 'Other']] } selected={form.advertisingAuthorization} onSelect={(value) => setField('advertisingAuthorization', value)} />
+          <Field label="Authority notes" value={form.authorizationNotes} onChangeText={(value) => setField('authorizationNotes', value)} />
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: form.authorizationAttested }}
+            onPress={() => setField('authorizationAttested', !form.authorizationAttested)}
+            style={styles.checkRow}>
+            <Text style={styles.checkbox}>{form.authorizationAttested ? '☑' : '☐'}</Text>
+            <Text style={styles.bodyText}>I confirm I own or am authorized to advertise this property.</Text>
+          </Pressable>
+        </Section>
+
+        {!isEditing ? (
+          <Section title="5. Documents and media">
+            <Text style={styles.bodyText}>Choose a clear photo of the registration document; the verification team reviews it securely.</Text>
+            <Pressable accessibilityRole="button" onPress={() => void chooseDocument()} style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>{document ? `Document selected: ${document.name}` : 'Choose registration document photo'}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => void chooseMedia()} style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>Choose property photos/videos ({media.length}/10)</Text>
+            </Pressable>
+            {media.length ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.previewRow}>
+                {media.map((item, index) => (
+                  item.mimeType.startsWith('video/')
+                    ? <View key={`${item.uri}-${index}`} style={styles.videoPreview}><Text style={styles.videoText}>Video {index + 1}</Text></View>
+                    : <Image key={`${item.uri}-${index}`} source={{ uri: item.uri }} style={styles.previewImage} />
+                ))}
+              </ScrollView>
+            ) : null}
+          </Section>
+        ) : (
+          <Section title="5. Add photos">
+            <Text style={styles.bodyText}>You can add up to ten photos. Existing gallery items remain unchanged.</Text>
+            <Pressable accessibilityRole="button" onPress={() => void chooseMedia()} style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>Choose additional photos ({media.length}/10)</Text>
+            </Pressable>
+          </Section>
+        )}
+
+        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+        <Pressable accessibilityRole="button" disabled={saving} onPress={() => void submit()} style={[styles.submitButton, saving && styles.disabled]}>
+          {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>{isEditing ? 'Save changes' : 'Submit for review'}</Text>}
+        </Pressable>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return <View style={styles.section}><Text style={styles.sectionTitle}>{title}</Text>{children}</View>;
+}
+
+function ChoiceRow<T extends string>({
+  values,
+  selected,
+  onSelect,
+}: {
+  values: readonly (readonly [T, string])[];
+  selected: string;
+  onSelect: (value: T) => void;
+}) {
+  return (
+    <View style={styles.choiceRow}>
+      {values.map(([value, label]) => (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: selected === value }}
+          key={value}
+          onPress={() => onSelect(value)}
+          style={[styles.choice, selected === value && styles.choiceSelected]}>
+          <Text style={[styles.choiceText, selected === value && styles.choiceTextSelected]}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChangeText,
+  multiline = false,
+  numeric = false,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  multiline?: boolean;
+  numeric?: boolean;
+}) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        accessibilityLabel={label}
+        keyboardType={numeric ? 'decimal-pad' : 'default'}
+        multiline={multiline}
+        onChangeText={onChangeText}
+        placeholder={label}
+        placeholderTextColor="#718176"
+        style={[styles.input, multiline && styles.multiline]}
+        value={value}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: '#eef5f1' },
+  content: { padding: 16, paddingBottom: 42, gap: 12 },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  title: { color: '#102b24', fontSize: 28, lineHeight: 34, fontWeight: '800' },
+  intro: { color: '#61736c', fontSize: 14, lineHeight: 21 },
+  section: { padding: 16, gap: 10, borderWidth: 1, borderColor: 'rgba(255,255,255,0.82)', borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.9)' },
+  sectionTitle: { color: '#102b24', fontSize: 17, fontWeight: '800' },
+  field: { gap: 5 },
+  label: { color: '#40584e', fontSize: 12, fontWeight: '700' },
+  input: { minHeight: 44, paddingHorizontal: 12, borderWidth: 1, borderColor: '#dce6e0', borderRadius: 12, color: '#102b24', backgroundColor: '#fff' },
+  multiline: { minHeight: 110, paddingTop: 10, textAlignVertical: 'top' },
+  choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  choice: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 11, borderWidth: 1, borderColor: '#dce6e0', borderRadius: 12, backgroundColor: '#fff' },
+  choiceSelected: { borderColor: '#087f5b', backgroundColor: '#e8f3ec' },
+  choiceText: { color: '#52655a', fontSize: 12, fontWeight: '600' },
+  choiceTextSelected: { color: '#087f5b', fontWeight: '800' },
+  bodyText: { color: '#53665b', fontSize: 13, lineHeight: 19 },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 5 },
+  checkbox: { color: '#087f5b', fontSize: 20 },
+  secondaryButton: { minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: '#b7cec2', borderRadius: 12, backgroundColor: '#f5faf7' },
+  secondaryText: { color: '#087f5b', fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  previewRow: { gap: 8 },
+  previewImage: { width: 76, height: 76, borderRadius: 12 },
+  videoPreview: { width: 76, height: 76, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#dce8df' },
+  videoText: { color: '#173222', fontSize: 11, fontWeight: '700' },
+  error: { padding: 12, borderRadius: 12, color: '#7b261c', backgroundColor: '#fff1ed' },
+  submitButton: { minHeight: 50, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: '#087f5b' },
+  submitText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  disabled: { opacity: 0.6 },
+});

@@ -15,6 +15,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import {
   decideAgentBooking,
+  archiveAgentListing,
   getAgentBookings,
   getAgentListings,
   getAgentSummary,
@@ -39,6 +40,7 @@ export default function AgentWorkspaceScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
+  const [busyListingId, setBusyListingId] = useState<number | null>(null);
 
   const canUseWorkspace = user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role)) === true;
   const canManageListings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('listings.manage'));
@@ -158,6 +160,27 @@ export default function AgentWorkspaceScreen() {
     );
   };
 
+  const confirmArchive = (listing: AgentListing) => {
+    Alert.alert(
+      'Archive this property?',
+      `${listing.title} will be removed from active management and public discovery.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Archive',
+          style: 'destructive',
+          onPress: () => {
+            setBusyListingId(listing.id);
+            void archiveAgentListing(listing.id)
+              .then(() => setRefreshKey((key) => key + 1))
+              .catch((requestError: unknown) => setActionError(errorMessage(requestError, 'The property could not be archived.')))
+              .finally(() => setBusyListingId(null));
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <StatusBar style="dark" />
@@ -184,6 +207,31 @@ export default function AgentWorkspaceScreen() {
             Manage your properties and respond to customer requests.
           </Text>
         </View>
+        {canUseWorkspace ? (
+          <View style={styles.workspaceLinks}>
+            {(!user.isSubAgent || user.permissions.includes('profile.manage')) ? (
+              <Link href="./agent-profile-edit" asChild>
+                <Pressable accessibilityRole="button" style={styles.workspaceLink}>
+                  <Text style={styles.workspaceLinkText}>Edit professional profile</Text>
+                </Pressable>
+              </Link>
+            ) : null}
+            {user.roles.includes('agent') && !user.isSubAgent ? (
+              <Link href="./agent-team" asChild>
+                <Pressable accessibilityRole="button" style={styles.workspaceLink}>
+                  <Text style={styles.workspaceLinkText}>Manage team</Text>
+                </Pressable>
+              </Link>
+            ) : null}
+            {(!user.isSubAgent || user.permissions.includes('listings.create')) ? (
+              <Link href="./agent-post" asChild>
+                <Pressable accessibilityRole="button" style={styles.workspaceLink}>
+                  <Text style={styles.workspaceLinkText}>Create showcase post</Text>
+                </Pressable>
+              </Link>
+            ) : null}
+          </View>
+        ) : null}
 
         {sessionLoading ? (
           <LoadingState message="Checking your session…" />
@@ -251,12 +299,27 @@ export default function AgentWorkspaceScreen() {
               ) : listingsError ? (
                 <ErrorCard message={listingsError} onRetry={refreshWorkspace} />
               ) : listings.length ? (
-                listings.map((listing) => <AgentListingCard key={listing.id} listing={listing} />)
+                listings.map((listing) => (
+                  <AgentListingCard
+                    key={listing.id}
+                    listing={listing}
+                    canManage={canManageListings}
+                    busy={busyListingId === listing.id}
+                    onArchive={confirmArchive}
+                  />
+                ))
               ) : (
                 <View style={styles.emptyCard}>
                   <Text style={styles.bodyText}>You have no properties yet. Create a listing to get started.</Text>
                 </View>
               )}
+              {canUseWorkspace && (!user.isSubAgent || user.permissions.includes('listings.create')) ? (
+                <Link href="./agent-listing" asChild>
+                  <Pressable accessibilityRole="button" style={styles.primaryButton}>
+                    <Text style={styles.primaryButtonText}>Create a property</Text>
+                  </Pressable>
+                </Link>
+              ) : null}
             </View>
 
             <View style={styles.section}>
@@ -321,7 +384,17 @@ function StatCard({
   );
 }
 
-function AgentListingCard({ listing }: { listing: AgentListing }) {
+function AgentListingCard({
+  listing,
+  canManage,
+  busy,
+  onArchive,
+}: {
+  listing: AgentListing;
+  canManage: boolean;
+  busy: boolean;
+  onArchive: (listing: AgentListing) => void;
+}) {
   const price = listing.salePrice ?? listing.nightlyPrice ?? listing.monthlyPrice ?? listing.yearlyPrice;
   const period = listing.salePrice !== null
     ? 'for sale'
@@ -346,6 +419,18 @@ function AgentListingCard({ listing }: { listing: AgentListing }) {
       </Text>
       {listing.updatedAt ? (
         <Text style={styles.itemDate}>Updated {formatDate(listing.updatedAt)}</Text>
+      ) : null}
+      {canManage && listing.status !== 'archived' ? (
+        <View style={styles.decisionRow}>
+          <Link href={{ pathname: './agent-listing', params: { id: String(listing.id) } }} asChild>
+            <Pressable accessibilityRole="button" style={styles.refreshButton}>
+              <Text style={styles.refreshText}>Edit property</Text>
+            </Pressable>
+          </Link>
+          <Pressable accessibilityRole="button" disabled={busy} onPress={() => onArchive(listing)} style={styles.declineButton}>
+            <Text style={styles.declineText}>{busy ? 'Archiving…' : 'Archive'}</Text>
+          </Pressable>
+        </View>
       ) : null}
     </View>
   );
@@ -479,6 +564,26 @@ const styles = StyleSheet.create({
   pageHeading: {
     paddingTop: 14,
     paddingBottom: 20,
+  },
+  workspaceLinks: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  workspaceLink: {
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 11,
+    borderWidth: 1,
+    borderColor: '#b7cec2',
+    borderRadius: 12,
+    backgroundColor: '#f5faf7',
+  },
+  workspaceLinkText: {
+    color: '#087f5b',
+    fontSize: 12,
+    fontWeight: '700',
   },
   eyebrow: {
     marginBottom: 7,
