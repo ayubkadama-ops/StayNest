@@ -2,19 +2,19 @@
 
 The mobile app uses the shared Express API and database as the web app. Public discovery, agent
 profiles and following, listing save/like/report/share actions, bookings, messaging, tenant
-accounts, agent decisions, and administrator listing/post queues are implemented where the
-existing API exposes them.
+accounts, agent listing/profile/team/showcase workflows, and administrator listing/post/user and
+agent-approval actions are implemented where the existing API exposes them.
 
 The following web capabilities are not yet complete in the native client and are not silently
-emulated locally: listing creation/editing and media management, full agent profile verification,
-sub-agent management, public post/showcase creation, complete agent/owner/workspace settings,
-and the full Django-style administrator settings/access/verifications/reports/audit queues.
+emulated locally: media reordering/removal and verification-document upload, full owner/workspace
+settings, Google sign-in and MFA setup, and the remaining Django-style administrator
+settings/access/badge/booking/identity-document/reports/audit queues.
 
 This folder contains the isolated Expo + React Native + TypeScript app. The web app and API remain at the repository root.
 
 ## Current stage
 
-The native Explore screen loads published listings from the shared API and supports text/location/property-type/rental-mode/sort filters, saved properties, and saved-search management. Listing details include media, amenities, agent attribution, reviews, and booking/viewing requests. Tenant account screens support profile/photo editing, bookings, reviews, saved homes, search alerts, notification preferences, password changes, and reviewed account-deletion requests. Secure messaging includes an inbox, conversation history, block/report controls, and a separate system-notification center. Account also supports server-session sign-in, MFA challenge, password recovery, sign-out, administrator access, and tenant/agent registration. Agent applications remain pending approval; the mobile client does not grant agent access. The Agent workspace supports summary, permitted inventory/bookings, and booking decisions. The Admin workspace currently covers metrics, read-only people, listing moderation, and post moderation. Google sign-in, complete agent listing/profile and sub-agent workflows, the remaining admin sections, push notifications, and substantial web parity remain open. Photo-library access is requested only when the tenant chooses a profile image; camera and microphone permissions are disabled. The app uses a light theme and shares the canonical API/database with web and admin. See [`docs/feature-parity.md`](./docs/feature-parity.md) and [`AI-HANDOFF.md`](./AI-HANDOFF.md).
+The native Explore screen loads published listings from the shared API and supports text/location/property-type/rental-mode/sort filters, saved properties, and saved-search management. Listing details include media, amenities, agent attribution, reviews, and booking/viewing requests. Tenant account screens support profile/photo editing, bookings, reviews, saved homes, search alerts, notification preferences, password changes, and reviewed account-deletion requests. Secure messaging includes an inbox, conversation history, block/report controls, and a separate system-notification center. Account also supports server-session sign-in, MFA challenge, password recovery, sign-out, administrator access, and tenant/agent registration. Agent applications remain pending approval; the mobile client does not grant agent access. The Agent workspace supports permitted inventory/bookings, listing create/edit/archive, profile changes, team permissions, showcase creation, and booking decisions. The Admin workspace includes metrics, searchable people with protected status/MFA/email actions, listing/post moderation, and agent approvals. Google sign-in, verification-document workflows, broader admin sections, push notifications, and substantial web parity remain open. Photo-library access is requested only when the tenant chooses a profile image; camera and microphone permissions are disabled. The app uses a light theme and shares the canonical API/database with web and admin. See [`docs/feature-parity.md`](./docs/feature-parity.md) and [`AI-HANDOFF.md`](./AI-HANDOFF.md).
 
 ## Local development
 
