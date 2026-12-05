@@ -43,6 +43,7 @@ import { validateIdentityDocuments } from './identity-verification.js';
 import { securityHeaders } from './security-headers.js';
 import { resolveLegacyAiRoute } from './legacy-ai-route.js';
 import { isAllowedCorsOrigin } from './cors-origin.js';
+import { sessionCookieOptions } from './session-cookie.js';
 import {
   nextPropertyVerificationCheck,
   resetPropertyLocationChecks,
@@ -353,7 +354,7 @@ app.use(session({
   saveUninitialized: false,
   proxy: trustProxy,
   rolling: true,
-  cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', path: '/', maxAge: SESSION_IDLE_TIMEOUT }
+  cookie: sessionCookieOptions(process.env.NODE_ENV, SESSION_IDLE_TIMEOUT)
 }));
 app.use((req, res, next) => {
   const now = Date.now();

@@ -2149,7 +2149,10 @@ export async function signInAdminGate(
   }
 
   const user = await getCurrentUser();
-  if (!user?.roles.includes('administrator')) {
+  if (!user) {
+    throw new Error('Administrator sign-in succeeded, but the server session could not be restored. Check cross-site cookie support and retry.');
+  }
+  if (!user.roles.includes('administrator')) {
     throw new Error('The server did not grant administrator access.');
   }
   return user;

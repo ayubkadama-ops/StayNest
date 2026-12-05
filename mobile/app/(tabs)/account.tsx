@@ -298,10 +298,10 @@ export default function AccountScreen() {
             {adminMode ? (
               <>
                 <Text style={styles.bodyText}>
-                  Use the protected founder-console credentials configured for this StayNest environment.
+                  Existing administrator accounts should sign in with the same email or username and password used on the web. Use regular sign-in for those accounts; founder-console access uses a separate protected credential.
                 </Text>
                 <Text style={styles.adminAccessNotice}>
-                  Founder-console access also requires an approved network address. This app uses the same server check and cannot bypass it.
+                  Founder-console credentials also require an approved network address. This app uses the same server check and cannot bypass it.
                 </Text>
                 <TextInput
                   accessibilityLabel="Administrator username"
