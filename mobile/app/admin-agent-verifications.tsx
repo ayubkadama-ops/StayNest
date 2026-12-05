@@ -13,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   decideAdminAgentVerification,
   getAdminAgentVerifications,
@@ -120,6 +121,7 @@ export default function AdminAgentVerificationsScreen() {
         refreshControl={<RefreshControl onRefresh={refresh} refreshing={refreshing} tintColor="#087f5b" />}
         ListHeaderComponent={
           <View style={styles.header}>
+            <AdminWorkspaceHeader />
             <Text style={styles.eyebrow}>ADMIN WORKSPACE</Text>
             <Text accessibilityRole="header" style={styles.title}>Agent verifications</Text>
             <Text style={styles.bodyText}>Review agent and sub-agent account details and record an audited decision.</Text>

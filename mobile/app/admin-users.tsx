@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -9,12 +9,13 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link, useRouter } from 'expo-router';
+import { Href, Link, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   getAdminUsers,
   assignAdminUserRole,
@@ -27,7 +28,8 @@ import {
   type AdminUserStatus,
 } from '@/constants/marketplaceApi';
 
-const userStatuses: { label: string; value: AdminUserStatus }[] = [
+const userStatuses: { label: string; value: AdminUserStatus | 'all' }[] = [
+  { label: 'All users', value: 'all' },
   { label: 'Pending', value: 'pending' },
   { label: 'Active', value: 'active' },
   { label: 'Suspended', value: 'suspended' },
@@ -39,19 +41,26 @@ export default function AdminUsersScreen() {
   const router = useRouter();
   const isAdministrator = Boolean(user?.roles.includes('administrator'));
   const isFounderConsole = isAdministrator && user?.id === null;
-  const [status, setStatus] = useState<AdminUserStatus>('pending');
+  const [status, setStatus] = useState<AdminUserStatus | 'all'>('all');
   const [query, setQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [hasMore, setHasMore] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyUserId, setBusyUserId] = useState<number | null>(null);
+  const listRequestIdRef = useRef(0);
+  const loadingMoreRequestRef = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
+    const requestId = ++listRequestIdRef.current;
+    loadingMoreRequestRef.current = null;
+    setLoadingMore(false);
     if (authLoading || !isAdministrator) {
       setLoading(authLoading);
       setUsers([]);
@@ -61,10 +70,15 @@ export default function AdminUsersScreen() {
     }
 
     setLoading(true);
+    setUsers([]);
+    setHasMore(false);
     setError(null);
-    void getAdminUsers(status, appliedQuery)
+    void getAdminUsers(status, appliedQuery, 0)
       .then((result) => {
-        if (active) setUsers(result);
+        if (active) {
+          setUsers(result.users);
+          setHasMore(result.hasMore);
+        }
       })
       .catch((requestError: unknown) => {
         if (!active) return;
@@ -91,6 +105,27 @@ export default function AdminUsersScreen() {
     setRefreshing(true);
     setRefreshKey((key) => key + 1);
   };
+
+  const loadMoreUsers = useCallback(async () => {
+    const requestId = listRequestIdRef.current;
+    if (!isAdministrator || !hasMore || loading || refreshing || loadingMoreRequestRef.current === requestId) return;
+    loadingMoreRequestRef.current = requestId;
+    setLoadingMore(true);
+    try {
+      const result = await getAdminUsers(status, appliedQuery, users.length);
+      if (requestId !== listRequestIdRef.current) return;
+      setUsers((current) => [...current, ...result.users]);
+      setHasMore(result.hasMore);
+    } catch (requestError: unknown) {
+      if (requestId !== listRequestIdRef.current) return;
+      setError(requestError instanceof Error ? requestError.message : 'More accounts could not be loaded.');
+    } finally {
+      if (loadingMoreRequestRef.current === requestId) {
+        loadingMoreRequestRef.current = null;
+        setLoadingMore(false);
+      }
+    }
+  }, [appliedQuery, hasMore, isAdministrator, loading, refreshing, status, users.length]);
 
   const runUserAction = async (account: AdminUser, action: 'activate' | 'suspend' | 'delete' | 'reset-mfa' | 'verify-email') => {
     setBusyUserId(account.id);
@@ -163,6 +198,8 @@ export default function AdminUsersScreen() {
       <FlatList
         data={users}
         keyExtractor={(account) => String(account.id)}
+        onEndReached={() => { void loadMoreUsers(); }}
+        onEndReachedThreshold={0.45}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
         initialNumToRender={8}
@@ -171,6 +208,7 @@ export default function AdminUsersScreen() {
         removeClippedSubviews
         ListHeaderComponent={
           <View style={styles.header}>
+            <AdminWorkspaceHeader />
             <Text style={styles.eyebrow}>ADMIN WORKSPACE</Text>
             <Text accessibilityRole="header" style={styles.title}>People and access</Text>
             <Text style={styles.bodyText}>
@@ -261,6 +299,7 @@ export default function AdminUsersScreen() {
             founder={isFounderConsole}
             busy={busyUserId === item.id}
             onAction={(action) => confirmUserAction(item, action)}
+            onViewDetails={() => router.push(`/admin-user-detail?id=${item.id}` as Href)}
             onRoleAction={async (role, operation) => {
               setBusyUserId(item.id);
               setActionError(null);
@@ -297,6 +336,7 @@ export default function AdminUsersScreen() {
             } : undefined}
           />
         )}
+        ListFooterComponent={loadingMore ? <ActivityIndicator color="#087f5b" style={styles.actionLoading} /> : undefined}
       />
     </SafeAreaView>
   );
@@ -307,6 +347,7 @@ function AdminUserCard({
   founder,
   busy,
   onAction,
+  onViewDetails,
   onRoleAction,
   onImpersonate,
 }: {
@@ -314,6 +355,7 @@ function AdminUserCard({
   founder: boolean;
   busy: boolean;
   onAction: (action: 'activate' | 'suspend' | 'delete' | 'reset-mfa' | 'verify-email') => void;
+  onViewDetails: () => void;
   onRoleAction: (role: string, operation: 'assign' | 'remove') => void | Promise<void>;
   onImpersonate?: () => void;
 }) {
@@ -343,6 +385,9 @@ function AdminUserCard({
         <ActivityIndicator color="#087f5b" style={styles.actionLoading} />
       ) : (
         <View style={styles.actionRow}>
+          <Pressable accessibilityRole="button" onPress={onViewDetails} style={styles.actionButton}>
+            <Text style={styles.actionText}>Full details and history</Text>
+          </Pressable>
           {canManageAccount && account.status !== 'active' ? (
             <Pressable accessibilityRole="button" onPress={() => onAction('activate')} style={styles.actionButton}>
               <Text style={styles.actionText}>Activate</Text>
@@ -354,7 +399,7 @@ function AdminUserCard({
           ) : null}
           {canManageAccount && account.status !== 'deleted' ? (
             <Pressable accessibilityRole="button" onPress={() => onAction('delete')} style={styles.actionButton}>
-              <Text style={styles.actionText}>Delete account</Text>
+              <Text style={styles.actionText}>Mark deleted</Text>
             </Pressable>
           ) : null}
           {canManageAccount && account.mfaEnabled ? (

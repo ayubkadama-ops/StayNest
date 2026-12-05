@@ -8,12 +8,14 @@ import {
   Switch,
   TextInput,
 } from 'react-native';
-import { Link } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
+import { Href, Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   createAdminAccount,
   createAdminAnnouncement,
@@ -42,18 +44,54 @@ import {
 } from '@/constants/marketplaceApi';
 
 const settingsSections = [
-  { key: 'general', label: 'General' },
-  { key: 'features', label: 'Features' },
-  { key: 'templates', label: 'Email' },
-  { key: 'network', label: 'IP rules' },
-  { key: 'announcements', label: 'Announcements' },
-  { key: 'analytics', label: 'Analytics' },
-  { key: 'admins', label: 'Admin accounts' },
-  { key: 'permissions', label: 'Admin permissions' },
-  { key: 'monetization', label: 'Monetization' },
+  { key: 'hub', label: 'Admin menu', icon: { ios: 'square.grid.2x2.fill', android: 'dashboard', web: 'dashboard' } },
+  { key: 'general', label: 'General settings', icon: { ios: 'slider.horizontal.3', android: 'tune', web: 'tune' } },
+  { key: 'features', label: 'Feature controls', icon: { ios: 'switch.2', android: 'toggle_on', web: 'toggle_on' } },
+  { key: 'templates', label: 'Email templates', icon: { ios: 'envelope.fill', android: 'mail', web: 'mail' } },
+  { key: 'network', label: 'IP access rules', icon: { ios: 'network', android: 'lan', web: 'lan' } },
+  { key: 'announcements', label: 'Announcements', icon: { ios: 'megaphone.fill', android: 'campaign', web: 'campaign' } },
+  { key: 'analytics', label: 'Analytics', icon: { ios: 'chart.bar.fill', android: 'analytics', web: 'analytics' } },
+  { key: 'admins', label: 'Admin accounts', icon: { ios: 'person.badge.key.fill', android: 'manage_accounts', web: 'manage_accounts' } },
+  { key: 'permissions', label: 'Admin permissions', icon: { ios: 'lock.open.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' } },
+  { key: 'monetization', label: 'Monetization plans', icon: { ios: 'creditcard.fill', android: 'payments', web: 'payments' } },
 ] as const;
 
 type SettingsSection = (typeof settingsSections)[number]['key'];
+
+function isSettingsSection(value: string | undefined): value is SettingsSection {
+  return settingsSections.some((item) => item.key === value);
+}
+
+const settingsHubGroups = [
+  {
+    title: 'Safety and moderation',
+    shortcuts: [
+      { label: 'Safety reports', icon: { ios: 'exclamationmark.bubble.fill', android: 'report', web: 'report' }, target: 'operation:reports' },
+      { label: 'Post moderation', icon: { ios: 'text.bubble.fill', android: 'article', web: 'article' }, target: 'posts' },
+      { label: 'Identity checks', icon: { ios: 'person.text.rectangle.fill', android: 'badge', web: 'badge' }, target: 'operation:verifications' },
+    ],
+  },
+  {
+    title: 'Roles, accounts, and security',
+    shortcuts: [
+      { label: 'Role permissions', icon: { ios: 'lock.open.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }, target: 'settings:permissions' },
+      { label: 'Password recovery', icon: { ios: 'key.fill', android: 'key', web: 'key' }, target: 'operation:recovery' },
+      { label: 'Audit log', icon: { ios: 'doc.text.magnifyingglass', android: 'manage_search', web: 'manage_search' }, target: 'operation:audit' },
+      { label: 'Login security', icon: { ios: 'lock.shield.fill', android: 'security', web: 'security' }, target: 'operation:login-security' },
+    ],
+  },
+  {
+    title: 'Platform controls and growth',
+    shortcuts: [
+      { label: 'Settings and controls', icon: { ios: 'slider.horizontal.3', android: 'tune', web: 'tune' }, target: 'settings:general' },
+      { label: 'Feature flags', icon: { ios: 'switch.2', android: 'toggle_on', web: 'toggle_on' }, target: 'settings:features' },
+      { label: 'Announcements', icon: { ios: 'megaphone.fill', android: 'campaign', web: 'campaign' }, target: 'settings:announcements' },
+      { label: 'Analytics', icon: { ios: 'chart.bar.fill', android: 'analytics', web: 'analytics' }, target: 'settings:analytics' },
+      { label: 'Monetization plans', icon: { ios: 'creditcard.fill', android: 'payments', web: 'payments' }, target: 'settings:monetization' },
+      { label: 'Bookings', icon: { ios: 'calendar', android: 'calendar_month', web: 'calendar_month' }, target: 'operation:bookings' },
+    ],
+  },
+] as const;
 
 const settingFields: { key: string; label: string; multiline?: boolean }[] = [
   { key: 'site_name', label: 'Site name' },
@@ -72,9 +110,12 @@ const settingFields: { key: string; label: string; multiline?: boolean }[] = [
 
 export default function AdminSettingsScreen() {
   const { user, loading: authLoading } = useAuth();
+  const router = useRouter();
+  const params = useLocalSearchParams<{ section?: string | string[] }>();
+  const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
   const isAdministrator = Boolean(user?.roles.includes('administrator'));
   const isFounderConsole = isAdministrator && user?.id === null;
-  const [section, setSection] = useState<SettingsSection>('general');
+  const [section, setSection] = useState<SettingsSection>('hub');
   const [snapshot, setSnapshot] = useState<AdminSettingsSnapshot | null>(null);
   const [announcements, setAnnouncements] = useState<AdminAnnouncement[]>([]);
   const [settingValues, setSettingValues] = useState<Record<string, string>>({});
@@ -83,6 +124,11 @@ export default function AdminSettingsScreen() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isSettingsSection(requestedSection)) setSection(requestedSection);
+    else setSection('hub');
+  }, [requestedSection]);
 
   useEffect(() => {
     let active = true;
@@ -152,44 +198,45 @@ export default function AdminSettingsScreen() {
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <AdminWorkspaceHeader />
         <Text style={styles.eyebrow}>ADMIN WORKSPACE</Text>
         <Text accessibilityRole="header" style={styles.title}>Settings and controls</Text>
         <Text style={styles.bodyText}>
           These controls update shared server settings. Restricted actions remain enforced by the API even if a control is visible.
         </Text>
-        <View style={styles.navigationRow}>
-          <Link href="/(tabs)/admin" asChild>
-            <Pressable accessibilityRole="button" style={styles.secondaryButton}>
-              <Text style={styles.secondaryButtonText}>Overview</Text>
-            </Pressable>
-          </Link>
-          <Link href="./admin-operations" asChild>
-            <Pressable accessibilityRole="button" style={styles.secondaryButton}>
-              <Text style={styles.secondaryButtonText}>Operations</Text>
-            </Pressable>
-          </Link>
-          <Link href="/admin-users" asChild>
-            <Pressable accessibilityRole="button" style={styles.secondaryButton}>
-              <Text style={styles.secondaryButtonText}>People and access</Text>
-            </Pressable>
-          </Link>
-        </View>
         {error ? <ErrorPanel message={error} onRetry={refresh} /> : null}
         {saved ? <Text accessibilityRole="status" style={styles.successText}>{saved}</Text> : null}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sectionRow}>
           {settingsSections.map((item) => (
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={item.label}
               accessibilityState={{ selected: section === item.key }}
               key={item.key}
               onPress={() => setSection(item.key)}
               style={[styles.sectionChip, section === item.key && styles.sectionChipSelected]}>
-              <Text style={[styles.sectionChipText, section === item.key && styles.sectionChipTextSelected]}>
-                {item.label}
-              </Text>
+              <SymbolView
+                name={item.icon}
+                size={18}
+                tintColor={section === item.key ? '#fff' : '#53665b'}
+              />
             </Pressable>
           ))}
         </ScrollView>
+        {section === 'hub' ? (
+          <SettingsHub
+            onOpen={(target) => {
+              if (target.startsWith('operation:')) {
+                router.push(`/admin-operations?section=${target.slice('operation:'.length)}` as Href);
+              } else if (target === 'posts') {
+                router.push('/admin-posts');
+              } else if (target.startsWith('settings:')) {
+                const nextSection = target.slice('settings:'.length);
+                if (isSettingsSection(nextSection)) setSection(nextSection);
+              }
+            }}
+          />
+        ) : null}
         {section === 'general' ? (
           <GeneralSettings
             values={settingValues}
@@ -251,6 +298,32 @@ export default function AdminSettingsScreen() {
         </Pressable>
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+function SettingsHub({ onOpen }: { onOpen: (target: string) => void }) {
+  return (
+    <View style={styles.hubContent}>
+      <Text style={styles.bodyText}>Choose a tool. Related safety, access, and platform controls are grouped together.</Text>
+      {settingsHubGroups.map((group) => (
+        <View key={group.title} style={styles.hubGroup}>
+          <Text style={styles.hubTitle}>{group.title}</Text>
+          <View style={styles.hubGrid}>
+            {group.shortcuts.map((shortcut) => (
+              <Pressable
+                accessibilityHint={`Open ${shortcut.label}`}
+                accessibilityLabel={shortcut.label}
+                accessibilityRole="button"
+                key={shortcut.label}
+                onPress={() => onOpen(shortcut.target)}
+                style={styles.hubButton}>
+                <SymbolView name={shortcut.icon} size={22} tintColor="#087f5b" />
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -980,14 +1053,14 @@ const styles = StyleSheet.create({
   title: { marginTop: 8, color: '#173222', fontSize: 28, lineHeight: 34, fontWeight: '800' },
   sectionTitle: { marginTop: 18, marginBottom: 8, color: '#173222', fontSize: 17, fontWeight: '800' },
   bodyText: { marginTop: 5, color: '#53665b', fontSize: 12, lineHeight: 18 },
-  navigationRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 12 },
-  secondaryButton: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 999, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
-  secondaryButtonText: { color: '#087f5b', fontSize: 11, fontWeight: '800' },
   sectionRow: { gap: 7, paddingVertical: 14 },
-  sectionChip: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 999, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
+  sectionChip: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
   sectionChipSelected: { borderColor: '#087f5b', backgroundColor: '#087f5b' },
-  sectionChipText: { color: '#53665b', fontSize: 11, fontWeight: '700' },
-  sectionChipTextSelected: { color: '#fff' },
+  hubContent: { gap: 8 },
+  hubGroup: { marginTop: 10, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
+  hubTitle: { marginBottom: 12, color: '#173222', fontSize: 15, fontWeight: '800' },
+  hubGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  hubButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 15, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#f7faf8' },
   panel: { padding: 14, borderRadius: 16, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
   fieldGroup: { marginTop: 10 },
   fieldLabel: { color: '#173222', fontSize: 12, fontWeight: '800' },

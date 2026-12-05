@@ -1,7 +1,11 @@
+import { useEffect, useState } from 'react';
 import { SymbolView } from 'expo-symbols';
-import { Href, usePathname, useRouter } from 'expo-router';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Href, useLocalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
+import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { useAuth } from '@/components/AuthProvider';
+import { resolveMediaUrl } from '@/constants/marketplaceApi';
 
 type NavigationKey = 'home' | 'messages' | 'search' | 'agents' | 'listings' | 'account';
 
@@ -13,6 +17,27 @@ const navigationItems = [
   { key: 'listings', label: 'Listings', icon: { ios: 'list.bullet.rectangle', android: 'view_list', web: 'view_list' } },
   { key: 'account', label: 'Account', icon: { ios: 'person.crop.circle', android: 'account_circle', web: 'account_circle' } },
 ] as const;
+
+const adminNavigationItems = [
+  { key: 'dashboard', label: 'Founder dashboard', icon: { ios: 'square.grid.2x2.fill', android: 'dashboard', web: 'dashboard' }, href: '/admin?section=dashboard' as Href },
+  { key: 'users', label: 'People and access', icon: { ios: 'person.3.fill', android: 'groups', web: 'groups' }, href: '/admin-users' as Href },
+  { key: 'roles', label: 'Role and security', icon: { ios: 'lock.shield.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }, href: '/admin-settings?section=permissions' as Href },
+  { key: 'agents', label: 'Agent approval', icon: { ios: 'checkmark.shield.fill', android: 'verified_user', web: 'verified_user' }, href: '/admin-agent-verifications' as Href },
+  { key: 'businesses', label: 'Organizations', icon: { ios: 'building.2.fill', android: 'business', web: 'business' }, href: '/admin-operations?section=businesses' as Href },
+  { key: 'listings', label: 'Listing moderation', icon: { ios: 'house.fill', android: 'fact_check', web: 'fact_check' }, href: '/admin?section=listings' as Href },
+  { key: 'identity', label: 'Identity checks and accounts', icon: { ios: 'person.text.rectangle.fill', android: 'badge', web: 'badge' }, href: '/admin-operations?section=verifications' as Href },
+] as const;
+
+function activeAdminNavigationKey(routeName: string | undefined, section: string | undefined): string {
+  if (routeName === 'admin-users' || routeName === 'admin-user-detail') return 'users';
+  if (routeName === 'admin-agent-verifications') return 'agents';
+  if (routeName === 'admin-posts') return 'identity';
+  if (routeName === 'admin-operations' && section === 'businesses') return 'businesses';
+  if (routeName === 'admin-operations' && section === 'verifications') return 'identity';
+  if (routeName === 'admin-settings' && section === 'permissions') return 'roles';
+  if (routeName === 'admin' && section === 'listings') return 'listings';
+  return 'dashboard';
+}
 
 function activeNavigationKey(pathname: string): NavigationKey {
   if (/^\/(messages|conversation|compose-message)(\/|$)/.test(pathname)) return 'messages';
@@ -52,7 +77,44 @@ function activeNavigationKey(pathname: string): NavigationKey {
 export default function PersistentNavigation() {
   const pathname = usePathname();
   const router = useRouter();
+  const segments = useSegments();
+  const { user } = useAuth();
+  const params = useLocalSearchParams<{ section?: string | string[] }>();
+  const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
   const activeKey = activeNavigationKey(pathname);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 96);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatarUrl, user?.profileImageUrl]);
+
+  const isAdminRoute = pathname.startsWith('/admin')
+    || segments.some((segment) => segment === 'admin' || segment.startsWith('admin-'));
+
+  if (isAdminRoute) {
+    const activeAdminKey = activeAdminNavigationKey(segments[segments.length - 1], requestedSection);
+    return (
+      <SafeAreaView edges={['bottom']} style={styles.safeArea}>
+        <View accessibilityRole="tablist" style={styles.bar}>
+          {adminNavigationItems.map((item) => {
+            const selected = activeAdminKey === item.key;
+            return (
+              <Pressable
+                accessibilityLabel={item.label}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                key={item.key}
+                onPress={() => router.replace(item.href)}
+                style={[styles.adminItem, selected && styles.selectedItem]}>
+                <SymbolView name={item.icon} size={24} tintColor={selected ? '#ffffff' : '#34483e'} />
+              </Pressable>
+            );
+          })}
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const navigate = (key: NavigationKey) => {
     switch (key) {
@@ -90,11 +152,20 @@ export default function PersistentNavigation() {
               key={item.key}
               onPress={() => navigate(item.key)}
               style={[styles.item, selected && styles.selectedItem]}>
-              <SymbolView
-                name={item.icon}
-                size={22}
-                tintColor={selected ? '#087f5b' : '#718178'}
-              />
+              {item.key === 'account' && avatarUrl && !avatarFailed ? (
+                <Image
+                  accessible={false}
+                  onError={() => setAvatarFailed(true)}
+                  source={{ uri: avatarUrl }}
+                  style={styles.accountAvatar}
+                />
+              ) : (
+                <SymbolView
+                  name={item.icon}
+                  size={25}
+                  tintColor={selected ? '#ffffff' : '#34483e'}
+                />
+              )}
             </Pressable>
           );
         })}
@@ -108,7 +179,7 @@ const styles = StyleSheet.create({
     paddingTop: 7,
     paddingHorizontal: 12,
     paddingBottom: 4,
-    backgroundColor: 'rgba(255,255,255,0.96)',
+    backgroundColor: '#f4f8f6',
   },
   bar: {
     height: 58,
@@ -116,13 +187,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.78)',
+    borderColor: '#cbd8d0',
     backgroundColor: '#fff',
     shadowColor: '#06372b',
     shadowOpacity: 0.16,
     shadowRadius: 22,
     shadowOffset: { width: 0, height: 8 },
     elevation: 12,
+  },
+  adminItem: {
+    flex: 1,
+    height: 50,
+    marginHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 18,
   },
   item: {
     flex: 1,
@@ -132,7 +211,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 18,
   },
+  accountAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: '#ffffff',
+    backgroundColor: '#e5eee8',
+  },
   selectedItem: {
-    backgroundColor: '#e7f4ef',
+    backgroundColor: '#087f5b',
   },
 });

@@ -598,7 +598,10 @@ export default function ListingScreen() {
               )}
               {bookingError ? <Text style={styles.bookingError} accessibilityRole="alert">{bookingError}</Text> : null}
               {bookingReceipt ? (
-                <View style={styles.bookingSuccess} accessibilityRole="status">
+                <View
+                  accessible
+                  accessibilityLiveRegion="polite"
+                  style={styles.bookingSuccess}>
                   <Text style={styles.bookingSuccessTitle}>Request sent · {bookingReceipt.bookingCode}</Text>
                   <Text style={styles.bodyText}>
                     {bookingReceipt.bookingKind === 'stay'

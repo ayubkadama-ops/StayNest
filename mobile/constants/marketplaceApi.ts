@@ -223,6 +223,8 @@ export type MarketplaceSearchResults = {
   agents: AgentDirectoryItem[];
 };
 
+export type MarketplaceSearchType = 'estate' | 'location' | 'amenity' | 'agent';
+
 export type LiveMarketplaceListing = {
   id: number;
   title: string;
@@ -623,6 +625,44 @@ export type AdminUser = {
   emailVerifiedAt: string | null;
   lastLoginAt: string | null;
   createdAt: string | null;
+};
+
+export type AdminUsersPage = {
+  users: AdminUser[];
+  hasMore: boolean;
+};
+
+export type AdminUserActivity = {
+  action: string;
+  entityType: string;
+  entityId: number | null;
+  createdAt: string | null;
+};
+
+export type AdminUserDetail = AdminUser & {
+  username: string | null;
+  displayName: string | null;
+  avatarUrl: string | null;
+  bio: string | null;
+  preferredLanguage: string | null;
+  preferredCurrency: string | null;
+  timezone: string | null;
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string | null;
+  countryCode: string | null;
+  phoneVerifiedAt: string | null;
+  updatedAt: string | null;
+  deletedAt: string | null;
+  agentPhone: string | null;
+  agentBio: string | null;
+  agencyName: string | null;
+  listingCount: number;
+  bookingCount: number;
+  identityVerificationStatus: string | null;
+  identityDocumentType: string | null;
+  identityDocumentLast4: string | null;
+  activity: AdminUserActivity[];
 };
 
 export type AdminAgentVerification = {
@@ -1885,7 +1925,7 @@ export async function getAgentDirectory(page = 1): Promise<{
   };
 }
 
-export async function searchMarketplace(query: string, type: 'estate' | 'agent'): Promise<MarketplaceSearchResults> {
+export async function searchMarketplace(query: string, type: MarketplaceSearchType): Promise<MarketplaceSearchResults> {
   const cleanQuery = query.trim();
   if (cleanQuery.length < 2) return { listings: [], agents: [] };
   const payload = await getJson(`/api/search?type=${type}&q=${encodeURIComponent(cleanQuery)}`);
@@ -2578,10 +2618,13 @@ export async function getAdminOverview(): Promise<AdminOverview> {
 }
 
 export async function getAdminUsers(
-  status: AdminUserStatus,
+  status: AdminUserStatus | 'all',
   query: string,
-): Promise<AdminUser[]> {
-  const params = new URLSearchParams({ status, limit: '100' });
+  offset = 0,
+): Promise<AdminUsersPage> {
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Choose a valid user-list position.');
+  const params = new URLSearchParams({ limit: '100', offset: String(offset) });
+  if (status !== 'all') params.set('status', status);
   const normalizedQuery = query.trim().slice(0, 100);
   if (normalizedQuery) params.set('q', normalizedQuery);
   const payload = await getJson(`/api/admin/users?${params.toString()}`);
@@ -2589,7 +2632,7 @@ export async function getAdminUsers(
     throw new Error('The server returned an invalid administrator users response.');
   }
 
-  return payload.users.map((value): AdminUser => {
+  const users = payload.users.map((value): AdminUser => {
     if (!isRecord(value)) throw new Error('The server returned an invalid account record.');
     const userStatus = nullableString(value.status, 'account status');
     if (!userStatus || !isAdminUserStatus(userStatus)) {
@@ -2615,6 +2658,7 @@ export async function getAdminUsers(
       createdAt: nullableString(value.created_at, 'account creation time'),
     };
   });
+  return { users, hasMore: users.length === 100 };
 }
 
 export async function getAdminAgentVerifications(): Promise<AdminAgentVerification[]> {
@@ -2698,6 +2742,75 @@ export async function updateAdminUserStatus(
   status: AdminUserStatus,
 ): Promise<void> {
   await postJson(`/api/admin/users/${userId}/status`, { status }, true);
+}
+
+export async function getAdminUserDetail(userId: number): Promise<AdminUserDetail> {
+  if (!Number.isSafeInteger(userId) || userId < 1) throw new Error('Choose a valid user account.');
+  const payload = await getJson(`/api/admin/users/${userId}`);
+  if (!isRecord(payload) || !isRecord(payload.user) || !Array.isArray(payload.activity)) {
+    throw new Error('The server returned an invalid user detail response.');
+  }
+  const value = payload.user;
+  const status = nullableString(value.status, 'account status');
+  if (!status || !isAdminUserStatus(status) || !Array.isArray(value.roles)) {
+    throw new Error('The server returned an invalid user detail record.');
+  }
+  const activity = payload.activity.map((item): AdminUserActivity => {
+    if (!isRecord(item)) throw new Error('The server returned an invalid account activity record.');
+    const action = nullableString(item.action, 'account activity');
+    const entityType = nullableString(item.entityType, 'activity entity');
+    if (!action || !entityType) throw new Error('The server returned an incomplete account activity record.');
+    return {
+      action,
+      entityType,
+      entityId: nullableNumber(item.entityId, 'activity entity ID'),
+      createdAt: nullableString(item.createdAt, 'activity time'),
+    };
+  });
+  return {
+    id: requiredId(value.id),
+    username: nullableString(value.username, 'username'),
+    firstName: nullableString(value.firstName, 'first name') ?? '',
+    lastName: nullableString(value.lastName, 'last name') ?? '',
+    displayName: nullableString(value.displayName, 'display name'),
+    email: nullableString(value.email, 'email address'),
+    phone: nullableString(value.phone, 'phone number'),
+    status,
+    roles: value.roles.map((role) => {
+      if (typeof role !== 'string') throw new Error('The server returned an invalid user role.');
+      return role;
+    }),
+    mfaEnabled: nullableBoolean(value.mfaEnabled, 'MFA status') ?? false,
+    emailVerifiedAt: nullableString(value.emailVerifiedAt, 'email verification time'),
+    phoneVerifiedAt: nullableString(value.phoneVerifiedAt, 'phone verification time'),
+    lastLoginAt: nullableString(value.lastLoginAt, 'last sign-in time'),
+    createdAt: nullableString(value.createdAt, 'account creation time'),
+    updatedAt: nullableString(value.updatedAt, 'account update time'),
+    deletedAt: nullableString(value.deletedAt, 'account deletion time'),
+    avatarUrl: nullableString(value.avatarUrl, 'profile photo'),
+    bio: nullableString(value.bio, 'profile biography'),
+    preferredLanguage: nullableString(value.preferredLanguage, 'preferred language'),
+    preferredCurrency: nullableString(value.preferredCurrency, 'preferred currency'),
+    timezone: nullableString(value.timezone, 'timezone'),
+    addressLine1: nullableString(value.addressLine1, 'address'),
+    addressLine2: nullableString(value.addressLine2, 'address line'),
+    city: nullableString(value.city, 'city'),
+    countryCode: nullableString(value.countryCode, 'country code'),
+    agentPhone: nullableString(value.agentPhone, 'agent phone'),
+    agentBio: nullableString(value.agentBio, 'agent biography'),
+    agencyName: nullableString(value.agencyName, 'agency name'),
+    listingCount: nullableNumber(value.listingCount, 'listing count') ?? 0,
+    bookingCount: nullableNumber(value.bookingCount, 'booking count') ?? 0,
+    identityVerificationStatus: nullableString(value.identityVerificationStatus, 'identity verification status'),
+    identityDocumentType: nullableString(value.identityDocumentType, 'identity document type'),
+    identityDocumentLast4: nullableString(value.identityDocumentLast4, 'identity document suffix'),
+    activity,
+  };
+}
+
+export async function permanentlyDeleteAdminUser(userId: number): Promise<void> {
+  if (!Number.isSafeInteger(userId) || userId < 1) throw new Error('Choose a valid user account.');
+  await deleteJson(`/api/admin/users/${userId}`);
 }
 
 export async function resetAdminUserMfa(userId: number): Promise<void> {

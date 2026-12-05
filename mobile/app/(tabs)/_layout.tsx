@@ -153,7 +153,7 @@ export default function TabLayout() {
         name="admin"
         options={{
           title: 'Admin',
-          href: null,
+          href: '/admin',
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{

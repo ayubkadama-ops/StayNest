@@ -1,1 +1,1 @@
-export { default } from '../notifications';
+export { default } from '@/components/NotificationsScreen';

@@ -1,0 +1,350 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+} from 'react-native';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { useAuth } from '@/components/AuthProvider';
+import { Text, View } from '@/components/Themed';
+import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
+import {
+  getAdminUserDetail,
+  permanentlyDeleteAdminUser,
+  resolveMediaUrl,
+  updateAdminUserStatus,
+  type AdminUserDetail,
+  type AdminUserStatus,
+} from '@/constants/marketplaceApi';
+
+function routeId(value: string | string[] | undefined): number | null {
+  const parsed = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function formatValue(value: string | null | undefined): string {
+  if (!value) return 'Not provided';
+  const date = new Date(value);
+  if (!Number.isNaN(date.getTime()) && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+    return date.toLocaleString();
+  }
+  return value;
+}
+
+export default function AdminUserDetailScreen() {
+  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const userId = routeId(params.id);
+  const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
+  const isAdministrator = Boolean(user?.roles.includes('administrator'));
+  const isFounderConsole = isAdministrator && user?.id === null;
+  const [account, setAccount] = useState<AdminUserDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    if (authLoading) return () => { active = false; };
+    if (!isAdministrator) {
+      setLoading(false);
+      setAccount(null);
+      return () => { active = false; };
+    }
+    if (!userId) {
+      setAccount(null);
+      setError('Choose a valid user account.');
+      setLoading(false);
+      return () => { active = false; };
+    }
+    setLoading(true);
+    setAccount(null);
+    setError(null);
+    void getAdminUserDetail(userId)
+      .then((result) => { if (active) setAccount(result); })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setAccount(null);
+          setError(requestError instanceof Error ? requestError.message : 'Account details could not be loaded.');
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      });
+    return () => { active = false; };
+  }, [authLoading, isAdministrator, refreshKey, userId]);
+
+  const refresh = useCallback(() => {
+    setRefreshing(true);
+    setRefreshKey((key) => key + 1);
+  }, []);
+
+  const changeStatus = async (status: AdminUserStatus) => {
+    if (!account || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await updateAdminUserStatus(account.id, status);
+      setRefreshKey((key) => key + 1);
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The account status could not be changed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmStatusChange = (status: AdminUserStatus) => {
+    if (!account) return;
+    const description = status === 'active'
+      ? 'This will reactivate the account.'
+      : status === 'suspended'
+        ? 'This will suspend the account and revoke its sessions.'
+        : 'This will mark the account as deleted, revoke its sessions, and retain its record for audit and recovery.';
+    Alert.alert(`Set account to ${status}?`, description, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: status === 'deleted' ? 'Mark deleted' : 'Confirm',
+        style: status === 'deleted' || status === 'suspended' ? 'destructive' : 'default',
+        onPress: () => { void changeStatus(status); },
+      },
+    ]);
+  };
+
+  const confirmPermanentDeletion = () => {
+    if (!account || busy) return;
+    Alert.alert(
+      'Permanently delete this account?',
+      'This irreversibly removes the account and its linked records. Audit history is retained where possible. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Continue',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert('Final confirmation', `Permanently delete ${account.email || `account #${account.id}`}?`, [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Permanently delete',
+                style: 'destructive',
+                onPress: () => {
+                  setBusy(true);
+                  setError(null);
+                  void permanentlyDeleteAdminUser(account.id)
+                    .then(() => router.replace('/admin-users'))
+                    .catch((requestError: unknown) => {
+                      setError(requestError instanceof Error ? requestError.message : 'The account could not be permanently deleted.');
+                    })
+                    .finally(() => setBusy(false));
+                },
+              },
+            ]);
+          },
+        },
+      ],
+    );
+  };
+
+  if (authLoading || loading && isAdministrator) {
+    return (
+      <SafeAreaView edges={['top']} style={styles.safeArea}>
+        <View style={styles.centered}>
+          <ActivityIndicator color="#087f5b" size="large" />
+          <Text style={styles.bodyText}>Loading full account details…</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!isAdministrator) {
+    return (
+      <SafeAreaView edges={['top']} style={styles.safeArea}>
+        <StatusBar style="dark" />
+        <View style={styles.centered}>
+          <Text style={styles.title}>Administrator access required</Text>
+          <Text style={styles.bodyText}>Sign in with an administrator account to inspect user details.</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!account) {
+    return (
+      <SafeAreaView edges={['top']} style={styles.safeArea}>
+        <StatusBar style="dark" />
+        <View style={styles.centered}>
+          <Text style={styles.title}>Account unavailable</Text>
+          <Text accessibilityRole="alert" style={styles.bodyText}>{error || 'The account could not be found.'}</Text>
+          <Pressable accessibilityRole="button" onPress={() => router.replace('/admin-users')} style={styles.primaryButton}>
+            <Text style={styles.primaryButtonText}>Back to users</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const fullName = [account.firstName, account.lastName].filter(Boolean).join(' ');
+  const avatar = resolveMediaUrl(account.avatarUrl, 240);
+  const canPermanentlyDelete = isFounderConsole || !account.roles.includes('administrator');
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.safeArea}>
+      <Stack.Screen options={{ title: 'User details', headerShown: true }} />
+      <StatusBar style="dark" />
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl onRefresh={refresh} refreshing={refreshing} tintColor="#087f5b" />}>
+        <AdminWorkspaceHeader />
+        <View style={styles.profileHeader}>
+          {avatar ? (
+            <Image accessibilityLabel={`${fullName || 'User'} profile photo`} source={{ uri: avatar }} style={styles.avatar} />
+          ) : (
+            <View style={styles.avatarFallback}>
+              <Text style={styles.avatarText}>{`${account.firstName[0] || ''}${account.lastName[0] || ''}`.toUpperCase() || 'U'}</Text>
+            </View>
+          )}
+          <View style={styles.profileCopy}>
+            <Text style={styles.eyebrow}>ACCOUNT #{account.id}</Text>
+            <Text accessibilityRole="header" style={styles.title}>{account.displayName || fullName || account.email || 'Unnamed account'}</Text>
+            <Text style={styles.bodyText}>{account.status.toUpperCase()} · {account.roles.join(', ') || 'No assigned roles'}</Text>
+          </View>
+        </View>
+
+        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+        {busy ? <ActivityIndicator color="#087f5b" style={styles.loader} /> : null}
+        <View style={styles.actions}>
+          {account.status === 'active' ? (
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmStatusChange('suspended')} style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>Suspend</Text>
+            </Pressable>
+          ) : (
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmStatusChange('active')} style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>Reactivate</Text>
+            </Pressable>
+          )}
+          {account.status !== 'deleted' ? (
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmStatusChange('deleted')} style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>Mark deleted</Text>
+            </Pressable>
+          ) : null}
+          {canPermanentlyDelete ? (
+            <Pressable accessibilityRole="button" disabled={busy} onPress={confirmPermanentDeletion} style={styles.dangerButton}>
+              <Text style={styles.dangerText}>Permanently delete</Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        <DetailSection title="Contact and profile">
+          <DetailRow label="Email" value={account.email} />
+          <DetailRow label="Phone" value={account.phone} />
+          <DetailRow label="Username" value={account.username} />
+          <DetailRow label="Address" value={[account.addressLine1, account.addressLine2, account.city, account.countryCode].filter(Boolean).join(', ') || null} />
+          <DetailRow label="Profile biography" value={account.bio} />
+          <DetailRow label="Language / currency" value={[account.preferredLanguage, account.preferredCurrency].filter(Boolean).join(' / ') || null} />
+          <DetailRow label="Timezone" value={account.timezone} />
+        </DetailSection>
+
+        <DetailSection title="Account and security">
+          <DetailRow label="Email verified" value={formatValue(account.emailVerifiedAt)} />
+          <DetailRow label="Phone verified" value={formatValue(account.phoneVerifiedAt)} />
+          <DetailRow label="MFA" value={account.mfaEnabled ? 'Enabled' : 'Not enabled'} />
+          <DetailRow label="Last sign-in" value={formatValue(account.lastLoginAt)} />
+          <DetailRow label="Created" value={formatValue(account.createdAt)} />
+          <DetailRow label="Last updated" value={formatValue(account.updatedAt)} />
+          <DetailRow label="Deleted" value={formatValue(account.deletedAt)} />
+        </DetailSection>
+
+        <DetailSection title="Professional and marketplace activity">
+          <DetailRow label="Agency" value={account.agencyName} />
+          <DetailRow label="Agent phone" value={account.agentPhone} />
+          <DetailRow label="Agent biography" value={account.agentBio} />
+          <DetailRow label="Listings" value={String(account.listingCount)} />
+          <DetailRow label="Bookings" value={String(account.bookingCount)} />
+        </DetailSection>
+
+        <DetailSection title="Identity verification">
+          <DetailRow label="Status" value={account.identityVerificationStatus} />
+          <DetailRow label="Document type" value={account.identityDocumentType} />
+          <DetailRow label="Document ending" value={account.identityDocumentLast4 ? `•••• ${account.identityDocumentLast4}` : null} />
+          <Text style={styles.note}>Document images and full identification numbers are intentionally not shown on this screen.</Text>
+        </DetailSection>
+
+        <DetailSection title="Recent account history">
+          {account.activity.length ? account.activity.map((item, index) => (
+            <View key={`${item.action}-${item.entityId ?? 'none'}-${item.createdAt ?? index}`} style={styles.activityRow}>
+              <Text style={styles.activityTitle}>{item.action.replaceAll('_', ' ')}</Text>
+              <Text style={styles.meta}>{`${item.entityType}${item.entityId ? ` #${item.entityId}` : ''} · ${formatValue(item.createdAt)}`}</Text>
+            </View>
+          )) : <Text style={styles.bodyText}>No recorded account activity.</Text>}
+        </DetailSection>
+
+        <Pressable accessibilityRole="button" onPress={() => router.replace('/admin-users')} style={styles.backButton}>
+          <Text style={styles.secondaryText}>Back to people and access</Text>
+        </Pressable>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function DetailSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+function DetailRow({ label, value }: { label: string; value: string | null | undefined }) {
+  return (
+    <View style={styles.detailRow}>
+      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={styles.detailValue}>{formatValue(value)}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
+  content: { padding: 18, paddingBottom: 42, gap: 12 },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 26 },
+  profileHeader: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 8 },
+  profileCopy: { flex: 1 },
+  avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: '#e5eee8' },
+  avatarFallback: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center', borderRadius: 36, backgroundColor: '#e5eee8' },
+  avatarText: { color: '#087f5b', fontSize: 22, fontWeight: '800' },
+  eyebrow: { color: '#087f5b', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  title: { marginTop: 4, color: '#173222', fontSize: 22, lineHeight: 28, fontWeight: '800' },
+  bodyText: { marginTop: 5, color: '#53665b', fontSize: 13, lineHeight: 19 },
+  error: { padding: 12, borderRadius: 12, backgroundColor: '#fff2ef', color: '#a12622', fontSize: 13, lineHeight: 19 },
+  loader: { marginVertical: 8 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  secondaryButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: '#c7d8cd', backgroundColor: '#fff' },
+  secondaryText: { color: '#365347', fontSize: 12, fontWeight: '700' },
+  dangerButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 999, backgroundColor: '#a12622' },
+  dangerText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  section: { padding: 15, borderRadius: 16, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 10 },
+  sectionTitle: { color: '#173222', fontSize: 15, fontWeight: '800' },
+  detailRow: { gap: 3 },
+  detailLabel: { color: '#718178', fontSize: 11, fontWeight: '700' },
+  detailValue: { color: '#253d31', fontSize: 13, lineHeight: 19 },
+  note: { color: '#718178', fontSize: 11, lineHeight: 16 },
+  activityRow: { paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#edf2ee' },
+  activityTitle: { color: '#253d31', fontSize: 13, fontWeight: '700', textTransform: 'capitalize' },
+  meta: { marginTop: 3, color: '#718178', fontSize: 11, lineHeight: 16 },
+  backButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 999, borderWidth: 1, borderColor: '#c7d8cd', backgroundColor: '#fff' },
+  primaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 14, paddingHorizontal: 18, borderRadius: 999, backgroundColor: '#087f5b' },
+  primaryButtonText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+});

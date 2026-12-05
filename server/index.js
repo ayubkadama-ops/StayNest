@@ -44,6 +44,8 @@ import { securityHeaders } from './security-headers.js';
 import { resolveLegacyAiRoute } from './legacy-ai-route.js';
 import { isAllowedCorsOrigin } from './cors-origin.js';
 import { sessionCookieOptions } from './session-cookie.js';
+import { purgeUserAccount } from './admin-user-purge.js';
+import { createMarketplaceListingSearch } from './marketplace-search.js';
 import {
   nextPropertyVerificationCheck,
   resetPropertyLocationChecks,
@@ -1485,7 +1487,7 @@ app.get('/api/search', async (req, res, next) => {
   try {
     const rawQuery = String(req.query.q || '').trim().slice(0, 100);
     const type = String(req.query.type || 'estate').toLowerCase();
-    if (!['estate', 'location', 'price', 'agent', 'tenant'].includes(type)) return res.status(400).json({ error: 'Choose a valid search category' });
+    if (!['estate', 'location', 'amenity', 'price', 'agent', 'tenant'].includes(type)) return res.status(400).json({ error: 'Choose a valid search category' });
     if (type === 'tenant') {
       if (!req.session.user?.roles?.includes('agent')) return res.status(403).json({ error: 'Tenant search is available to agents only' });
       if (rawQuery.length < 2) return res.status(400).json({ error: 'Enter at least two characters to search' });
@@ -1531,17 +1533,7 @@ app.get('/api/search', async (req, res, next) => {
       );
       return res.json({ type, agents });
     }
-    let where = 'l.status="published" AND l.deleted_at IS NULL AND (l.title LIKE ? OR l.description LIKE ? OR l.city LIKE ? OR l.neighborhood LIKE ? OR pt.name LIKE ?)';
-    const params = [like, like, like, like, like];
-    if (type === 'location') {
-      where = 'l.status="published" AND l.deleted_at IS NULL AND (l.city LIKE ? OR l.neighborhood LIKE ? OR l.address_line1 LIKE ? OR l.region LIKE ?)';
-      params.splice(0, params.length, like, like, like, like);
-    }
-    if (type === 'price') {
-      const price = Number(query);
-      where = 'l.status="published" AND l.deleted_at IS NULL AND (l.nightly_price <= ? OR l.monthly_price <= ? OR l.yearly_price <= ?)';
-      params.splice(0, params.length, price, price, price);
-    }
+    const { where, params } = createMarketplaceListingSearch(type, like, type === 'price' ? Number(query) : undefined);
     const [listings] = await pool.execute(
       `SELECT l.id, l.title, l.city, l.neighborhood, l.region, l.currency,
         l.sale_price salePrice, l.nightly_price nightlyPrice, l.monthly_price monthlyPrice,
@@ -3841,6 +3833,7 @@ app.get('/api/admin/users', requireAuth, requireAdminAccess('users'), async (req
     const query = String(req.query.q || '').trim();
     const status = ['pending', 'active', 'suspended', 'deleted'].includes(req.query.status) ? req.query.status : null;
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const offset = Math.min(Math.max(Math.floor(Number(req.query.offset) || 0), 0), 1_000_000);
     const params = [];
     const where = [];
     if (query) {
@@ -3859,10 +3852,95 @@ app.get('/api/admin/users', requireAuth, requireAdminAccess('users'), async (req
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       GROUP BY u.id, u.email, u.phone, u.status, u.mfa_enabled, u.email_verified_at, u.last_login_at, u.created_at
       ORDER BY u.created_at DESC
-      LIMIT ${limit}
+      LIMIT ${limit} OFFSET ${offset}
     `, params);
     res.json({ users });
   } catch (error) { next(error); }
+});
+
+app.get('/api/admin/users/:id', requireAuth, requireAdminAccess('users'), async (req, res, next) => {
+  const userId = positiveId(req.params.id);
+  if (!userId) return res.status(400).json({ error: 'Invalid user ID' });
+  try {
+    const [[account]] = await pool.query(
+      `SELECT u.id, u.username, u.email, u.phone, u.status, u.email_verified_at emailVerifiedAt,
+              u.phone_verified_at phoneVerifiedAt, u.mfa_enabled mfaEnabled, u.last_login_at lastLoginAt,
+              u.created_at createdAt, u.updated_at updatedAt, u.deleted_at deletedAt,
+              p.first_name firstName, p.last_name lastName, p.display_name displayName,
+              p.avatar_url avatarUrl, p.bio, p.preferred_language preferredLanguage,
+              p.preferred_currency preferredCurrency, p.timezone, p.address_line1 addressLine1,
+              p.address_line2 addressLine2, p.city, p.country_code countryCode,
+              ap.phone agentPhone, ap.bio agentBio, ap.agency_name agencyName,
+              COALESCE(GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', '), '') roles,
+              (SELECT COUNT(*) FROM listings l WHERE l.owner_user_id=u.id OR l.agent_user_id=u.id) listingCount,
+              (SELECT COUNT(*) FROM bookings b WHERE b.guest_user_id=u.id OR b.host_user_id=u.id) bookingCount,
+              (SELECT iv.status FROM identity_verifications iv WHERE iv.user_id=u.id ORDER BY iv.created_at DESC LIMIT 1) identityVerificationStatus,
+              (SELECT iv.document_type FROM identity_verifications iv WHERE iv.user_id=u.id ORDER BY iv.created_at DESC LIMIT 1) identityDocumentType,
+              (SELECT iv.document_last4 FROM identity_verifications iv WHERE iv.user_id=u.id ORDER BY iv.created_at DESC LIMIT 1) identityDocumentLast4
+       FROM users u
+       LEFT JOIN user_profiles p ON p.user_id=u.id
+       LEFT JOIN agent_profiles ap ON ap.user_id=u.id
+       LEFT JOIN user_roles ur ON ur.user_id=u.id
+       LEFT JOIN roles r ON r.id=ur.role_id
+       WHERE u.id=?
+       GROUP BY u.id, p.user_id, ap.user_id`,
+      [userId],
+    );
+    if (!account) return res.status(404).json({ error: 'User not found' });
+    const [activity] = await pool.query(
+      `SELECT action, entity_type entityType, entity_id entityId, created_at createdAt
+       FROM audit_logs
+       WHERE (entity_type='user' AND entity_id=?) OR actor_user_id=?
+       ORDER BY created_at DESC LIMIT 30`,
+      [userId, userId],
+    );
+    res.json({
+      user: {
+        ...account,
+        roles: String(account.roles || '').split(',').map((role) => role.trim()).filter(Boolean),
+      },
+      activity,
+    });
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/admin/users/:id', requireAuth, requireAdminAccess('users'), async (req, res, next) => {
+  const userId = positiveId(req.params.id);
+  if (!userId) return res.status(400).json({ error: 'Invalid user ID' });
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [[adminRole]] = await connection.query('SELECT id FROM roles WHERE name="administrator"');
+    const [[target]] = await connection.query(
+      `SELECT u.id, EXISTS(
+         SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id AND ur.role_id=?
+       ) isAdministrator FROM users u WHERE u.id=? FOR UPDATE`,
+      [adminRole?.id || 0, userId],
+    );
+    if (!target) {
+      await connection.rollback();
+      transactionStarted = false;
+      return res.status(404).json({ error: 'User not found' });
+    }
+    if (target.isAdministrator && !req.session.adminGate) {
+      await connection.rollback();
+      transactionStarted = false;
+      return res.status(403).json({ error: 'Only the founder administrator can permanently delete administrator accounts' });
+    }
+    await purgeUserAccount(connection, userId);
+    await audit(req, 'user_permanently_deleted', 'user', userId, {}, connection);
+    await connection.commit();
+    transactionStarted = false;
+    await sessionStore.destroyUserSessions(userId);
+    res.json({ ok: true, id: userId });
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
 });
 
 app.get('/api/admin/listings', requireAuth, requireAdminAccess('listings'), async (req, res, next) => {

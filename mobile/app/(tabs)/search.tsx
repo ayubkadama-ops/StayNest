@@ -16,9 +16,24 @@ import {
   searchMarketplace,
   type AgentDirectoryItem,
   type ListingSummary,
+  type MarketplaceSearchType,
 } from '@/constants/marketplaceApi';
 
-type SearchType = 'estate' | 'agent';
+type SearchType = MarketplaceSearchType;
+
+const searchOptions: { label: string; value: SearchType }[] = [
+  { label: 'Properties', value: 'estate' },
+  { label: 'Locations', value: 'location' },
+  { label: 'Amenities', value: 'amenity' },
+  { label: 'Agents', value: 'agent' },
+];
+
+const searchPlaceholders: Record<SearchType, string> = {
+  estate: 'Property, category, city, or area',
+  location: 'City, district, ward, or neighborhood',
+  amenity: 'Wi-Fi, parking, pool, or other amenity',
+  agent: 'Agent name, agency, or service',
+};
 
 export default function SearchTabScreen() {
   const router = useRouter();
@@ -74,26 +89,32 @@ export default function SearchTabScreen() {
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.eyebrow}>MAKAZI GO SEARCH</Text>
-        <Text accessibilityRole="header" style={styles.title}>Find a property or agent</Text>
+        <Text accessibilityRole="header" style={styles.title}>Find properties, places, amenities, and agents</Text>
         <Text style={styles.description}>
           Search the same live marketplace used by the web app.
         </Text>
 
         <TextInput
-          accessibilityLabel={type === 'estate' ? 'Search properties' : 'Search agents'}
+          accessibilityLabel={`Search ${searchOptions.find((option) => option.value === type)?.label.toLowerCase() || 'marketplace'}`}
           autoCapitalize="none"
           onChangeText={setQuery}
-          placeholder={type === 'estate' ? 'Property, category, city, or area' : 'Agent name, agency, or service'}
+          placeholder={searchPlaceholders[type]}
           placeholderTextColor="#718176"
           returnKeyType="search"
           style={styles.searchInput}
           value={query}
         />
 
-        <View style={styles.typeRow}>
-          <TypeButton label="Properties" selected={type === 'estate'} onPress={() => chooseType('estate')} />
-          <TypeButton label="Agents" selected={type === 'agent'} onPress={() => chooseType('agent')} />
-        </View>
+        <ScrollView horizontal contentContainerStyle={styles.typeRow} showsHorizontalScrollIndicator={false}>
+          {searchOptions.map((option) => (
+            <TypeButton
+              key={option.value}
+              label={option.label}
+              selected={type === option.value}
+              onPress={() => chooseType(option.value)}
+            />
+          ))}
+        </ScrollView>
 
         {loading ? (
           <View style={styles.status}>
@@ -105,13 +126,13 @@ export default function SearchTabScreen() {
         {!loading && !error && query.trim().length < 2 ? (
           <View style={styles.empty}>
             <Text style={styles.emptyTitle}>Start searching</Text>
-            <Text style={styles.statusText}>Enter at least two characters to find {type === 'estate' ? 'properties' : 'agents'}.</Text>
+            <Text style={styles.statusText}>Enter at least two characters to search {searchOptions.find((option) => option.value === type)?.label.toLowerCase()}.</Text>
           </View>
         ) : null}
         {!loading && !error && query.trim().length >= 2 && listings.length === 0 && agents.length === 0 ? (
           <View style={styles.empty}>
             <Text style={styles.emptyTitle}>No matches yet</Text>
-            <Text style={styles.statusText}>Try another name, property type, or location.</Text>
+            <Text style={styles.statusText}>Try another search term or category.</Text>
           </View>
         ) : null}
 

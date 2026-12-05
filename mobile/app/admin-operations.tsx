@@ -9,12 +9,13 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link } from 'expo-router';
+import { Link, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   assignAdminAgentBadge,
   decideAdminBusiness,
@@ -70,10 +71,21 @@ const sections = [
 
 type AdminOperationsSection = (typeof sections)[number]['key'];
 
+function isAdminOperationsSection(value: string | undefined): value is AdminOperationsSection {
+  return sections.some((item) => item.key === value);
+}
+
 export default function AdminOperationsScreen() {
   const { user, loading } = useAuth();
+  const params = useLocalSearchParams<{ section?: string | string[] }>();
+  const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
   const [section, setSection] = useState<AdminOperationsSection>('bookings');
   const isAdministrator = Boolean(user?.roles.includes('administrator'));
+
+  useEffect(() => {
+    if (isAdminOperationsSection(requestedSection)) setSection(requestedSection);
+    else setSection('bookings');
+  }, [requestedSection]);
 
   if (loading) {
     return <LoadingScreen label="Checking administrator access…" />;
@@ -86,6 +98,7 @@ export default function AdminOperationsScreen() {
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <AdminWorkspaceHeader />
         <Text style={styles.eyebrow}>ADMIN WORKSPACE</Text>
         <Text accessibilityRole="header" style={styles.title}>Operations</Text>
         <Text style={styles.bodyText}>

@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   getAdminPosts,
   moderatePost,
@@ -164,6 +165,7 @@ export default function AdminPostsScreen() {
         removeClippedSubviews
         ListHeaderComponent={
           <View style={styles.header}>
+            <AdminWorkspaceHeader />
             <Text style={styles.eyebrow}>ADMIN WORKSPACE</Text>
             <Text accessibilityRole="header" style={styles.title}>Post moderation</Text>
             <Text style={styles.bodyText}>

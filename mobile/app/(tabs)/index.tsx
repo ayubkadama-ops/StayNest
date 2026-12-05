@@ -705,8 +705,8 @@ export default function ExploreScreen() {
           <Pressable accessibilityRole="button" accessibilityLabel="Settings" style={styles.headerNavButton}>
             <SymbolView
               name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}
-              tintColor="#102b24"
-              size={21}
+              tintColor="#ffffff"
+              size={24}
             />
           </Pressable>
         </Link>
@@ -1137,14 +1137,14 @@ const styles = StyleSheet.create({
     color: '#20c98b',
   },
   headerNavButton: {
-    width: 42,
-    minHeight: 36,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(8,127,91,0.16)',
+    borderColor: '#06694b',
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.72)',
+    backgroundColor: '#087f5b',
   },
   listContent: {
     paddingBottom: 92,

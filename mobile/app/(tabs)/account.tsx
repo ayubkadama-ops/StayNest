@@ -79,11 +79,23 @@ export default function AccountScreen() {
     try {
       if (adminMode) {
         await signInAdminGate(username, password);
+        setPassword('');
+        setMfaCode('');
+        setAwaitingMfa(false);
+        router.replace('/admin?section=dashboard');
+        return;
       } else {
         const result = await signIn(loginIdentifier, password, rememberMe, awaitingMfa ? mfaCode : undefined);
         if (result.mfaRequired) {
           setAwaitingMfa(true);
           setFormError(null);
+          return;
+        }
+        if (result.user.roles.includes('administrator')) {
+          setPassword('');
+          setMfaCode('');
+          setAwaitingMfa(false);
+          router.replace('/admin?section=dashboard');
           return;
         }
         if (returnListingCategory) {

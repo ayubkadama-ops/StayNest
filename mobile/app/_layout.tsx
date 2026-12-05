@@ -57,6 +57,12 @@ function RootLayoutNav() {
       <View style={styles.root}>
         <Stack>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="admin-agent-verifications" options={{ headerShown: false }} />
+          <Stack.Screen name="admin-operations" options={{ headerShown: false }} />
+          <Stack.Screen name="admin-posts" options={{ headerShown: false }} />
+          <Stack.Screen name="admin-settings" options={{ headerShown: false }} />
+          <Stack.Screen name="admin-user-detail" options={{ headerShown: false }} />
+          <Stack.Screen name="admin-users" options={{ headerShown: false }} />
         </Stack>
         <PersistentNavigation />
       </View>

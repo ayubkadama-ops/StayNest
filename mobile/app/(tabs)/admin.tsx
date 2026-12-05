@@ -9,12 +9,13 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link } from 'expo-router';
+import { Link, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   getAdminOverview,
   getAdminListings,
@@ -60,7 +61,10 @@ const listingSorts = [
 
 export default function AdminScreen() {
   const { user, loading: authLoading } = useAuth();
+  const params = useLocalSearchParams<{ section?: string | string[] }>();
+  const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
   const isAdministrator = Boolean(user?.roles.includes('administrator'));
+  const [section, setSection] = useState<'dashboard' | 'listings'>('dashboard');
   const [status, setStatus] = useState<AdminListingStatus>('pending_review');
   const [query, setQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
@@ -74,6 +78,11 @@ export default function AdminScreen() {
   const [error, setError] = useState<string | null>(null);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
+
+  useEffect(() => {
+    if (requestedSection === 'listings' || requestedSection === 'dashboard') setSection(requestedSection);
+    else setSection('dashboard');
+  }, [requestedSection]);
 
   useEffect(() => {
     let active = true;
@@ -101,7 +110,10 @@ export default function AdminScreen() {
         );
       })
       .finally(() => {
-        if (active) setOverviewLoading(false);
+        if (active) {
+          setOverviewLoading(false);
+          setRefreshing(false);
+        }
       });
 
     return () => {
@@ -113,6 +125,13 @@ export default function AdminScreen() {
     let active = true;
     if (authLoading || !isAdministrator) {
       setLoading(authLoading);
+      setListings([]);
+      return () => {
+        active = false;
+      };
+    }
+    if (section !== 'listings') {
+      setLoading(false);
       setListings([]);
       return () => {
         active = false;
@@ -144,7 +163,7 @@ export default function AdminScreen() {
     return () => {
       active = false;
     };
-  }, [authLoading, isAdministrator, refreshKey, status, appliedQuery, sort]);
+  }, [authLoading, isAdministrator, refreshKey, status, appliedQuery, sort, section]);
 
   useEffect(() => {
     if (!isAdministrator) return undefined;
@@ -231,7 +250,7 @@ export default function AdminScreen() {
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <StatusBar style="dark" />
       <FlatList
-        data={listings}
+        data={section === 'listings' ? listings : []}
         keyExtractor={(listing) => String(listing.id)}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
@@ -241,130 +260,108 @@ export default function AdminScreen() {
         removeClippedSubviews
         ListHeaderComponent={
           <View style={styles.header}>
+            <AdminWorkspaceHeader />
             <Text style={styles.eyebrow}>ADMIN WORKSPACE</Text>
-            <Text accessibilityRole="header" style={styles.title}>Listing moderation</Text>
-            <Text style={styles.bodyText}>
-              Decisions are saved through the authorized API to the shared marketplace database. Web and Explore results reflect changes after refresh.
+            <Text accessibilityRole="header" style={styles.title}>
+              {section === 'dashboard' ? 'Founder dashboard' : 'Listing moderation'}
             </Text>
-            <View style={styles.overviewSection}>
-              <Text style={styles.sectionTitle}>Marketplace overview</Text>
-              {overviewLoading ? (
-                <ActivityIndicator color="#087f5b" style={styles.overviewLoading} />
-              ) : overviewError ? (
-                <View accessibilityRole="alert" style={styles.errorCard}>
-                  <Text style={styles.errorText}>{overviewError}</Text>
-                  <Pressable accessibilityRole="button" onPress={refresh} style={styles.retryButton}>
-                    <Text style={styles.retryText}>Try again</Text>
+            <Text style={styles.bodyText}>
+              {section === 'dashboard'
+                ? 'Monitor marketplace activity and open the admin workspace sections from the icon navigation.'
+                : 'Decisions are saved through the authorized API to the shared marketplace database. Web and Explore results reflect changes after refresh.'}
+            </Text>
+            {section === 'dashboard' ? (
+              <View style={styles.overviewSection}>
+                <Text style={styles.sectionTitle}>Marketplace overview</Text>
+                {overviewLoading ? (
+                  <ActivityIndicator color="#087f5b" style={styles.overviewLoading} />
+                ) : overviewError ? (
+                  <View accessibilityRole="alert" style={styles.errorCard}>
+                    <Text style={styles.errorText}>{overviewError}</Text>
+                    <Pressable accessibilityRole="button" onPress={refresh} style={styles.retryButton}>
+                      <Text style={styles.retryText}>Try again</Text>
+                    </Pressable>
+                  </View>
+                ) : overview ? (
+                  <>
+                    <View style={styles.statsGrid}>
+                      {overviewMetrics.map((metric) => (
+                        <View key={metric.key} style={styles.statCard}>
+                          <Text style={styles.statValue}>
+                            {overview.unavailableMetrics.includes(metric.key)
+                              ? 'Unavailable'
+                              : overview.stats[metric.key].toLocaleString()}
+                          </Text>
+                          <Text style={styles.statLabel}>{metric.label}</Text>
+                        </View>
+                      ))}
+                    </View>
+                    {overview.unavailableMetrics.length > 0 ? (
+                      <Text style={styles.metricWarning}>
+                        Some metrics could not be loaded. Their values are shown as unavailable, not zero.
+                      </Text>
+                    ) : null}
+                  </>
+                ) : null}
+              </View>
+            ) : (
+              <>
+                <ScrollView horizontal contentContainerStyle={styles.statusRow} showsHorizontalScrollIndicator={false}>
+                  {listingStatuses.map((item) => (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: status === item.value }}
+                      key={item.value}
+                      onPress={() => setStatus(item.value)}
+                      style={[styles.statusChip, status === item.value && styles.statusChipSelected]}>
+                      <Text style={[styles.statusChipText, status === item.value && styles.statusChipTextSelected]}>{item.label}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+                <View style={styles.searchRow}>
+                  <TextInput
+                    accessibilityLabel="Search listings"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    maxLength={100}
+                    onChangeText={setQuery}
+                    onSubmitEditing={() => setAppliedQuery(query.trim().slice(0, 100))}
+                    placeholder="Search title or location"
+                    placeholderTextColor="#52655a"
+                    returnKeyType="search"
+                    style={styles.searchInput}
+                    value={query}
+                  />
+                  <Pressable accessibilityRole="button" onPress={() => setAppliedQuery(query.trim().slice(0, 100))} style={styles.searchButton}>
+                    <Text style={styles.searchButtonText}>Search</Text>
                   </Pressable>
                 </View>
-              ) : overview ? (
-                <>
-                  <View style={styles.statsGrid}>
-                    {overviewMetrics.map((metric) => (
-                      <View key={metric.key} style={styles.statCard}>
-                        <Text style={styles.statValue}>
-                          {overview.unavailableMetrics.includes(metric.key)
-                            ? 'Unavailable'
-                            : overview.stats[metric.key].toLocaleString()}
-                        </Text>
-                        <Text style={styles.statLabel}>{metric.label}</Text>
-                      </View>
-                    ))}
+                <ScrollView horizontal contentContainerStyle={styles.statusRow} showsHorizontalScrollIndicator={false}>
+                  {listingSorts.map((item) => (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: sort === item.value }}
+                      key={item.value}
+                      onPress={() => setSort(item.value)}
+                      style={[styles.statusChip, sort === item.value && styles.statusChipSelected]}>
+                      <Text style={[styles.statusChipText, sort === item.value && styles.statusChipTextSelected]}>Sort: {item.label}</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+                {error ? (
+                  <View accessibilityRole="alert" style={styles.errorCard}>
+                    <Text style={styles.errorTitle}>Could not complete the request</Text>
+                    <Text style={styles.errorText}>{error}</Text>
+                    <Pressable accessibilityRole="button" onPress={refresh} style={styles.retryButton}>
+                      <Text style={styles.retryText}>Try again</Text>
+                    </Pressable>
                   </View>
-                  {overview.unavailableMetrics.length > 0 ? (
-                    <Text style={styles.metricWarning}>
-                      Some metrics could not be loaded. Their values are shown as unavailable, not zero.
-                    </Text>
-                  ) : null}
-                </>
-              ) : null}
-            </View>
-            <Link href="/admin-posts" asChild>
-              <Pressable accessibilityRole="button" style={styles.postsButton}>
-                <Text style={styles.postsButtonText}>Post moderation</Text>
-              </Pressable>
-            </Link>
-            <Link href="/admin-users" asChild>
-              <Pressable accessibilityRole="button" style={styles.peopleButton}>
-                <Text style={styles.peopleButtonText}>People and access</Text>
-              </Pressable>
-            </Link>
-            <Link href="./admin-agent-verifications" asChild>
-              <Pressable accessibilityRole="button" style={styles.peopleButton}>
-                <Text style={styles.peopleButtonText}>Agent approvals</Text>
-              </Pressable>
-            </Link>
-            <Link href="../admin-operations" asChild>
-              <Pressable accessibilityRole="button" style={styles.peopleButton}>
-                <Text style={styles.peopleButtonText}>Operations: bookings, identity, reports, badges, audit</Text>
-              </Pressable>
-            </Link>
-            <Link href="../admin-settings" asChild>
-              <Pressable accessibilityRole="button" style={styles.peopleButton}>
-                <Text style={styles.peopleButtonText}>Settings, analytics, announcements and access</Text>
-              </Pressable>
-            </Link>
-            <ScrollView
-              horizontal
-              contentContainerStyle={styles.statusRow}
-              showsHorizontalScrollIndicator={false}>
-              {listingStatuses.map((item) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: status === item.value }}
-                  key={item.value}
-                  onPress={() => setStatus(item.value)}
-                  style={[styles.statusChip, status === item.value && styles.statusChipSelected]}>
-                  <Text style={[styles.statusChipText, status === item.value && styles.statusChipTextSelected]}>
-                    {item.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            <View style={styles.searchRow}>
-              <TextInput
-                accessibilityLabel="Search listings"
-                autoCapitalize="none"
-                autoCorrect={false}
-                maxLength={100}
-                onChangeText={setQuery}
-                onSubmitEditing={() => setAppliedQuery(query.trim().slice(0, 100))}
-                placeholder="Search title or location"
-                placeholderTextColor="#52655a"
-                returnKeyType="search"
-                style={styles.searchInput}
-                value={query}
-              />
-              <Pressable accessibilityRole="button" onPress={() => setAppliedQuery(query.trim().slice(0, 100))} style={styles.searchButton}>
-                <Text style={styles.searchButtonText}>Search</Text>
-              </Pressable>
-            </View>
-            <ScrollView horizontal contentContainerStyle={styles.statusRow} showsHorizontalScrollIndicator={false}>
-              {listingSorts.map((item) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: sort === item.value }}
-                  key={item.value}
-                  onPress={() => setSort(item.value)}
-                  style={[styles.statusChip, sort === item.value && styles.statusChipSelected]}>
-                  <Text style={[styles.statusChipText, sort === item.value && styles.statusChipTextSelected]}>
-                    Sort: {item.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            {error ? (
-              <View accessibilityRole="alert" style={styles.errorCard}>
-                <Text style={styles.errorTitle}>Could not complete the request</Text>
-                <Text style={styles.errorText}>{error}</Text>
-                <Pressable accessibilityRole="button" onPress={refresh} style={styles.retryButton}>
-                  <Text style={styles.retryText}>Try again</Text>
-                </Pressable>
-              </View>
-            ) : null}
+                ) : null}
+              </>
+            )}
           </View>
         }
-        ListEmptyComponent={
+        ListEmptyComponent={section === 'dashboard' ? undefined :
           loading ? (
             <View style={styles.centered}>
               <ActivityIndicator color="#087f5b" size="large" />
