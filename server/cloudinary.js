@@ -33,22 +33,30 @@ export function cloudinaryImageUrl(publicId, configuredCloudName = cloudName) {
   }).replace('/vfalse/', '/');
 }
 
-export function uploadCloudinaryImage(buffer, options) {
+function uploadCloudinaryResource(buffer, resourceType, options) {
   if (!isCloudinaryConfigured) {
-    throw new Error('Cloudinary image storage is not configured');
+    throw new Error(`Cloudinary ${resourceType} storage is not configured`);
   }
 
   return new Promise((resolve, reject) => {
     const upload = cloudinary.uploader.upload_stream({
-      resource_type: 'image',
-      overwrite: true,
-      ...options
+      ...options,
+      resource_type: resourceType,
+      overwrite: true
     }, (error, result) => {
       if (error) reject(error);
       else resolve(result);
     });
     upload.end(buffer);
   });
+}
+
+export function uploadCloudinaryImage(buffer, options) {
+  return uploadCloudinaryResource(buffer, 'image', options);
+}
+
+export function uploadCloudinaryVideo(buffer, options) {
+  return uploadCloudinaryResource(buffer, 'video', options);
 }
 
 export function cloudinaryAssetUrl(assetPath, configuredCloudName = cloudName) {

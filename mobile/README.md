@@ -14,7 +14,7 @@ This folder contains the isolated Expo + React Native + TypeScript app. The web 
 
 ## Current stage
 
-The Home, Messages, Notifications, Agents, Listings, and Account icon tabs share the canonical backend API with the web client; Settings is available from the Home header. The tenant profile, followed agents, wishlist, and profile edits are read from and written to the same `/api/tenant/profile` records used by web; mobile refreshes the profile when opened and supports pull-to-refresh, so neither client keeps a separate profile database. Point `EXPO_PUBLIC_API_URL` at the same Express API origin used by web to keep both clients on the same MySQL database. Property categories open dedicated, filterable result pages; listing details include media, amenities, agent attribution, reviews, and booking/viewing requests. Web and mobile upload media through the same backend endpoints and server-owned Cloudinary configuration; Cloudinary credentials are never bundled in the client. Tenant account screens support profile/photo editing, bookings, reviews, saved homes, search alerts, notification preferences, password changes, and reviewed account-deletion requests. Secure messaging includes an inbox, conversation history, block/report controls, and a separate system-notification center. Account also supports server-session sign-in, MFA challenge, password recovery, sign-out, administrator access, and tenant/agent registration. Agent and property-owner signup requires a 20-digit NIDA number (YYYYMMDD plus 12 digits) or passport number, front and back document images, a matching selfie, and consent. The browser supports photo uploads and camera capture; native builds request camera or photo-library permission as needed. Agent applications remain pending approval. The Agent workspace supports permitted inventory/bookings, listing create/edit/archive, profile changes, team permissions, showcase creation, and booking decisions. The Admin workspace includes metrics, searchable people with protected status/MFA/email actions, listing/post moderation, and agent approvals. Broader admin sections, push notifications, and substantial web parity remain open. Microphone access remains disabled. The app uses a light theme and shares the canonical API/database with web and admin. See [`docs/feature-parity.md`](./docs/feature-parity.md) and [`AI-HANDOFF.md`](./AI-HANDOFF.md).
+The Home, Messages, Notifications, Agents, Listings, and Account icon tabs share the canonical backend API with the web client; the icon navigation remains available on profile, detail, and workspace pages too. The tenant profile, followed agents, wishlist, and profile edits are read from and written to the same `/api/tenant/profile` records used by web; mobile refreshes the profile when opened and supports pull-to-refresh, so neither client keeps a separate profile database. Mobile defaults to the same public Express API origin used by the deployed web app; all API requests use that shared origin and reject local/loopback hosts. Property categories open dedicated, filterable result pages; listing details include media, amenities, agent attribution, reviews, and booking/viewing requests. Web and mobile upload media through the same backend endpoints and server-owned Cloudinary configuration; Cloudinary credentials are never bundled in the client. Tenant account screens support profile/photo editing, bookings, reviews, saved homes, search alerts, notification preferences, password changes, and reviewed account-deletion requests. Secure messaging includes an inbox, conversation history, block/report controls, and a separate system-notification center. Account also supports server-session sign-in, MFA challenge, password recovery, sign-out, administrator access, and tenant/agent registration. Agent and property-owner signup requires a 20-digit NIDA number (YYYYMMDD plus 12 digits) or passport number, front and back document images, a matching selfie, and consent. The browser supports photo uploads and camera capture; native builds request camera or photo-library permission as needed. Agent applications remain pending approval. The Agent and property-owner workspaces support profile/photo editing, permitted inventory/bookings, listing create/edit/archive, team permissions, showcase creation, and booking decisions. The Admin workspace includes metrics, searchable people with protected status/MFA/email actions, listing/post moderation, and agent approvals. Broader admin sections, push notifications, and substantial web parity remain open. Microphone access remains disabled. The app uses a light theme and shares the canonical API/database with web and admin. See [`docs/feature-parity.md`](./docs/feature-parity.md) and [`AI-HANDOFF.md`](./AI-HANDOFF.md).
 
 ## Local development
 
@@ -31,24 +31,22 @@ Start the API in a separate terminal from the repository root:
 npm run dev:api
 ```
 
-Set `EXPO_PUBLIC_API_URL` before starting or restarting Expo. For an Android emulator, use the exact origin below (note the colon before `3000`):
+Expo uses the shared web API by default. To point a development build at a different shared/staging API, set `EXPO_PUBLIC_API_URL` to that service's public HTTPS origin before starting Expo. Localhost, emulator, LAN, and private-network API hosts are rejected so the app does not silently connect to a device-specific backend.
 
 ```powershell
-$env:EXPO_PUBLIC_API_URL = 'http://10.0.2.2:3000'
+$env:EXPO_PUBLIC_API_URL = 'https://your-shared-api.example'
 npm run start
 ```
 
-For a physical phone, replace `10.0.2.2` with the development computer's LAN IP (for example, `http://192.168.1.25:3000`), keep both devices on the same Wi-Fi, and allow the API port through the computer's firewall. `10.0.2.2` is only for the Android emulator. Use HTTPS for deployed environments. This public URL is configuration, not a credential; do not put secrets in `EXPO_PUBLIC_*` variables.
-
-For a shared production environment, configure Express and Django with the same `MYSQL_*` database values, configure Django's `API_UPSTREAM_URL` to that Express service, and point mobile's `EXPO_PUBLIC_API_URL` at that same API. A separate database per client would prevent updates from syncing.
+This public URL is configuration, not a credential; do not put secrets in `EXPO_PUBLIC_*` variables. For shared production data, Express and Django must use the same `MYSQL_*` database values, and Django's `API_UPSTREAM_URL` must point to the same Express service.
 
 ## Preview and production builds
 
-`app.config.js` selects isolated development, preview, and production app variants. Development may use an HTTP LAN/emulator API and a development-only native identifier. Preview and production builds require an HTTPS `EXPO_PUBLIC_API_URL`; production also requires the iOS bundle identifier and Android application ID registered to the app owner. The production config intentionally has no guessed identifier or API-host fallback.
+`app.config.js` selects isolated development, preview, and production app variants. All variants use the shared web API by default and require any override to be a public HTTPS origin. Production also requires the iOS bundle identifier and Android application ID registered to the app owner.
 
 Configure these EAS environment variables for the matching `preview` and `production` environments:
 
-- `EXPO_PUBLIC_API_URL` — the public API origin for that environment (HTTPS required).
+- `EXPO_PUBLIC_API_URL` — optional public API origin override for that environment (HTTPS required; otherwise the deployed web API origin is used).
 - `IOS_BUNDLE_IDENTIFIER` — the identifier registered with the owning Apple Developer account; required for production.
 - `ANDROID_PACKAGE` — the identifier registered with the owning Play Console account; required for production.
 
@@ -59,7 +57,7 @@ npx eas-cli build --profile preview --platform android
 npx eas-cli build --profile production --platform all
 ```
 
-Do not use the development fallback identifiers for store submission. Store ownership, production API URL, support/privacy/terms URLs, and signing credentials must be confirmed by the project owner; none are embedded in this repository.
+Do not use the development fallback identifiers for store submission. Store ownership, API host overrides, support/privacy/terms URLs, and signing credentials must be confirmed by the project owner.
 
 Run the TypeScript check with:
 

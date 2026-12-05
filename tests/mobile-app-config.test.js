@@ -34,14 +34,22 @@ function loadConfig(values = {}) {
   return withEnvironment(values, () => appConfigFactory({ config: baseConfig }));
 }
 
-test('development app config uses isolated identifiers and allows local API origins', () => {
+test('development app config defaults to the shared web API and uses isolated identifiers', () => {
+  const config = loadConfig();
+  assert.equal(config.ios.bundleIdentifier, 'com.makazigo.mobile.development');
+  assert.equal(config.android.package, 'com.makazigo.mobile.development');
+  assert.equal(config.scheme, 'makazigo-development');
+  assert.equal(config.extra.apiOrigin, 'https://staynest-fb9b.onrender.com');
+});
+
+test('development app config accepts a public HTTPS API origin', () => {
   const config = loadConfig({
-    EXPO_PUBLIC_API_URL: 'http://10.0.2.2:3000/',
+    EXPO_PUBLIC_API_URL: 'https://preview.example.test/',
   });
   assert.equal(config.ios.bundleIdentifier, 'com.makazigo.mobile.development');
   assert.equal(config.android.package, 'com.makazigo.mobile.development');
   assert.equal(config.scheme, 'makazigo-development');
-  assert.equal(config.extra.apiOrigin, 'http://10.0.2.2:3000');
+  assert.equal(config.extra.apiOrigin, 'https://preview.example.test');
 });
 
 test('production app config requires HTTPS and owner-supplied native identifiers', () => {
@@ -57,17 +65,17 @@ test('production app config requires HTTPS and owner-supplied native identifiers
   assert.equal(config.extra.appVariant, 'production');
 });
 
-test('release app config rejects missing API origin, HTTP, and malformed native identifiers', () => {
-  assert.throws(() => loadConfig({ APP_VARIANT: 'production' }), /require EXPO_PUBLIC_API_URL/);
+test('release app config requires HTTPS and owner-supplied native identifiers', () => {
   assert.throws(() => loadConfig({
     APP_VARIANT: 'production',
-    EXPO_PUBLIC_API_URL: 'https://api.example.test',
-    ANDROID_PACKAGE: 'org.example.makazigo',
   }), /require IOS_BUNDLE_IDENTIFIER/);
   assert.throws(() => loadConfig({
     APP_VARIANT: 'preview',
     EXPO_PUBLIC_API_URL: 'http://api.example.test',
-  }), /require an HTTPS API origin/);
+  }), /public HTTPS origin/);
+  assert.throws(() => loadConfig({
+    EXPO_PUBLIC_API_URL: 'https://localhost:3000',
+  }), /public HTTPS origin/);
   assert.throws(() => loadConfig({
     APP_VARIANT: 'production',
     EXPO_PUBLIC_API_URL: 'https://api.example.test',
@@ -79,10 +87,19 @@ test('release app config rejects missing API origin, HTTP, and malformed native 
 test('API configuration rejects non-origin paths and embedded credentials', () => {
   assert.throws(() => loadConfig({
     EXPO_PUBLIC_API_URL: 'http://localhost:3000/api',
-  }), /must be an HTTP\(S\) origin/);
+  }), /public HTTPS origin/);
+  assert.throws(() => loadConfig({
+    EXPO_PUBLIC_API_URL: 'https://192.168.1.25:3000',
+  }), /public HTTPS origin/);
+  assert.throws(() => loadConfig({
+    EXPO_PUBLIC_API_URL: 'https://[fd00::1]:3000',
+  }), /public HTTPS origin/);
   assert.throws(() => loadConfig({
     EXPO_PUBLIC_API_URL: 'https://user:password@example.test',
-  }), /must be an HTTP\(S\) origin/);
+  }), /public HTTPS origin/);
+  assert.throws(() => loadConfig({
+    EXPO_PUBLIC_API_URL: 'https://api.example.test/api',
+  }), /public HTTPS origin/);
 });
 
 test('identity photos request camera and photo-library access without microphone access', () => {

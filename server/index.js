@@ -11,6 +11,7 @@ import multer from 'multer';
 import { generateSecret, generateURI, verify } from 'otplib';
 import { pool, assertDatabaseConnection } from './db.js';
 import { isCloudinaryConfigured, isCloudinaryDeliveryConfigured } from './cloudinary.js';
+import { persistProfileImageUrl } from './profile-media.js';
 import { MySqlSessionStore, ensureSessionTable } from './session-store.js';
 import { decryptSecret, encryptSecret } from './crypto.js';
 import { MAX_IMAGE_UPLOAD_BYTES, readPrivateDocument, storeAgentProfileImage, storeListingImage, storeListingVideo, storePrivateDocument, storeUserProfileImage, validateUpload } from './storage.js';
@@ -41,7 +42,7 @@ import { normalizeListingCategoryDetails, validateAdvertisingAuthorization } fro
 import { validateIdentityDocuments } from './identity-verification.js';
 import { securityHeaders } from './security-headers.js';
 import { resolveLegacyAiRoute } from './legacy-ai-route.js';
-import { isLoopbackDevelopmentOrigin } from './cors-origin.js';
+import { isAllowedCorsOrigin } from './cors-origin.js';
 import {
   nextPropertyVerificationCheck,
   resetPropertyLocationChecks,
@@ -93,8 +94,7 @@ app.use('/api', (_req, res, next) => {
 });
 app.use((req, res, next) => {
   const requestOrigin = req.get('origin');
-  const allowed = requestOrigin
-    && (configuredOrigins.has(requestOrigin) || (process.env.NODE_ENV !== 'production' && isLoopbackDevelopmentOrigin(requestOrigin)));
+  const allowed = requestOrigin && isAllowedCorsOrigin(requestOrigin, configuredOrigins);
   if (allowed) {
     res.setHeader('Access-Control-Allow-Origin', requestOrigin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -1053,7 +1053,8 @@ app.get('/api/auth/me', (req, res, next) => req.session.user?.id ? requireAuth(r
     const sessionUser = req.session.user;
     if (!sessionUser?.id) return res.json({ user: sessionUser || null, impersonating: Boolean(req.session.impersonator) });
     const [[fresh]] = await pool.query(
-      `SELECT u.id, p.first_name firstName, p.last_name lastName, p.avatar_url avatarUrl, ap.profile_image_url profileImageUrl,
+      `SELECT u.id, p.first_name firstName, p.last_name lastName, p.avatar_url avatarUrl,
+              COALESCE(ap.profile_image_url, p.avatar_url) profileImageUrl,
               GROUP_CONCAT(r.name ORDER BY r.name SEPARATOR ',') roles
        FROM users u
        LEFT JOIN user_profiles p ON p.user_id=u.id
@@ -1107,7 +1108,7 @@ app.post('/api/tenant/profile/photo', requireAuth, requireRole('tenant'), upload
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      await connection.execute('UPDATE user_profiles SET avatar_url=? WHERE user_id=?', [stored.url, req.session.user.id]);
+      await persistProfileImageUrl(connection, req.session.user.id, stored.url);
       await audit(req, 'tenant_profile_photo_updated', 'user_profile', req.session.user.id, {}, connection);
       await connection.commit();
     } catch (error) {
@@ -1115,7 +1116,8 @@ app.post('/api/tenant/profile/photo', requireAuth, requireRole('tenant'), upload
       throw error;
     } finally { connection.release(); }
     req.session.user.avatarUrl = stored.url;
-    res.json({ avatarUrl: stored.url });
+    req.session.user.profileImageUrl = stored.url;
+    res.json({ avatarUrl: stored.url, profileImageUrl: stored.url });
   } catch (error) { next(error); }
 });
 
@@ -1912,7 +1914,7 @@ app.post('/api/agent/profile/photo', requireAuth, requireAgentAccess('profile.ma
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
-      await connection.execute('UPDATE agent_profiles SET profile_image_url=? WHERE user_id=?', [stored.url, req.session.user.id]);
+      await persistProfileImageUrl(connection, req.session.user.id, stored.url);
       await audit(req, 'agent_profile_photo_updated', 'agent_profile', req.session.user.id, {}, connection);
       await connection.commit();
     } catch (error) {
@@ -1920,7 +1922,8 @@ app.post('/api/agent/profile/photo', requireAuth, requireAgentAccess('profile.ma
       throw error;
     } finally { connection.release(); }
     req.session.user.profileImageUrl = stored.url;
-    res.json({ profileImageUrl: stored.url });
+    req.session.user.avatarUrl = stored.url;
+    res.json({ profileImageUrl: stored.url, avatarUrl: stored.url });
   } catch (error) { next(error); }
 });
 

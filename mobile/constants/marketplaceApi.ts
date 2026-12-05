@@ -1,5 +1,4 @@
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
 
 export type RentalMode = '' | 'short_term' | 'long_term';
 export type ListingTransaction = '' | 'sale' | 'rent' | 'stay';
@@ -979,26 +978,9 @@ function getApiOrigin(): string {
     throw new Error('The app configuration contains an invalid API origin.');
   }
 
-  const isLoopback = (hostname: string) => (
-    ['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'].includes(hostname.toLowerCase())
-  );
-  const expoHostUri = Constants.expoConfig?.hostUri;
-  let developmentHost: string | null = null;
-  if (expoHostUri) {
-    try {
-      const hostUrl = new URL(expoHostUri.includes('://') ? expoHostUri : `http://${expoHostUri}`);
-      if (!isLoopback(hostUrl.hostname)) developmentHost = hostUrl.hostname;
-    } catch {
-      developmentHost = null;
-    }
-  }
-
   if (!configuredOrigin) {
-    if (__DEV__ && developmentHost) return `http://${developmentHost}:3000`;
-    if (__DEV__ && Platform.OS === 'android') return 'http://10.0.2.2:3000';
-    if (__DEV__ && Platform.OS === 'ios') return 'http://localhost:3000';
     throw new Error(
-      'Set EXPO_PUBLIC_API_URL to the shared backend HTTP(S) origin before starting the app.',
+      'The app must use the shared public HTTPS API origin used by the web client.',
     );
   }
 
@@ -1007,12 +989,32 @@ function getApiOrigin(): string {
     parsed = new URL(configuredOrigin);
   } catch {
     throw new Error(
-      'EXPO_PUBLIC_API_URL must be an HTTP(S) origin. Use http://10.0.2.2:3000 for an Android emulator or http://<computer-LAN-IP>:3000 for a physical device.',
+      'EXPO_PUBLIC_API_URL must be the shared public HTTPS API origin used by the web client.',
     );
   }
 
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const octets = hostname.split('.').map(Number);
+  const isPrivateIpv4 = octets.length === 4
+    && octets.every(value => Number.isInteger(value) && value >= 0 && value <= 255)
+    && (octets[0] === 0
+      || octets[0] === 10
+      || octets[0] === 127
+      || (octets[0] === 169 && octets[1] === 254)
+      || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
+      || (octets[0] === 192 && octets[1] === 168));
+  const isLocalHost = hostname === 'localhost'
+    || hostname.endsWith('.localhost')
+    || hostname.endsWith('.local')
+    || ['::1', '0.0.0.0', '10.0.2.2'].includes(hostname)
+    || hostname.startsWith('fc')
+    || hostname.startsWith('fd')
+    || hostname.startsWith('fe80:')
+    || hostname.startsWith('fec0:')
+    || isPrivateIpv4;
   if (
-    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.protocol !== 'https:' ||
+    isLocalHost ||
     parsed.hostname.includes(';') ||
     parsed.hostname.includes(',') ||
     parsed.username ||
@@ -1022,16 +1024,9 @@ function getApiOrigin(): string {
     parsed.hash
   ) {
     throw new Error(
-      'EXPO_PUBLIC_API_URL must be an HTTP(S) origin. Use http://10.0.2.2:3000 for an Android emulator or http://<computer-LAN-IP>:3000 for a physical device.',
+      'EXPO_PUBLIC_API_URL must be a public HTTPS origin matching the web API, without a path, query, or fragment.',
     );
   }
-
-  if (__DEV__ && Platform.OS !== 'web' && isLoopback(parsed.hostname)) {
-    const port = parsed.port || '3000';
-    if (developmentHost) return `${parsed.protocol}//${developmentHost}:${port}`;
-    if (Platform.OS === 'android') return `http://10.0.2.2:${port}`;
-  }
-
   return parsed.origin;
 }
 

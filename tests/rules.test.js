@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
 import { approximateListingCoordinates, calculateBooking, calculateStayBooking, canRespondToListingBooking, datesOverlap, hasAgentPermission, hasRole, ipMatchesNetwork, isActiveSubAgent, isListingAvailable, isValidIpNetwork, loginLockoutForFailureCount, resolvePropertyType, validateBookingGuestCount, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, verifyWebhookSignature, withPublicListingCoordinates } from '../server/rules.js';
-import { hasFileSignature, MAX_IMAGE_UPLOAD_BYTES, optimizeImageBuffer, validateUpload } from '../server/storage.js';
+import { hasFileSignature, isLocalPublicMediaAllowed, MAX_IMAGE_UPLOAD_BYTES, optimizeImageBuffer, validateUpload } from '../server/storage.js';
 import { cloudinaryAssetPublicId, cloudinaryAssetUrl } from '../server/cloudinary.js';
 import { boundedPage, isValidDate, positiveId, registrationDetails } from '../server/validation.js';
 import { decryptBuffer, encryptBuffer } from '../server/crypto.js';
@@ -345,6 +345,12 @@ test('Cloudinary asset URLs use stable safe IDs and automatic delivery transform
   assert.equal(cloudinaryAssetPublicId('/assets/../private.jpg'), null);
   assert.match(cloudinaryAssetUrl('/assets/makazi-category-home.webp', 's9p5ymwd'), /^https:\/\/res\.cloudinary\.com\/s9p5ymwd\/image\/upload\/f_auto,q_auto\/site-assets\/makazi-category-home/);
   assert.equal(cloudinaryAssetUrl('/assets/makazi-category-home.webp', ''), null);
+});
+
+test('public media uses local storage only outside production', () => {
+  assert.equal(isLocalPublicMediaAllowed('development'), true);
+  assert.equal(isLocalPublicMediaAllowed('test'), true);
+  assert.equal(isLocalPublicMediaAllowed('production'), false);
 });
 
 test('pagination and IDs are bounded', () => {

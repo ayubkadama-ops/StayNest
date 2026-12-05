@@ -42,6 +42,7 @@ export default function AgentProfileEditScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -78,7 +79,10 @@ export default function AgentProfileEditScreen() {
       aspect: [1, 1],
       quality: 0.85,
     });
-    if (!result.canceled) setPhoto(result.assets[0] || null);
+    if (!result.canceled) {
+      setPhoto(result.assets[0] || null);
+      setAvatarFailed(false);
+    }
   };
 
   const save = async () => {
@@ -94,8 +98,10 @@ export default function AgentProfileEditScreen() {
       });
       if (photo) {
         const name = photo.fileName || `agent-profile-${user.id}.jpg`;
-        await uploadAgentProfilePhoto(new File(photo.uri), name);
+        const profileImageUrl = await uploadAgentProfilePhoto(new File(photo.uri), name);
+        setProfile(current => current ? { ...current, profileImageUrl } : current);
         setPhoto(null);
+        setAvatarFailed(false);
       }
       setMessage('Your agent profile was saved.');
       await refresh();
@@ -108,10 +114,22 @@ export default function AgentProfileEditScreen() {
 
   const canManageProfile = user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role))
     && (!user.isSubAgent || user.permissions.includes('profile.manage'));
+  const profileTitle = user?.roles.includes('agent')
+    ? 'Agent profile'
+    : user?.roles.includes('property_owner')
+      ? 'Property owner profile'
+      : 'Professional profile';
+  const avatarUri = photo?.uri
+    ?? (avatarFailed ? null : resolveMediaUrl(profile?.profileImageUrl || null, 320));
+  const initials = [profile?.firstName, profile?.lastName]
+    .map((name) => name?.trim().charAt(0))
+    .filter(Boolean)
+    .join('')
+    .toUpperCase() || 'MG';
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
-      <Stack.Screen options={{ title: 'Agent profile', headerShown: true }} />
+      <Stack.Screen options={{ title: profileTitle, headerShown: true }} />
       <StatusBar style="dark" />
       {loading ? (
         <View style={styles.centered}><ActivityIndicator color="#087f5b" /><Text>Loading profile…</Text></View>
@@ -123,13 +141,21 @@ export default function AgentProfileEditScreen() {
       ) : (
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text style={styles.eyebrow}>PROFESSIONAL PROFILE</Text>
-          <Text accessibilityRole="header" style={styles.title}>Represent your work</Text>
-          {profile?.profileImageUrl || photo ? (
+          <Text accessibilityRole="header" style={styles.title}>
+            {user?.roles.includes('agent') ? 'Represent your work' : 'Manage your property profile'}
+          </Text>
+          {avatarUri && !avatarFailed ? (
             <Image
-              source={{ uri: photo?.uri || resolveMediaUrl(profile?.profileImageUrl || null, 320) || undefined }}
+              accessibilityLabel={`${profileTitle} photo`}
+              onError={() => setAvatarFailed(true)}
+              source={{ uri: avatarUri }}
               style={styles.avatar}
             />
-          ) : null}
+          ) : (
+            <View accessibilityLabel={`${profileTitle} photo fallback`} style={styles.avatarFallback}>
+              <Text style={styles.avatarInitials}>{initials}</Text>
+            </View>
+          )}
           <Pressable accessibilityRole="button" onPress={() => void choosePhoto()} style={styles.secondaryButton}>
             <Text style={styles.secondaryText}>Choose profile photo</Text>
           </Pressable>
@@ -204,6 +230,8 @@ const styles = StyleSheet.create({
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1 },
   title: { color: '#102b24', fontSize: 27, lineHeight: 33, fontWeight: '800' },
   avatar: { width: 92, height: 92, borderRadius: 46, backgroundColor: '#dce8df' },
+  avatarFallback: { width: 92, height: 92, alignItems: 'center', justifyContent: 'center', borderRadius: 46, backgroundColor: '#dce8df' },
+  avatarInitials: { color: '#087f5b', fontSize: 24, fontWeight: '800' },
   field: { gap: 5 },
   label: { color: '#40584e', fontSize: 12, fontWeight: '700' },
   input: { minHeight: 44, paddingHorizontal: 12, borderWidth: 1, borderColor: '#dce6e0', borderRadius: 12, color: '#102b24', backgroundColor: '#fff' },

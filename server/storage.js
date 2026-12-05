@@ -1,6 +1,6 @@
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import crypto from 'node:crypto';
-import { isCloudinaryConfigured, cloudinaryImageUrl, uploadCloudinaryImage } from './cloudinary.js';
+import { isCloudinaryConfigured, cloudinaryImageUrl, uploadCloudinaryImage, uploadCloudinaryVideo } from './cloudinary.js';
 import { decryptBuffer, encryptBuffer } from './crypto.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +11,10 @@ export const MAX_VIDEO_UPLOAD_BYTES = 15 * 1024 * 1024;
 const MAX_IMAGE_PIXELS = 64_000_000;
 const MAX_LISTING_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_PROFILE_IMAGE_BYTES = 1024 * 1024;
+
+export function isLocalPublicMediaAllowed(environment = process.env.NODE_ENV) {
+  return environment !== 'production';
+}
 
 const client = new S3Client({
   region: process.env.S3_REGION || 'us-east-1',
@@ -127,9 +131,21 @@ async function storePublicObject(key, body, contentType) {
         ServerSideEncryption: 'AES256'
       }));
       return { key, url: `${process.env.S3_PUBLIC_BASE_URL}/${key}` };
-    } catch (error) {
-      console.warn('Object storage upload failed; using local media storage:', error.message);
+    } catch (cause) {
+      if (!isLocalPublicMediaAllowed()) {
+        console.error('Object storage upload failed:', cause.message);
+        const error = new Error('Shared media storage is temporarily unavailable. Please try again later.');
+        error.statusCode = 503;
+        error.cause = cause;
+        throw error;
+      }
+      console.warn('Object storage upload failed; using local media storage:', cause.message);
     }
+  }
+  if (!isLocalPublicMediaAllowed()) {
+    const error = new Error('Shared media storage is not configured for this service.');
+    error.statusCode = 503;
+    throw error;
   }
   const filePath = path.join(localMediaRoot, key);
   await mkdir(path.dirname(filePath), { recursive: true });
@@ -145,12 +161,19 @@ async function storePublicImage(key, body) {
         public_id: publicId,
         format: 'webp'
       });
+      if (!uploaded?.public_id) throw new Error('Cloudinary returned no image public ID');
+      const url = cloudinaryImageUrl(uploaded.public_id);
+      if (!url) throw new Error('Cloudinary returned no image URL');
       return {
         key: uploaded.public_id,
-        url: cloudinaryImageUrl(uploaded.public_id)
+        url
       };
-    } catch (error) {
-      console.warn('Cloudinary image upload failed; using the configured media fallback:', error.message);
+    } catch (cause) {
+      console.error('Cloudinary image upload failed:', cause.message);
+      const error = new Error('Cloudinary image upload failed. Please try again later.');
+      error.statusCode = 503;
+      error.cause = cause;
+      throw error;
     }
   }
 
@@ -172,6 +195,21 @@ export async function storeListingVideo(file, listingId) {
   await validateUpload(file, ['video/mp4', 'video/webm']);
   const extension = file.mimetype === 'video/webm' ? 'webm' : 'mp4';
   const key = `listings/${listingId}/${crypto.randomUUID()}.${extension}`;
+  if (isCloudinaryConfigured) {
+    try {
+      const uploaded = await uploadCloudinaryVideo(file.buffer, {
+        public_id: key.replace(/\.[^.]+$/, '')
+      });
+      if (!uploaded?.public_id || !uploaded?.secure_url) throw new Error('Cloudinary returned no video URL');
+      return { key: uploaded.public_id, url: uploaded.secure_url };
+    } catch (cause) {
+      console.error('Cloudinary video upload failed:', cause.message);
+      const error = new Error('Cloudinary video upload failed. Please try again later.');
+      error.statusCode = 503;
+      error.cause = cause;
+      throw error;
+    }
+  }
   return storePublicObject(key, file.buffer, file.mimetype);
 }
 

@@ -8,3 +8,8 @@ export function isLoopbackDevelopmentOrigin(origin) {
     return false;
   }
 }
+
+export function isAllowedCorsOrigin(origin, configuredOrigins, environment = process.env.NODE_ENV) {
+  return configuredOrigins.has(origin)
+    || (environment !== 'production' && isLoopbackDevelopmentOrigin(origin));
+}

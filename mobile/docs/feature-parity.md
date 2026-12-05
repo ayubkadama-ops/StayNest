@@ -192,7 +192,7 @@ Web-surface reconciliation: Vite discovery now uses the shared paginated endpoin
 
 ### Mobile implementation checkpoint — public listing read flow
 
-The native Explore route calls the audited `GET /api/listings/discover` contract, and its listing route calls `GET /api/listings/:id/details`. The API client requires `EXPO_PUBLIC_API_URL` to be an HTTP(S) origin, validates response shapes, and sends credentialed requests so session-specific fields and authenticated workflows can use the existing server session. Public listing browsing remains available to guests. Native cookie persistence is not verified; the app has not yet been live-tested against a configured API. TypeScript checking and an Expo web bundle build pass, but these do not constitute feature parity verification.
+The native Explore route calls the audited `GET /api/listings/discover` contract, and its listing route calls `GET /api/listings/:id/details`. The API client uses the same public HTTPS API origin as the web client (the deployed web API is the default), rejects local/private origins, validates response shapes, and sends credentialed requests so session-specific fields and authenticated workflows can use the existing server session. Public listing browsing remains available to guests. Native cookie persistence is not verified; the app has not yet been live-tested against a configured API. TypeScript checking and an Expo web bundle build pass, but these do not constitute feature parity verification.
 
 ### Handler contract audit — administrator listing moderation
 

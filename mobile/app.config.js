@@ -3,25 +3,37 @@ const appConfig = require('./app.json').expo;
 const appVariants = new Set(['development', 'preview', 'production']);
 const iosBundleIdPattern = /^(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z0-9][A-Za-z0-9-]*$/;
 const androidPackagePattern = /^(?:[A-Za-z][A-Za-z0-9_]*\.)+[A-Za-z][A-Za-z0-9_]*$/;
+const defaultApiOrigin = 'https://staynest-fb9b.onrender.com';
+
+function isLocalHostname(hostname) {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+  if (['::1', '0.0.0.0', '10.0.2.2'].includes(host)) return true;
+  if (/^(?:fc|fd|fe80:|fec0:)/i.test(host)) return true;
+  const octets = host.split('.').map(Number);
+  if (octets.length !== 4 || octets.some(value => !Number.isInteger(value) || value < 0 || value > 255)) return false;
+  const [first, second] = octets;
+  return first === 0
+    || first === 10
+    || first === 127
+    || (first === 169 && second === 254)
+    || (first === 172 && second >= 16 && second <= 31)
+    || (first === 192 && second === 168);
+}
 
 function configuredApiOrigin(variant) {
-  const value = process.env.EXPO_PUBLIC_API_URL?.trim();
-  if (!value) {
-    if (variant !== 'development') {
-      throw new Error(`${variant} builds require EXPO_PUBLIC_API_URL.`);
-    }
-    return undefined;
-  }
+  const value = process.env.EXPO_PUBLIC_API_URL?.trim() || defaultApiOrigin;
 
   let url;
   try {
     url = new URL(value);
   } catch {
-    throw new Error('EXPO_PUBLIC_API_URL must be an HTTP(S) origin without a path, query, or fragment.');
+    throw new Error('EXPO_PUBLIC_API_URL must be a public HTTPS origin without a path, query, or fragment.');
   }
 
   if (
-    (url.protocol !== 'http:' && url.protocol !== 'https:') ||
+    url.protocol !== 'https:' ||
+    isLocalHostname(url.hostname) ||
     url.hostname.includes(';') ||
     url.hostname.includes(',') ||
     url.username ||
@@ -30,10 +42,7 @@ function configuredApiOrigin(variant) {
     url.search ||
     url.hash
   ) {
-    throw new Error('EXPO_PUBLIC_API_URL must be an HTTP(S) origin without a path, query, or fragment.');
-  }
-  if (variant !== 'development' && url.protocol !== 'https:') {
-    throw new Error(`${variant} builds require an HTTPS API origin.`);
+    throw new Error('EXPO_PUBLIC_API_URL must be a public HTTPS origin without a path, query, or fragment.');
   }
   return url.origin;
 }

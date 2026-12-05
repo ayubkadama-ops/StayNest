@@ -40,6 +40,11 @@ export default function AccountScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 128);
+  const hasProfessionalRole = Boolean(user?.roles.some((role) => (
+    ['agent', 'property_owner', 'agency', 'developer'].includes(role)
+  )));
+  const canManageProfessionalProfile = hasProfessionalRole
+    && (!user?.isSubAgent || user.permissions.includes('profile.manage'));
   const initials = [user?.firstName, user?.lastName]
     .map((name) => name?.trim().charAt(0))
     .filter(Boolean)
@@ -203,10 +208,21 @@ export default function AccountScreen() {
               </Pressable>
             </Link>
 
-            {user.roles.includes('agent') ? (
+            {hasProfessionalRole ? (
               <Link href="/(tabs)/agent" asChild>
                 <Pressable accessibilityRole="button" style={styles.primaryButton}>
-                  <Text style={styles.primaryButtonText}>Open agent workspace</Text>
+                  <Text style={styles.primaryButtonText}>
+                    {user.roles.includes('agent') ? 'Open agent workspace' : 'Open property workspace'}
+                  </Text>
+                </Pressable>
+              </Link>
+            ) : null}
+            {canManageProfessionalProfile ? (
+              <Link href="./agent-profile-edit" asChild>
+                <Pressable accessibilityRole="button" style={styles.primaryButton}>
+                  <Text style={styles.primaryButtonText}>
+                    {user.roles.includes('agent') ? 'Manage agent profile' : 'Manage owner profile'}
+                  </Text>
                 </Pressable>
               </Link>
             ) : null}
