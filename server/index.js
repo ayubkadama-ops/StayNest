@@ -3872,7 +3872,10 @@ app.get('/api/admin/users/:id', requireAuth, requireAdminAccess('users'), async 
               p.preferred_currency preferredCurrency, p.timezone, p.address_line1 addressLine1,
               p.address_line2 addressLine2, p.city, p.country_code countryCode,
               ap.phone agentPhone, ap.bio agentBio, ap.agency_name agencyName,
-              COALESCE(GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', '), '') roles,
+              COALESCE((SELECT GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', ')
+                        FROM user_roles ur
+                        JOIN roles r ON r.id=ur.role_id
+                        WHERE ur.user_id=u.id), '') roles,
               (SELECT COUNT(*) FROM listings l WHERE l.owner_user_id=u.id OR l.agent_user_id=u.id) listingCount,
               (SELECT COUNT(*) FROM bookings b WHERE b.guest_user_id=u.id OR b.host_user_id=u.id) bookingCount,
               (SELECT iv.status FROM identity_verifications iv WHERE iv.user_id=u.id ORDER BY iv.created_at DESC LIMIT 1) identityVerificationStatus,
@@ -3881,10 +3884,8 @@ app.get('/api/admin/users/:id', requireAuth, requireAdminAccess('users'), async 
        FROM users u
        LEFT JOIN user_profiles p ON p.user_id=u.id
        LEFT JOIN agent_profiles ap ON ap.user_id=u.id
-       LEFT JOIN user_roles ur ON ur.user_id=u.id
-       LEFT JOIN roles r ON r.id=ur.role_id
        WHERE u.id=?
-       GROUP BY u.id, p.user_id, ap.user_id`,
+       LIMIT 1`,
       [userId],
     );
     if (!account) return res.status(404).json({ error: 'User not found' });

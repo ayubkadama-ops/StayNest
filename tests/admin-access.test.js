@@ -32,6 +32,17 @@ test('restricted administrators receive only explicitly granted features', () =>
   assert.equal(canAccessAdminFeature(permissions, 'unknown'), false);
 });
 
+test('administrator account details avoid SQL-mode-sensitive role grouping', async () => {
+  const api = await readFile(new URL('../server/index.js', import.meta.url), 'utf8');
+  const start = api.indexOf("app.get('/api/admin/users/:id'");
+  const end = api.indexOf("app.delete('/api/admin/users/:id'", start);
+  assert.ok(start >= 0 && end > start);
+  const route = api.slice(start, end);
+
+  assert.match(route, /WHERE ur\.user_id=u\.id\), ''\) roles/);
+  assert.doesNotMatch(route, /GROUP BY/);
+});
+
 test('delegated administrators can receive every feature exposed by the admin console', () => {
   for (const feature of ['businesses', 'reviews', 'monetization']) {
     assert.equal(ADMIN_ACCESS_FEATURES.includes(feature), true);
