@@ -3844,13 +3844,14 @@ app.get('/api/admin/users', requireAuth, requireAdminAccess('users'), async (req
     if (status) { where.push('u.status=?'); params.push(status); }
     const [users] = await pool.query(`
       SELECT u.id, u.email, u.phone, u.status, u.mfa_enabled, u.email_verified_at, u.last_login_at, u.created_at,
-             p.first_name, p.last_name, COALESCE(GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', '), '') roles
+             p.first_name, p.last_name,
+             (SELECT COALESCE(GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', '), '')
+              FROM user_roles ur
+              JOIN roles r ON r.id=ur.role_id
+              WHERE ur.user_id=u.id) roles
       FROM users u
       LEFT JOIN user_profiles p ON p.user_id=u.id
-      LEFT JOIN user_roles ur ON ur.user_id=u.id
-      LEFT JOIN roles r ON r.id=ur.role_id
       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      GROUP BY u.id, u.email, u.phone, u.status, u.mfa_enabled, u.email_verified_at, u.last_login_at, u.created_at
       ORDER BY u.created_at DESC
       LIMIT ${limit} OFFSET ${offset}
     `, params);
