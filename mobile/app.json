@@ -42,6 +42,12 @@
         }
       ]
     ],
-    "experiments": {}
+    "experiments": {},
+    "extra": {
+      "eas": {
+        "projectId": "90e76c9f-72c5-4cfc-86ea-220c62082375"
+      }
+    },
+    "owner": "makazigo"
   }
 }
