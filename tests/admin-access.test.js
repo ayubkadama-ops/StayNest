@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { canAccessAdminFeature } from '../server/admin-access.js';
+import { ADMIN_ACCESS_FEATURES, canAccessAdminFeature } from '../server/admin-access.js';
 import { securityHeaders } from '../server/security-headers.js';
 
 test('founder retains full access independently of delegated grants', () => {
@@ -30,6 +30,17 @@ test('restricted administrators receive only explicitly granted features', () =>
   assert.equal(canAccessAdminFeature(permissions, 'listings'), true);
   assert.equal(canAccessAdminFeature(permissions, 'users'), false);
   assert.equal(canAccessAdminFeature(permissions, 'unknown'), false);
+});
+
+test('delegated administrators can receive every feature exposed by the admin console', () => {
+  for (const feature of ['businesses', 'reviews', 'monetization']) {
+    assert.equal(ADMIN_ACCESS_FEATURES.includes(feature), true);
+    assert.equal(canAccessAdminFeature({
+      isFounder: false,
+      hasProfile: true,
+      grantedFeatures: [feature],
+    }, feature), true);
+  }
 });
 
 test('public homepage does not expose an administrator navigation shortcut', async () => {

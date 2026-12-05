@@ -23,7 +23,7 @@ import { sendBrandedEmail } from './email.js';
 import { getGa4Analytics } from './google-analytics.js';
 import { OAuth2Client } from 'google-auth-library';
 import { verifyGoogleIdToken } from './google-oauth.js';
-import { canAccessAdminFeature } from './admin-access.js';
+import { ADMIN_ACCESS_FEATURES, canAccessAdminFeature } from './admin-access.js';
 import { applySchemaMigrations } from './schema-migrations.js';
 import { buildDiscoveryPaginationSql, createDiscoveryPlan } from './discovery.js';
 import {
@@ -3585,6 +3585,169 @@ app.post('/api/admin/admins', requireAuth, requireFounderAdminAccess, async (req
   } finally { connection.release(); }
 });
 
+app.get('/api/admin/admin-access', requireAuth, requireFounderAdminAccess, async (_req, res, next) => {
+  try {
+    const [admins] = await pool.query(`
+      SELECT u.id, u.username, u.email, u.status, u.mfa_enabled,
+             COALESCE(p.display_name, CONCAT(p.first_name, ' ', p.last_name), u.email) name,
+             ap.user_id IS NOT NULL has_access_profile
+      FROM users u
+      JOIN user_roles ur ON ur.user_id=u.id
+      JOIN roles r ON r.id=ur.role_id AND r.name='administrator'
+      LEFT JOIN user_profiles p ON p.user_id=u.id
+      LEFT JOIN admin_access_profiles ap ON ap.user_id=u.id
+      ORDER BY u.created_at DESC
+    `);
+    const [permissionRows] = await pool.query(
+      'SELECT user_id, permission_key FROM admin_access_permissions'
+    );
+    const permissionsByAdmin = new Map();
+    for (const row of permissionRows) {
+      const current = permissionsByAdmin.get(Number(row.user_id)) || [];
+      current.push(row.permission_key);
+      permissionsByAdmin.set(Number(row.user_id), current);
+    }
+    res.json({
+      features: ADMIN_ACCESS_FEATURES,
+      admins: admins.map(admin => ({
+        ...admin,
+        id: Number(admin.id),
+        mfa_enabled: Boolean(admin.mfa_enabled),
+        has_access_profile: Boolean(admin.has_access_profile),
+        permissions: permissionsByAdmin.get(Number(admin.id)) || [],
+      })),
+    });
+  } catch (error) { next(error); }
+});
+
+app.patch('/api/admin/admin-access/:id', requireAuth, requireFounderAdminAccess, async (req, res, next) => {
+  const adminId = positiveId(req.params.id);
+  const requested = req.body?.permissions;
+  if (!adminId || !Array.isArray(requested) || requested.some(feature => typeof feature !== 'string' || !ADMIN_ACCESS_FEATURES.includes(feature))) {
+    return res.status(400).json({ error: 'Choose a valid administrator and supported feature permissions' });
+  }
+  const permissions = [...new Set(requested)];
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [[admin]] = await connection.query(
+      `SELECT u.id FROM users u
+       JOIN user_roles ur ON ur.user_id=u.id
+       JOIN roles r ON r.id=ur.role_id AND r.name='administrator'
+       WHERE u.id=? FOR UPDATE`,
+      [adminId]
+    );
+    if (!admin) {
+      await connection.rollback();
+      transactionStarted = false;
+      return res.status(404).json({ error: 'Administrator account not found' });
+    }
+    await connection.execute(
+      'INSERT INTO admin_access_profiles (user_id, managed_by) VALUES (?, ?) ON DUPLICATE KEY UPDATE user_id=VALUES(user_id)',
+      [adminId, req.session.user.id || null]
+    );
+    await connection.execute('DELETE FROM admin_access_permissions WHERE user_id=?', [adminId]);
+    for (const feature of permissions) {
+      await connection.execute(
+        'INSERT INTO admin_access_permissions (user_id, permission_key, assigned_by) VALUES (?, ?, ?)',
+        [adminId, feature, req.session.user.id || null]
+      );
+    }
+    await audit(req, 'administrator_access_updated', 'user', adminId, { permissions }, connection);
+    await connection.commit();
+    transactionStarted = false;
+    res.json({ ok: true, id: adminId, permissions });
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+});
+
+app.get('/api/admin/monetization-plans', requireAuth, requireAdminAccess('monetization'), async (_req, res, next) => {
+  try {
+    const [plans] = await pool.query(`
+      SELECT id, plan_key, name, audience, description, price_amount, currency,
+             billing_interval, features_json, is_enabled, updated_at
+      FROM monetization_plans
+      ORDER BY audience, price_amount, id
+      LIMIT 200
+    `);
+    res.json({ plans });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/admin/monetization-plans', requireAuth, requireAdminAccess('monetization'), async (req, res, next) => {
+  const id = req.body.id ? positiveId(req.body.id) : null;
+  const planKey = String(req.body.planKey || '').trim().toLowerCase();
+  const name = String(req.body.name || '').trim();
+  const audience = ['agents', 'agencies', 'developers', 'owners'].includes(req.body.audience) ? req.body.audience : null;
+  const description = String(req.body.description || '').trim();
+  const priceText = String(req.body.priceAmount ?? '').trim();
+  const currency = String(req.body.currency || 'TZS').trim().toUpperCase();
+  const billingInterval = ['monthly', 'yearly', 'one_time'].includes(req.body.billingInterval) ? req.body.billingInterval : null;
+  const features = req.body.features;
+  const isEnabled = req.body.isEnabled;
+  if ((req.body.id && !id)
+    || !/^[a-z0-9][a-z0-9_-]{0,59}$/.test(planKey)
+    || !name || name.length > 100
+    || !audience || !description || description.length > 1000
+    || !/^[A-Z]{3}$/.test(currency)
+    || !billingInterval
+    || !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(priceText)
+    || !features || typeof features !== 'object' || Array.isArray(features)
+    || typeof isEnabled !== 'boolean') {
+    return res.status(400).json({ error: 'Provide valid plan details, price, features, and enabled state' });
+  }
+  const featuresJson = JSON.stringify(features);
+  if (featuresJson.length > 5000) return res.status(400).json({ error: 'Plan features must be a JSON object up to 5,000 characters' });
+
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+    let planId = id;
+    if (planId) {
+      const [[existing]] = await connection.query('SELECT id FROM monetization_plans WHERE id=? FOR UPDATE', [planId]);
+      if (!existing) {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(404).json({ error: 'Monetization plan not found' });
+      }
+      await connection.execute(
+        `UPDATE monetization_plans SET plan_key=?, name=?, audience=?, description=?,
+         price_amount=?, currency=?, billing_interval=?, features_json=?, is_enabled=?, updated_by=?
+         WHERE id=?`,
+        [planKey, name, audience, description, priceText, currency, billingInterval, featuresJson, isEnabled, req.session.user.id || null, planId]
+      );
+    } else {
+      const [result] = await connection.execute(
+        `INSERT INTO monetization_plans
+         (plan_key, name, audience, description, price_amount, currency, billing_interval, features_json, is_enabled, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [planKey, name, audience, description, priceText, currency, billingInterval, featuresJson, isEnabled, req.session.user.id || null]
+      );
+      planId = result.insertId;
+    }
+    await audit(req, 'monetization_plan_saved', 'monetization_plan', planId, {
+      planKey, audience, currency, billingInterval, enabled: isEnabled,
+    }, connection);
+    await connection.commit();
+    transactionStarted = false;
+    res.json({ ok: true, id: Number(planId) });
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'A plan with that key already exists' });
+    next(error);
+  } finally {
+    connection.release();
+  }
+});
+
 app.get('/api/admin/announcements', requireAuth, requireAdminAccess('settings'), async (_req, res, next) => {
   try { const [announcements] = await pool.query('SELECT id, title, body, audience, status, scheduled_for, published_at, created_at FROM announcements ORDER BY created_at DESC LIMIT 100'); res.json({ announcements }); } catch (error) { next(error); }
 });
@@ -3803,6 +3966,80 @@ app.post('/api/admin/agents/:id/badge', requireAuth, requireAdminAccess('badges'
   } catch (error) { next(error); }
 });
 
+app.delete('/api/admin/agents/:id/badge', requireAuth, requireAdminAccess('badges'), async (req, res, next) => {
+  try {
+    const agentId = positiveId(req.params.id);
+    if (!agentId) return res.status(400).json({ error: 'Choose a valid agent' });
+    const [result] = await pool.execute(
+      'UPDATE agent_badges SET expires_at=UTC_TIMESTAMP() WHERE agent_user_id=? AND starts_at<=UTC_TIMESTAMP() AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP())',
+      [agentId]
+    );
+    if (!result.affectedRows) return res.status(404).json({ error: 'Active agent badge not found' });
+    await audit(req, 'agent_badge_removed', 'user', agentId);
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
+app.get('/api/admin/businesses', requireAuth, requireAdminAccess('businesses'), async (req, res, next) => {
+  try {
+    const status = ['pending', 'verified', 'rejected'].includes(req.query.status) ? req.query.status : null;
+    const params = [];
+    const where = ["b.business_type IN ('agency','developer')"];
+    if (status) {
+      where.push('b.status=?');
+      params.push(status);
+    }
+    const [businesses] = await pool.query(`
+      SELECT b.id, b.business_type, b.legal_name, b.registration_number, b.status, b.created_at,
+             u.id owner_user_id, u.email,
+             COALESCE(p.display_name, CONCAT(p.first_name, ' ', p.last_name), u.email) owner_name
+      FROM businesses b
+      JOIN users u ON u.id=b.owner_user_id
+      LEFT JOIN user_profiles p ON p.user_id=u.id
+      WHERE ${where.join(' AND ')}
+      ORDER BY b.status='pending' DESC, b.created_at DESC
+      LIMIT 200
+    `, params);
+    res.json({ businesses });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/admin/businesses/:id/decision', requireAuth, requireAdminAccess('businesses'), async (req, res, next) => {
+  const businessId = positiveId(req.params.id);
+  const status = ['verified', 'rejected'].includes(req.body.status) ? req.body.status : null;
+  const reason = String(req.body.reason || '').trim().slice(0, 500);
+  if (!businessId || !status) return res.status(400).json({ error: 'Choose a valid organization review decision' });
+  if (status === 'rejected' && !reason) return res.status(400).json({ error: 'Enter a reason when rejecting an organization' });
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [[business]] = await connection.query(
+      "SELECT id FROM businesses WHERE id=? AND business_type IN ('agency','developer') FOR UPDATE",
+      [businessId]
+    );
+    if (!business) {
+      await connection.rollback();
+      transactionStarted = false;
+      return res.status(404).json({ error: 'Organization application not found' });
+    }
+    await connection.execute(
+      "UPDATE businesses SET status=? WHERE id=? AND business_type IN ('agency','developer')",
+      [status, businessId]
+    );
+    await audit(req, `business_verification_${status}`, 'business', businessId, { reason: reason || null }, connection);
+    await connection.commit();
+    transactionStarted = false;
+    res.json({ ok: true, status });
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+});
+
 app.get('/api/admin/bookings', requireAuth, requireAdminAccess('bookings'), async (req, res, next) => {
   try {
     const status = ['pending', 'payment_pending', 'confirmed', 'completed', 'cancelled', 'declined'].includes(req.query.status) ? req.query.status : null;
@@ -3828,6 +4065,136 @@ app.get('/api/admin/bookings', requireAuth, requireAdminAccess('bookings'), asyn
   } catch (error) { next(error); }
 });
 
+app.get('/api/admin/reports', requireAuth, requireAdminAccess('reports'), async (req, res, next) => {
+  try {
+    const status = ['open', 'reviewing', 'resolved', 'dismissed'].includes(req.query.status)
+      ? req.query.status
+      : null;
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const params = [];
+    const where = [];
+    if (status) {
+      where.push('r.status=?');
+      params.push(status);
+    }
+    const [reports] = await pool.query(`
+      SELECT r.id, r.reporter_user_id, r.reported_user_id, r.entity_type, r.entity_id,
+             r.reason, r.details, r.status, r.created_at,
+             COALESCE(rp.display_name, CONCAT(rp.first_name, ' ', rp.last_name), reporter.email) reporter_name,
+             reporter.email reporter_email,
+             COALESCE(tp.display_name, CONCAT(tp.first_name, ' ', tp.last_name), target.email) target_name,
+             target.email target_email
+      FROM user_reports r
+      JOIN users reporter ON reporter.id=r.reporter_user_id
+      LEFT JOIN user_profiles rp ON rp.user_id=reporter.id
+      LEFT JOIN users target ON target.id=r.reported_user_id
+      LEFT JOIN user_profiles tp ON tp.user_id=target.id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY r.created_at DESC, r.id DESC
+      LIMIT ${limit}
+    `, params);
+    res.json({ reports });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/admin/reports/:id/status', requireAuth, requireAdminAccess('reports'), async (req, res, next) => {
+  try {
+    const reportId = positiveId(req.params.id);
+    const status = ['open', 'reviewing', 'resolved', 'dismissed'].includes(req.body.status)
+      ? req.body.status
+      : null;
+    if (!reportId || !status) return res.status(400).json({ error: 'Choose a valid report status' });
+    const [result] = await pool.execute('UPDATE user_reports SET status=? WHERE id=?', [status, reportId]);
+    if (!result.affectedRows) return res.status(404).json({ error: 'Report not found' });
+    await audit(req, `report_${status}`, 'user_report', reportId);
+    res.json({ ok: true, status });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/admin/reviews', requireAuth, requireAdminAccess('reviews'), async (_req, res, next) => {
+  try {
+    const [reviews] = await pool.query(`
+      SELECT review_id, review_type, status, rating, comment, created_at,
+             reviewer_name, target_name, target_detail
+      FROM (
+        SELECT r.id review_id, 'property' review_type, r.status, r.rating, r.comment, r.created_at,
+               COALESCE(rp.display_name, CONCAT(rp.first_name, ' ', rp.last_name), ru.email) reviewer_name,
+               COALESCE(l.title, CONCAT('Listing ', l.id)) target_name,
+               CONCAT(COALESCE(l.city, 'Location not provided'), ' · ',
+                 COALESCE(NULLIF(TRIM(CONCAT(hp.first_name, ' ', hp.last_name)), ''), hu.email)) target_detail
+        FROM reviews r
+        JOIN listings l ON l.id=r.listing_id
+        JOIN users ru ON ru.id=r.author_user_id
+        LEFT JOIN user_profiles rp ON rp.user_id=ru.id
+        JOIN users hu ON hu.id=COALESCE(l.agent_user_id, l.owner_user_id)
+        LEFT JOIN user_profiles hp ON hp.user_id=hu.id
+        UNION ALL
+        SELECT ar.id review_id, 'agent' review_type, ar.status, ar.rating, ar.comment, ar.created_at,
+               COALESCE(rp.display_name, CONCAT(rp.first_name, ' ', rp.last_name), ru.email) reviewer_name,
+               COALESCE(NULLIF(TRIM(CONCAT(ap.first_name, ' ', ap.last_name)), ''), au.email) target_name,
+               CONCAT(COALESCE(l.title, 'Completed stay'), ' · ', COALESCE(l.city, 'Location not provided')) target_detail
+        FROM agent_reviews ar
+        JOIN bookings b ON b.id=ar.booking_id
+        JOIN listings l ON l.id=b.listing_id
+        JOIN users ru ON ru.id=ar.author_user_id
+        LEFT JOIN user_profiles rp ON rp.user_id=ru.id
+        JOIN users au ON au.id=ar.agent_user_id
+        LEFT JOIN user_profiles ap ON ap.user_id=au.id
+      ) review_queue
+      ORDER BY CASE status WHEN 'pending_review' THEN 0 WHEN 'reported' THEN 1 ELSE 2 END,
+               created_at DESC
+      LIMIT 300
+    `);
+    res.json({ reviews });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/admin/reviews/:id/status', requireAuth, requireAdminAccess('reviews'), async (req, res, next) => {
+  const reviewId = positiveId(req.params.id);
+  const reviewType = ['property', 'agent'].includes(req.body.reviewType) ? req.body.reviewType : null;
+  const status = ['published', 'hidden'].includes(req.body.status) ? req.body.status : null;
+  const reason = String(req.body.reason || '').trim().slice(0, 1000);
+  if (!reviewId || !reviewType || !status) return res.status(400).json({ error: 'Choose a valid review moderation action' });
+  if (status === 'hidden' && !reason) return res.status(400).json({ error: 'Add a reason before hiding a review' });
+
+  const table = reviewType === 'property' ? 'reviews' : 'agent_reviews';
+  const reference = reviewType === 'property' ? 'listing_id' : 'booking_id';
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [[review]] = await connection.query(
+      `SELECT id, ${reference} reference_id FROM ${table} WHERE id=? FOR UPDATE`,
+      [reviewId]
+    );
+    if (!review) {
+      await connection.rollback();
+      transactionStarted = false;
+      return res.status(404).json({ error: 'Review not found' });
+    }
+    await connection.execute(`UPDATE ${table} SET status=? WHERE id=?`, [status, reviewId]);
+    if (reviewType === 'property') {
+      await connection.execute(
+        `UPDATE listings SET
+           average_rating=(SELECT AVG(rating) FROM reviews WHERE listing_id=? AND status='published'),
+           review_count=(SELECT COUNT(*) FROM reviews WHERE listing_id=? AND status='published')
+         WHERE id=?`,
+        [review.reference_id, review.reference_id, review.reference_id]
+      );
+    }
+    await audit(req, `${reviewType === 'property' ? 'review' : 'agent_review'}_${status}`, reviewType === 'property' ? 'review' : 'agent_review', reviewId, { reason: reason || null }, connection);
+    await connection.commit();
+    transactionStarted = false;
+    res.json({ ok: true, status });
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+});
+
 app.get('/api/admin/verifications', requireAuth, requireAdminAccess('verifications'), async (req, res, next) => {
   try {
     const status = ['pending', 'approved', 'rejected', 'needs_resubmission', 'expired'].includes(req.query.status) ? req.query.status : null;
@@ -3846,6 +4213,35 @@ app.get('/api/admin/verifications', requireAuth, requireAdminAccess('verificatio
       LIMIT ${limit}
     `, params);
     res.json({ verifications });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/admin/verifications/:id/document-token', requireAuth, requireAdminAccess('verifications'), async (req, res, next) => {
+  try {
+    const verificationId = positiveId(req.params.id);
+    const kind = String(req.body.kind || 'front');
+    const documentColumns = {
+      front: 'document_file_key',
+      back: 'back_document_file_key',
+      selfie: 'selfie_file_key'
+    };
+    const column = documentColumns[kind];
+    if (!verificationId || !column) return res.status(400).json({ error: 'Choose a valid verification document' });
+    const [[document]] = await pool.query(
+      `SELECT ${column} file_key FROM identity_verifications WHERE id=?`,
+      [verificationId]
+    );
+    if (!document?.file_key) return res.status(404).json({ error: 'Verification document not found' });
+    const token = crypto.randomBytes(32).toString('base64url');
+    const tokenHash = crypto.createHash('sha256').update(token).digest();
+    await pool.execute(
+      'INSERT INTO identity_document_download_tokens (token_hash, verification_id, expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 MINUTE))',
+      [tokenHash, verificationId]
+    );
+    await audit(req, 'identity_document_access_granted', 'identity_verification', verificationId, { kind });
+    res.json({
+      url: `/api/admin/verifications/${verificationId}/document?kind=${encodeURIComponent(kind)}&token=${encodeURIComponent(token)}`
+    });
   } catch (error) { next(error); }
 });
 

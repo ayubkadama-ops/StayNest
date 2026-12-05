@@ -51,19 +51,21 @@ Each row is a web workflow family; split into smaller rows as the source audit d
 | AGT-06 | Sub-agent management | Main agent with permission; sub-agent self-view only as allowed | Create/invite/link sub-agent, edit label/status, assign/remove exact capabilities, inspect effective access; no privilege escalation or access to other agent data. | `mobile/app/agent-team.tsx` creates sub-agents, manages granted permissions, and changes team status through the shared API. Additional team lifecycle/effective-access details and authenticated device verification remain. | In progress |
 | AGT-07 | Agent followers/following | Agent and public viewer according to API | View follower/following lists, counts, follow/unfollow and privacy rules. | Agent social connections. | Not started |
 | ADM-01 | `/admin/login/`, `/admin/logout/` | Administrator only | Protected admin-gate sign-in, session handling, logout, CSRF, redirect safety, errors and authorization. | Account screen supports an administrator account login and the existing rate-limited admin gate; native cookie persistence and complete admin auth parity remain unverified. | In progress |
-| ADM-02 | `/admin/?section=overview` | Administrator | Metrics; accounts needing attention; navigate to detail; activate/suspend and other available actions; refresh/auto-refresh. | `mobile/app/(tabs)/admin.tsx` shows shared API metrics and refreshes them with the listing queue. Unavailable metric queries are labeled instead of shown as zero. Attention-account rows/actions and timed auto-refresh remain. | In progress |
-| ADM-03 | `/admin/?section=users`, `/admin/users/<id>/` | Administrator | Search/filter/list people; inspect user/profile/roles/status; activate/suspend/reactivate/delete; hard delete with safeguards; user history/detail and return navigation. | `mobile/app/admin-users.tsx` provides server-filtered search, account details, confirmed activation/suspension, MFA reset, and email verification. The Express status endpoint now serializes administrator status changes and prevents deactivating the last active administrator. User detail/history, hard deletion, and additional status audit/device verification remain. | In progress |
-| ADM-04 | `/admin/?section=access` | Administrator | Assign/remove roles; preserve role exclusivity rules; MFA status/reset; account access/session invalidation; last-active-admin safeguards. | Role and access management. | Not started |
+| ADM-02 | `/admin/?section=overview` | Administrator | Metrics; accounts needing attention; navigate to detail; activate/suspend and other available actions; refresh/auto-refresh. | `mobile/app/(tabs)/admin.tsx` shows shared metrics, labels unavailable counts, auto-refreshes every 60 seconds, and searches/sorts the status-filtered listing queue. Attention-account shortcuts and a full listing detail view remain. | In progress |
+| ADM-03 | `/admin/?section=users`, `/admin/users/<id>/` | Administrator | Search/filter/list people; inspect user/profile/roles/status; activate/suspend/reactivate/delete; hard delete with safeguards; user history/detail and return navigation. | `mobile/app/admin-users.tsx` provides account details, search/status filters, confirmed activate/suspend/soft-delete, MFA reset, email verification, role assignment/removal, and founder-only impersonation. Hard delete and a full user history/detail view are not exposed by the mobile/API contract. | In progress |
+| ADM-04 | `/admin/?section=access` | Administrator | Assign/remove roles; preserve role exclusivity rules; MFA status/reset; account access/session invalidation; last-active-admin safeguards. | Role assignment/removal is available from the account cards; the server enforces founder-only roles, session invalidation, and last-active-administrator safeguards. Founder-only per-admin feature grants are now available in mobile and persisted/audited by Express. | In progress |
 | ADM-05 | `/admin/?section=agents` | Administrator | Agent/sub-agent approval/rejection; inspect parent/child relation; approval state and side effects. | `mobile/app/admin-agent-verifications.tsx` lists agent and sub-agent registrations with manager/context fields and supports confirmed approval/rejection through the shared audited API. Native authenticated/device verification and expanded details remain. | In progress |
-| ADM-06 | `/admin/?section=listings` and listing detail | Administrator | Review/available tabs; status; search; sort; publish/reject/unpublish; inspect all listing/media/owner details. | `mobile/app/(tabs)/admin.tsx` reads status-filtered listings and performs confirmed publish/reject/unpublish through the authorized API. Search, detail/media inspection, and cross-client live verification remain. | In progress |
+| ADM-06 | `/admin/?section=listings` and listing detail | Administrator | Review/available tabs; status; search; sort; publish/reject/unpublish; inspect all listing/media/owner details. | `mobile/app/(tabs)/admin.tsx` searches and sorts status-filtered listings and performs publish/reject/unpublish through the authorized API. Full listing/media/owner detail inspection and cross-client live verification remain. | In progress |
 | ADM-07 | `/admin/?section=posts` and post detail | Administrator | Inspect post/content; publish/return to draft/moderate; view linked listing and metadata. | `mobile/app/admin-posts.tsx` reviews post type, caption, amenity tags, linked listing, agent, and engagement, and performs confirmed publish/return-to-draft actions. Full owner/detail parity and cross-client live verification remain. | In progress |
-| ADM-08 | `/admin/?section=badges` | Administrator | Assign/update/remove agent badge; label and duration/expiry. | Badge management. | Not started |
-| ADM-09 | `/admin/?section=bookings` | Administrator | View reservation details and participants; approve/decline/cancel/complete where available; state validation. | Booking oversight. | Not started |
-| ADM-10 | `/admin/?section=verifications` | Administrator | Inspect applicant/document type/status and securely review required evidence; approve/reject with audit. | Identity/agent verification. | Not started |
-| ADM-11 | `/admin/?section=reports` | Administrator | Review report entity/reporter/target/reason/details; open/review/resolve/dismiss; audit outcome. | Safety report queue. | Not started |
-| ADM-12 | `/admin/?section=audit` | Administrator | Inspect audit/security events, entity, timestamp, metadata, pagination/filtering where available. | Audit log. | Not started |
-| ADM-13 | `/admin/?section=settings` | Administrator | Footer/contact/social settings, general settings, feature flags, email templates, IP rules, announcements, admin accounts, impersonation start/stop, insights/analytics; exact controls to be extracted from template and API. | Admin settings and controls. | Not started |
-| ADM-14 | Django console review queue | Administrator | Review pending property/agent reviews; publish or hide with reason; refresh property aggregates and record an audit event. | Review moderation remains a web-only workflow; mobile review submission/status is covered by the tenant review history. | Not started |
+| ADM-08 | `/admin/?section=badges` | Administrator | Assign/update/remove agent badge; label and duration/expiry. | `mobile/app/admin-operations.tsx` lists active agents, assigns a supported label/duration, and expires a current badge through audited endpoints. | In progress |
+| ADM-09 | `/admin/?section=bookings` | Administrator | View reservation details and participants; approve/decline/cancel/complete where available; state validation. | `mobile/app/admin-operations.tsx` filters bookings by status, shows participants/dates/amounts, and offers state-appropriate confirmed actions through the API. | In progress |
+| ADM-10 | `/admin/?section=verifications` | Administrator | Inspect applicant/document type/status and securely review required evidence; approve/reject with audit. | `mobile/app/admin-operations.tsx` filters identity records, issues short-lived single-use document links, and supports approve/reject/resubmission reasons. It also exposes the ordered property-verification checks and history. | In progress |
+| ADM-11 | `/admin/?section=reports` | Administrator | Review report entity/reporter/target/reason/details; open/review/resolve/dismiss; audit outcome. | `mobile/app/admin-operations.tsx` reviews and changes report statuses. New Express list/decision routes enforce the report feature permission and audit each decision. | In progress |
+| ADM-12 | `/admin/?section=audit` | Administrator | Inspect audit/security events, entity, timestamp, metadata, pagination/filtering where available. | `mobile/app/admin-operations.tsx` searches paginated audit history and displays actor, entity, date, IP, and metadata. | In progress |
+| ADM-13 | `/admin/?section=settings` | Administrator | Footer/contact/social settings, general settings, feature flags, email templates, IP rules, announcements, admin accounts, impersonation start/stop, insights/analytics; exact controls to be extracted from template and API. | `mobile/app/admin-settings.tsx` edits supported site settings, feature flags, email templates, IP rules, announcements, operational/GA analytics, and founder-only admin accounts. Founder-only impersonation is available from account management and can be stopped from the account page. | In progress |
+| ADM-14 | Django console review queue | Administrator | Review pending property/agent reviews; publish or hide with reason; refresh property aggregates and record an audit event. | `mobile/app/admin-operations.tsx` now lists property and agent reviews, filters by moderation state, and publishes/hides with required reason for hiding. Express enforces `reviews` access, updates property aggregates transactionally, and audits each decision. | In progress |
+| ADM-15 | `/admin/?section=monetization` | Administrator | Create/update subscription and featured-placement plans by audience, price, currency, billing interval, features JSON, and enabled state. Payments remain disabled. | `mobile/app/admin-settings.tsx` lists, creates, and updates plans for supported audiences; the Express API validates plan fields, enforces the `monetization` grant, and audits each save. Checkout/payments remain disabled. | In progress |
+| ADM-16 | `/admin/?section=businesses` | Administrator | Review agency/developer registration and owner; verify or reject with a required rejection reason and audit event. | `mobile/app/admin-operations.tsx` filters organization applications and offers verified/rejected decisions. Express requires the `businesses` feature grant and records each decision transactionally with an audit event. | In progress |
 | X-01 | All web routes and role navigation | All roles | Role-specific navigation, unauthorized redirects, deep links, loading/empty/error states, language controls (currently English), cookie-consent preference where present, responsive/mobile overflow, touch/keyboard/accessibility behavior. | App navigation and universal states. | Not started |
 | X-02 | PWA/service worker and install behavior | Guest and signed-in users | Audit `manifest.webmanifest`, `service-worker.js`, offline/cache/update/install behavior; map useful user capabilities to native equivalents without allowing stale private data. | Native install/offline/update behavior. | Not started |
 | X-03 | Legacy web surfaces | All roles as exposed | Audit `index.html`, `listings.html`, `listing-detail.html`, `app.js`, `listings-page.js`, `listing-detail-page.js`, posts/social routes and browser-only controls; reconcile duplicate, legacy, or unreachable capability with active Django/API behavior. | Reconcile every distinct capability into correct mobile destination. | Not started |
@@ -77,20 +79,20 @@ These are individual form actions in `django_admin/console/views.py`; they must 
 |---|---|---|---|
 | `user-status` | Activate, suspend, or delete/deactivate user; invalidate sessions and update sub-agent status where applicable. | Administrator | Not started |
 | `user-hard-delete` | Permanently purge user account with last-admin protection and audit. | Administrator | Not started |
-| `user-role` | Assign/remove role, maintain tenant/agent role rules, invalidate sessions, audit. | Administrator | Not started |
-| `mfa-reset` | Reset a user’s MFA secret/state and invalidate sessions. | Administrator | Not started |
+| `user-role` | Assign/remove role, maintain tenant/agent role rules, invalidate sessions, audit. | Administrator | In progress |
+| `mfa-reset` | Reset a user’s MFA secret/state and invalidate sessions. | Administrator | In progress |
 | `agent-status` | Approve/reject pending agent or sub-agent; update account/sub-account status. | Administrator | Not started |
-| `badge` | Assign/update/remove agent badge and expiry. | Administrator | Not started |
-| `report-status` | Open/review/resolve/dismiss safety report. | Administrator | Not started |
+| `badge` | Assign/update/remove agent badge and expiry. | Administrator | In progress |
+| `report-status` | Open/review/resolve/dismiss safety report. | Administrator | In progress |
 | `listing-status` | Publish/reject/unpublish listing; preserve queue filters. | Administrator | Not started |
 | `post-status` | Publish/return post to draft/moderation state. | Administrator | Not started |
-| `booking-status` | Confirm/decline/cancel/complete booking where allowed. | Administrator | Not started |
-| `verification-status` | Approve/reject identity verification. | Administrator | Not started |
-| `feature` | Enable/disable marketplace feature flag. | Administrator | Not started |
-| `email-template` | Update email template/configuration. | Administrator | Not started |
-| `ip-rule` | Create IP access rule. | Administrator | Not started |
-| `ip-rule-delete` | Remove IP access rule. | Administrator | Not started |
-| `setting` | Update general, footer, contact, and social setting. | Administrator | Not started |
+| `booking-status` | Confirm/decline/cancel/complete booking where allowed. | Administrator | In progress |
+| `verification-status` | Approve/reject identity verification. | Administrator | In progress |
+| `feature` | Enable/disable marketplace feature flag. | Administrator | In progress |
+| `email-template` | Update email template/configuration. | Administrator | In progress |
+| `ip-rule` | Create IP access rule. | Administrator | In progress |
+| `ip-rule-delete` | Remove IP access rule. | Administrator | In progress |
+| `setting` | Update general, footer, contact, and social setting. | Administrator | In progress |
 
 Also audit and reconcile Django-only admin functions that do not use the action dispatcher: dashboard refresh/auto-refresh; listing queue tabs/search/status/sort/clear; detail-page navigation; safe logout; and any forms/actions added to the templates.
 
@@ -357,37 +359,50 @@ Web-surface reconciliation: legacy Vite calls `/api/showcase/posts` to populate 
 | POST | `/api/admin/gate` | Administrator / admin gate | Not started |
 | GET | `/api/admin/settings` | Administrator / settings | Not started |
 | GET | `/api/admin/analytics` | Administrator / analytics | Not started |
-| PATCH | `/api/admin/settings` | Administrator / update settings | Not started |
-| PATCH | `/api/admin/features/:featureKey` | Administrator / feature flag | Not started |
-| PATCH | `/api/admin/email-templates/:templateKey` | Administrator / email template | Not started |
-| POST | `/api/admin/ip-rules` | Administrator / add IP rule | Not started |
-| DELETE | `/api/admin/ip-rules/:id` | Administrator / delete IP rule | Not started |
-| POST | `/api/admin/admins` | Administrator / manage administrator access | Not started |
-| GET | `/api/admin/announcements` | Administrator / announcement list | Not started |
-| POST | `/api/admin/announcements` | Administrator / create announcement | Not started |
-| GET | `/api/admin/insights` | Administrator / insights | Not started |
-| POST | `/api/admin/users/:id/impersonate` | Administrator / start impersonation; high-risk, inspect exact policy | Not started |
-| POST | `/api/admin/impersonation/stop` | Administrator / stop impersonation | Not started |
+| PATCH | `/api/admin/settings` | Administrator / update settings | In progress |
+| PATCH | `/api/admin/features/:featureKey` | Administrator / feature flag | In progress |
+| PATCH | `/api/admin/email-templates/:templateKey` | Administrator / email template | In progress |
+| POST | `/api/admin/ip-rules` | Administrator / add IP rule | In progress |
+| DELETE | `/api/admin/ip-rules/:id` | Administrator / delete IP rule | In progress |
+| POST | `/api/admin/admins` | Founder administrator / create administrator account | In progress |
+| GET | `/api/admin/admin-access` | Founder administrator / list delegated feature grants | In progress |
+| PATCH | `/api/admin/admin-access/:id` | Founder administrator / replace delegated feature grants | In progress |
+| GET | `/api/admin/monetization-plans` | Administrator / list configurable plan concepts | In progress |
+| POST | `/api/admin/monetization-plans` | Administrator / create or update a plan concept | In progress |
+| GET | `/api/admin/announcements` | Administrator / announcement list | In progress |
+| POST | `/api/admin/announcements` | Administrator / create announcement | In progress |
+| GET | `/api/admin/insights` | Administrator / insights | In progress |
+| POST | `/api/admin/users/:id/impersonate` | Founder administrator / start impersonation | In progress |
+| POST | `/api/admin/impersonation/stop` | Impersonating administrator / stop impersonation | In progress |
 | GET | `/api/admin/overview` | Administrator / dashboard | In progress |
 | GET | `/api/admin/users` | Administrator / people | In progress |
-| GET | `/api/admin/listings` | Administrator / listing moderation | Not started |
+| GET | `/api/admin/listings` | Administrator / listing moderation | In progress |
 | GET | `/api/admin/posts` | Administrator / post moderation | In progress |
 | POST | `/api/admin/posts/:id/moderation` | Administrator / moderate post | In progress |
-| GET | `/api/admin/agents` | Administrator / agent management | Not started |
-| POST | `/api/admin/agents/:id/badge` | Administrator / agent badge | Not started |
-| GET | `/api/admin/bookings` | Administrator / booking oversight | Not started |
-| GET | `/api/admin/verifications` | Administrator / identity checks | Not started |
-| GET | `/api/admin/agent-verifications` | Administrator / agent verification queue | Not started |
-| POST | `/api/admin/agent-verifications/:id/decision` | Administrator / agent verification decision | Not started |
-| POST | `/api/admin/users/:id/status` | Administrator / user status | Not started |
-| POST | `/api/admin/users/:id/mfa/reset` | Administrator / reset user MFA | Not started |
-| POST | `/api/admin/users/:id/email/verify` | Administrator / verify user email | Not started |
-| POST | `/api/admin/users/:id/role` | Administrator / assign role | Not started |
-| DELETE | `/api/admin/users/:id/role/:role` | Administrator / remove role | Not started |
-| POST | `/api/admin/bookings/:id/status` | Administrator / booking status | Not started |
-| GET | `/api/admin/audit-logs` | Administrator / audit history | Not started |
-| POST | `/api/admin/listings/:id/moderation` | Administrator / moderate listing | Not started |
-| POST | `/api/admin/verifications/:id/decision` | Administrator / verification decision | Not started |
+| GET | `/api/admin/agents` | Administrator / agent badges | In progress |
+| POST | `/api/admin/agents/:id/badge` | Administrator / assign or update agent badge | In progress |
+| DELETE | `/api/admin/agents/:id/badge` | Administrator / remove agent badge | In progress |
+| GET | `/api/admin/businesses` | Administrator / organization review queue | In progress |
+| POST | `/api/admin/businesses/:id/decision` | Administrator / organization verification decision | In progress |
+| GET | `/api/admin/bookings` | Administrator / booking oversight | In progress |
+| GET | `/api/admin/reports` | Administrator / safety report queue | In progress |
+| POST | `/api/admin/reports/:id/status` | Administrator / safety report decision | In progress |
+| GET | `/api/admin/reviews` | Administrator / property and agent review queue | In progress |
+| POST | `/api/admin/reviews/:id/status` | Administrator / review moderation | In progress |
+| GET | `/api/admin/verifications` | Administrator / identity checks | In progress |
+| GET | `/api/admin/agent-verifications` | Administrator / agent verification queue | In progress |
+| POST | `/api/admin/agent-verifications/:id/decision` | Administrator / agent verification decision | In progress |
+| POST | `/api/admin/users/:id/status` | Administrator / user status | In progress |
+| POST | `/api/admin/users/:id/mfa/reset` | Administrator / reset user MFA | In progress |
+| POST | `/api/admin/users/:id/email/verify` | Administrator / verify user email | In progress |
+| POST | `/api/admin/users/:id/role` | Administrator / assign role | In progress |
+| DELETE | `/api/admin/users/:id/role/:role` | Administrator / remove role | In progress |
+| POST | `/api/admin/bookings/:id/status` | Administrator / booking status | In progress |
+| GET | `/api/admin/audit-logs` | Administrator / audit history | In progress |
+| POST | `/api/admin/listings/:id/moderation` | Administrator / moderate listing | In progress |
+| GET | `/api/admin/listings/:id/verification-history` | Administrator / property verification history | In progress |
+| POST | `/api/admin/listings/:id/verification` | Administrator / property verification decision | In progress |
+| POST | `/api/admin/verifications/:id/decision` | Administrator / identity verification decision | In progress |
 | POST | `/api/identity-documents` | Agent/user per server authorization / sensitive identity upload | Not started |
 | POST | `/api/auth/active-role` | Legacy web client calls this, but backend handler is missing; currently a blocker, not an available API | Blocked |
 | GET | `/admin/` | Legacy/server admin entry; reconcile with Django `/admin/` | Not started |

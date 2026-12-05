@@ -12,6 +12,7 @@ import {
   signIn as apiSignIn,
   signInAdminGate as apiSignInAdminGate,
   signOut as apiSignOut,
+  stopAdminImpersonation as apiStopAdminImpersonation,
   type LoginResult,
   type SessionUser,
 } from '@/constants/marketplaceApi';
@@ -29,6 +30,7 @@ type AuthContextValue = {
   ) => Promise<LoginResult>;
   signInAdminGate: (username: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  stopImpersonation: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -85,9 +87,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
     setError(null);
   }, []);
 
+  const stopImpersonation = useCallback(async () => {
+    await apiStopAdminImpersonation();
+    await refresh();
+  }, [refresh]);
+
   return (
     <AuthContext.Provider
-      value={{ user, loading, error, refresh, signIn, signInAdminGate, signOut }}>
+      value={{ user, loading, error, refresh, signIn, signInAdminGate, signOut, stopImpersonation }}>
       {children}
     </AuthContext.Provider>
   );

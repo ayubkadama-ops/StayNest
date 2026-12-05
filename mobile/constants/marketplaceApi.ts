@@ -360,6 +360,7 @@ export type SessionUser = {
   roles: string[];
   isSubAgent: boolean;
   permissions: string[];
+  isImpersonating: boolean;
   avatarUrl: string | null;
   profileImageUrl: string | null;
 };
@@ -636,6 +637,279 @@ export type AdminAgentVerification = {
   createdAt: string | null;
   managerName: string | null;
   accountLabel: string | null;
+};
+
+export type AdminBusinessStatus = 'pending' | 'verified' | 'rejected';
+
+export type AdminBusiness = {
+  id: number;
+  type: 'agency' | 'developer';
+  legalName: string;
+  registrationNumber: string | null;
+  status: AdminBusinessStatus;
+  ownerUserId: number;
+  ownerName: string;
+  email: string;
+  createdAt: string | null;
+};
+
+export type AdminBookingStatus =
+  | 'pending'
+  | 'payment_pending'
+  | 'confirmed'
+  | 'completed'
+  | 'cancelled'
+  | 'declined';
+
+export type AdminBooking = {
+  id: number;
+  bookingCode: string | null;
+  checkIn: string | null;
+  checkOut: string | null;
+  guests: number | null;
+  currency: string | null;
+  totalAmount: number | null;
+  status: AdminBookingStatus;
+  title: string;
+  guestName: string;
+  guestId: number;
+  hostName: string;
+  hostId: number | null;
+  createdAt: string | null;
+};
+
+export type AdminIdentityVerification = {
+  id: number;
+  documentType: string;
+  documentLast4: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'needs_resubmission' | 'expired';
+  applicantName: string;
+  email: string;
+  createdAt: string | null;
+};
+
+export type AdminPropertyVerificationCheck =
+  | 'identity_status'
+  | 'location_status'
+  | 'authority_status'
+  | 'documents_status';
+
+export type AdminPropertyVerificationHistory = {
+  listing: {
+    id: number;
+    title: string;
+    verificationStatus: string;
+    identityStatus: string;
+    locationStatus: string;
+    authorityStatus: string;
+    documentsStatus: string;
+    verifiedAt: string | null;
+    expiresAt: string | null;
+  };
+  events: {
+    checkName: string;
+    previousStatus: string;
+    newStatus: string;
+    reason: string | null;
+    createdAt: string | null;
+    actorName: string;
+  }[];
+};
+
+export type AdminReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
+
+export type AdminReport = {
+  id: number;
+  reporterId: number;
+  reportedUserId: number | null;
+  entityType: string;
+  entityId: number | null;
+  reason: string;
+  details: string | null;
+  status: AdminReportStatus;
+  createdAt: string | null;
+  reporterName: string;
+  reporterEmail: string | null;
+  targetName: string | null;
+  targetEmail: string | null;
+};
+
+export type AdminReview = {
+  id: number;
+  type: 'property' | 'agent';
+  status: string;
+  rating: number | null;
+  comment: string | null;
+  createdAt: string | null;
+  reviewerName: string;
+  targetName: string;
+  targetDetail: string;
+};
+
+export type AdminAgentBadge = {
+  id: number;
+  name: string;
+  email: string;
+  badgeLabel: string | null;
+  badgeExpiresAt: string | null;
+};
+
+export type AdminAuditLog = {
+  id: number;
+  actorId: number | null;
+  actorName: string;
+  action: string;
+  entityType: string;
+  entityId: number | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  metadata: string | null;
+  createdAt: string | null;
+};
+
+export type AdminAuditPage = {
+  logs: AdminAuditLog[];
+  page: number;
+  pages: number;
+  total: number;
+};
+
+export type AdminFeatureFlag = {
+  key: string;
+  enabled: boolean;
+  description: string | null;
+};
+
+export type AdminEmailTemplate = {
+  key: string;
+  subject: string;
+  body: string;
+};
+
+export type AdminIpRule = {
+  id: number;
+  type: string;
+  cidr: string;
+  label: string | null;
+  enabled: boolean;
+  createdAt: string | null;
+};
+
+export type AdminAnnouncement = {
+  id: number;
+  title: string;
+  body: string;
+  audience: string;
+  status: string;
+  scheduledFor: string | null;
+  publishedAt: string | null;
+  createdAt: string | null;
+};
+
+export type AdminSettingsSnapshot = {
+  settings: Record<string, string>;
+  features: AdminFeatureFlag[];
+  templates: AdminEmailTemplate[];
+  rules: AdminIpRule[];
+};
+
+export type AdminLoginSecurity = {
+  locked: {
+    id: number;
+    email: string | null;
+    phone: string | null;
+    firstName: string;
+    lastName: string;
+    failedLoginCount: number;
+    lockUntil: string | null;
+    lastFailedAt: string | null;
+  }[];
+  history: {
+    id: number;
+    userId: number | null;
+    successful: boolean;
+    attemptedAt: string | null;
+    firstName: string;
+    lastName: string;
+  }[];
+};
+
+export type AdminPasswordRecoveryRequest = {
+  id: number;
+  userId: number | null;
+  status: string;
+  requestedAt: string | null;
+  handledAt: string | null;
+  note: string | null;
+  email: string | null;
+  phone: string | null;
+  firstName: string;
+  lastName: string;
+};
+
+export type AdminInsights = {
+  summary: {
+    newUsersToday: number;
+    newUsers30Days: number;
+    bookings30Days: number;
+    publishedListings: number;
+  };
+  security: { eventType: string; count: number }[];
+};
+
+export type AdminGoogleAnalytics = {
+  available: boolean;
+  error: string | null;
+  propertyId: string | null;
+  generatedAt: string | null;
+  activeUsers7: number | null;
+  activeUsers30: number | null;
+  pageViews7: number | null;
+  topPages: { page: string; views: number }[];
+  trafficSources: { source: string; sessions: number }[];
+};
+
+export type AdminAccessFeature =
+  | 'overview'
+  | 'users'
+  | 'access'
+  | 'agents'
+  | 'businesses'
+  | 'listings'
+  | 'posts'
+  | 'badges'
+  | 'bookings'
+  | 'verifications'
+  | 'reviews'
+  | 'reports'
+  | 'audit'
+  | 'settings'
+  | 'analytics'
+  | 'monetization';
+
+export type AdminAccessAccount = {
+  id: number;
+  name: string;
+  username: string;
+  email: string;
+  status: string;
+  mfaEnabled: boolean;
+  hasAccessProfile: boolean;
+  permissions: AdminAccessFeature[];
+};
+
+export type AdminMonetizationPlan = {
+  id: number;
+  key: string;
+  name: string;
+  audience: 'agents' | 'agencies' | 'developers' | 'owners';
+  description: string;
+  priceAmount: string;
+  currency: string;
+  billingInterval: 'monthly' | 'yearly' | 'one_time';
+  features: Record<string, unknown>;
+  enabled: boolean;
+  updatedAt: string | null;
 };
 
 export type LoginResult =
@@ -1107,6 +1381,7 @@ function parseSessionUser(value: unknown): SessionUser {
     lastName: nullableString(value.lastName, 'last name') ?? '',
     roles,
     isSubAgent: value.isSubAgent === true,
+    isImpersonating: false,
     permissions,
     avatarUrl: nullableString(value.avatarUrl, 'account avatar'),
     profileImageUrl: nullableString(value.profileImageUrl, 'account profile photo'),
@@ -1181,7 +1456,9 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   if (!isRecord(payload) || !('user' in payload)) {
     throw new Error('The server returned an invalid session response.');
   }
-  return payload.user === null ? null : parseSessionUser(payload.user);
+  if (payload.user === null) return null;
+  const user = parseSessionUser(payload.user);
+  return { ...user, isImpersonating: payload.impersonating === true };
 }
 
 export async function getTenantProfile(): Promise<TenantProfile> {
@@ -2172,10 +2449,16 @@ export async function signOut(): Promise<void> {
 
 export async function getAdminListings(
   status: AdminListingStatus = 'pending_review',
+  query = '',
+  sort: 'recent' | 'oldest' | 'title' | 'status' = 'recent',
 ): Promise<AdminListing[]> {
-  const payload = await getJson(
-    `/api/admin/listings?status=${encodeURIComponent(status)}&sort=recent&limit=50`,
-  );
+  const params = new URLSearchParams({
+    status,
+    sort,
+    limit: '100',
+  });
+  if (query.trim()) params.set('q', query.trim().slice(0, 100));
+  const payload = await getJson(`/api/admin/listings?${params.toString()}`);
   if (!isRecord(payload) || !Array.isArray(payload.listings)) {
     throw new Error('The server returned an invalid administrator listings response.');
   }
@@ -2368,6 +2651,48 @@ export async function decideAdminAgentVerification(
   await postJson(`/api/admin/agent-verifications/${userId}/decision`, { status }, true);
 }
 
+export async function getAdminBusinesses(status?: AdminBusinessStatus): Promise<AdminBusiness[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : '';
+  const payload = await getJson(`/api/admin/businesses${query}`);
+  if (!isRecord(payload) || !Array.isArray(payload.businesses)) {
+    throw new Error('The server returned an invalid organization response.');
+  }
+  return payload.businesses.map((value): AdminBusiness => {
+    if (!isRecord(value)
+      || (value.business_type !== 'agency' && value.business_type !== 'developer')) {
+      throw new Error('The server returned an invalid organization record.');
+    }
+    const statusValue = nullableString(value.status, 'organization status');
+    if (statusValue !== 'pending' && statusValue !== 'verified' && statusValue !== 'rejected') {
+      throw new Error('The server returned an unsupported organization status.');
+    }
+    return {
+      id: requiredId(value.id),
+      type: value.business_type,
+      legalName: nullableString(value.legal_name, 'organization name') || 'Unnamed organization',
+      registrationNumber: nullableString(value.registration_number, 'registration number'),
+      status: statusValue,
+      ownerUserId: requiredId(value.owner_user_id),
+      ownerName: nullableString(value.owner_name, 'organization owner') || 'Unknown owner',
+      email: nullableString(value.email, 'organization email') || '',
+      createdAt: nullableString(value.created_at, 'organization creation time'),
+    };
+  });
+}
+
+export async function decideAdminBusiness(
+  businessId: number,
+  status: Extract<AdminBusinessStatus, 'verified' | 'rejected'>,
+  reason = '',
+): Promise<void> {
+  if (!Number.isInteger(businessId) || businessId < 1) throw new Error('Choose a valid organization.');
+  if (status === 'rejected' && !reason.trim()) throw new Error('Enter a reason when rejecting an organization.');
+  await postJson(`/api/admin/businesses/${businessId}/decision`, {
+    status,
+    ...(reason.trim() ? { reason: reason.trim().slice(0, 500) } : {}),
+  }, true);
+}
+
 export async function updateAdminUserStatus(
   userId: number,
   status: AdminUserStatus,
@@ -2389,6 +2714,711 @@ export async function assignAdminUserRole(userId: number, role: string): Promise
 
 export async function removeAdminUserRole(userId: number, role: string): Promise<void> {
   await deleteJson(`/api/admin/users/${userId}/role/${encodeURIComponent(role)}`);
+}
+
+export async function getAdminBookings(status?: AdminBookingStatus): Promise<AdminBooking[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}&limit=100` : '?limit=100';
+  const payload = await getJson(`/api/admin/bookings${query}`);
+  if (!isRecord(payload) || !Array.isArray(payload.bookings)) {
+    throw new Error('The server returned an invalid administrator bookings response.');
+  }
+  return payload.bookings.map((value): AdminBooking => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid booking record.');
+    const statusValue = nullableString(value.status, 'booking status');
+    if (!statusValue || !['pending', 'payment_pending', 'confirmed', 'completed', 'cancelled', 'declined'].includes(statusValue)) {
+      throw new Error('The server returned an unsupported booking status.');
+    }
+    return {
+      id: requiredId(value.id),
+      bookingCode: nullableString(value.booking_code, 'booking code'),
+      checkIn: nullableString(value.check_in, 'check-in date'),
+      checkOut: nullableString(value.check_out, 'check-out date'),
+      guests: nullableNumber(value.guests, 'guest count'),
+      currency: nullableString(value.currency, 'booking currency'),
+      totalAmount: nullableNumber(value.total_amount, 'booking total'),
+      status: statusValue as AdminBookingStatus,
+      title: nullableString(value.title, 'listing title') || 'Untitled listing',
+      guestName: nullableString(value.guest_name, 'guest name') || 'Unknown guest',
+      guestId: requiredId(value.guest_id),
+      hostName: nullableString(value.host_name, 'host name') || 'Unknown host',
+      hostId: nullableNumber(value.host_id, 'host ID'),
+      createdAt: nullableString(value.created_at, 'booking creation time'),
+    };
+  });
+}
+
+export async function updateAdminBookingStatus(
+  bookingId: number,
+  status: Extract<AdminBookingStatus, 'confirmed' | 'declined' | 'cancelled' | 'completed'>,
+): Promise<void> {
+  if (!Number.isInteger(bookingId) || bookingId < 1) throw new Error('Choose a valid booking.');
+  await postJson(`/api/admin/bookings/${bookingId}/status`, { status }, true);
+}
+
+export async function getAdminIdentityVerifications(
+  status?: AdminIdentityVerification['status'],
+): Promise<AdminIdentityVerification[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}&limit=100` : '?limit=100';
+  const payload = await getJson(`/api/admin/verifications${query}`);
+  if (!isRecord(payload) || !Array.isArray(payload.verifications)) {
+    throw new Error('The server returned an invalid identity verification response.');
+  }
+  return payload.verifications.map((value): AdminIdentityVerification => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid identity verification record.');
+    const statusValue = nullableString(value.status, 'verification status');
+    if (!statusValue || !['pending', 'approved', 'rejected', 'needs_resubmission', 'expired'].includes(statusValue)) {
+      throw new Error('The server returned an unsupported verification status.');
+    }
+    return {
+      id: requiredId(value.id),
+      documentType: nullableString(value.document_type, 'document type') || 'Identity document',
+      documentLast4: nullableString(value.document_last4, 'document number suffix'),
+      status: statusValue as AdminIdentityVerification['status'],
+      applicantName: nullableString(value.applicant_name, 'applicant name') || 'Unknown applicant',
+      email: nullableString(value.email, 'applicant email') || '',
+      createdAt: nullableString(value.created_at, 'verification creation time'),
+    };
+  });
+}
+
+export async function decideAdminIdentityVerification(
+  verificationId: number,
+  status: 'approved' | 'rejected' | 'needs_resubmission',
+  reason?: string,
+): Promise<void> {
+  if (!Number.isInteger(verificationId) || verificationId < 1) {
+    throw new Error('Choose a valid identity verification.');
+  }
+  await postJson(`/api/admin/verifications/${verificationId}/decision`, {
+    status,
+    ...(reason ? { reason: reason.trim().slice(0, 500) } : {}),
+  }, true);
+}
+
+export async function getAdminIdentityDocumentUrl(
+  verificationId: number,
+  kind: 'front' | 'back' | 'selfie',
+): Promise<string> {
+  if (!Number.isInteger(verificationId) || verificationId < 1) {
+    throw new Error('Choose a valid identity verification.');
+  }
+  const payload = await postJson(
+    `/api/admin/verifications/${verificationId}/document-token`,
+    { kind },
+    true,
+  );
+  if (!isRecord(payload) || typeof payload.url !== 'string'
+    || !payload.url.startsWith(`/api/admin/verifications/${verificationId}/document?`)) {
+    throw new Error('The server returned an invalid secure document link.');
+  }
+  return apiUrl(payload.url);
+}
+
+export async function getAdminListingVerificationHistory(
+  listingId: number,
+): Promise<AdminPropertyVerificationHistory> {
+  if (!Number.isInteger(listingId) || listingId < 1) throw new Error('Enter a valid listing ID.');
+  const payload = await getJson(`/api/admin/listings/${listingId}/verification-history`);
+  if (!isRecord(payload) || !isRecord(payload.listing) || !Array.isArray(payload.events)) {
+    throw new Error('The server returned an invalid listing verification history response.');
+  }
+  const listing = payload.listing;
+  const events = payload.events.map((value) => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid property verification event.');
+    return {
+      checkName: nullableString(value.checkName, 'verification check') || 'unknown',
+      previousStatus: nullableString(value.previousStatus, 'previous verification status') || 'not reviewed',
+      newStatus: nullableString(value.newStatus, 'verification status') || 'not reviewed',
+      reason: nullableString(value.reason, 'verification reason'),
+      createdAt: nullableString(value.createdAt, 'verification event time'),
+      actorName: nullableString(value.actorName, 'verification actor') || 'System',
+    };
+  });
+  return {
+    listing: {
+      id: requiredId(listing.id),
+      title: nullableString(listing.title, 'listing title') || 'Untitled listing',
+      verificationStatus: nullableString(listing.verificationStatus, 'property verification status') || 'unverified',
+      identityStatus: nullableString(listing.identityStatus, 'identity check status') || 'not_reviewed',
+      locationStatus: nullableString(listing.locationStatus, 'location check status') || 'not_reviewed',
+      authorityStatus: nullableString(listing.authorityStatus, 'authority check status') || 'not_reviewed',
+      documentsStatus: nullableString(listing.documentsStatus, 'documents check status') || 'not_reviewed',
+      verifiedAt: nullableString(listing.verifiedAt, 'verified date'),
+      expiresAt: nullableString(listing.expiresAt, 'verification expiry'),
+    },
+    events,
+  };
+}
+
+export async function decideAdminPropertyVerification(
+  listingId: number,
+  check: AdminPropertyVerificationCheck,
+  status: 'checked' | 'rejected',
+  reason?: string,
+): Promise<void> {
+  if (!Number.isInteger(listingId) || listingId < 1) throw new Error('Enter a valid listing ID.');
+  await postJson(`/api/admin/listings/${listingId}/verification`, {
+    check,
+    status,
+    ...(reason ? { reason: reason.trim().slice(0, 500) } : {}),
+  }, true);
+}
+
+export async function getAdminReports(status?: AdminReportStatus): Promise<AdminReport[]> {
+  const query = status ? `?status=${encodeURIComponent(status)}&limit=100` : '?limit=100';
+  const payload = await getJson(`/api/admin/reports${query}`);
+  if (!isRecord(payload) || !Array.isArray(payload.reports)) {
+    throw new Error('The server returned an invalid administrator reports response.');
+  }
+  return payload.reports.map((value): AdminReport => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid report record.');
+    const statusValue = nullableString(value.status, 'report status');
+    if (!statusValue || !['open', 'reviewing', 'resolved', 'dismissed'].includes(statusValue)) {
+      throw new Error('The server returned an unsupported report status.');
+    }
+    return {
+      id: requiredId(value.id),
+      reporterId: requiredId(value.reporter_user_id),
+      reportedUserId: nullableNumber(value.reported_user_id, 'reported account ID'),
+      entityType: nullableString(value.entity_type, 'report type') || 'unknown',
+      entityId: nullableNumber(value.entity_id, 'reported item ID'),
+      reason: nullableString(value.reason, 'report reason') || 'No reason provided',
+      details: nullableString(value.details, 'report details'),
+      status: statusValue as AdminReportStatus,
+      createdAt: nullableString(value.created_at, 'report creation time'),
+      reporterName: nullableString(value.reporter_name, 'reporter name') || 'Unknown reporter',
+      reporterEmail: nullableString(value.reporter_email, 'reporter email'),
+      targetName: nullableString(value.target_name, 'reported account name'),
+      targetEmail: nullableString(value.target_email, 'reported account email'),
+    };
+  });
+}
+
+export async function updateAdminReportStatus(
+  reportId: number,
+  status: AdminReportStatus,
+): Promise<void> {
+  if (!Number.isInteger(reportId) || reportId < 1) throw new Error('Choose a valid report.');
+  await postJson(`/api/admin/reports/${reportId}/status`, { status }, true);
+}
+
+export async function getAdminReviews(): Promise<AdminReview[]> {
+  const payload = await getJson('/api/admin/reviews');
+  if (!isRecord(payload) || !Array.isArray(payload.reviews)) {
+    throw new Error('The server returned an invalid administrator reviews response.');
+  }
+  return payload.reviews.map((value): AdminReview => {
+    if (!isRecord(value) || (value.review_type !== 'property' && value.review_type !== 'agent')) {
+      throw new Error('The server returned an invalid review record.');
+    }
+    return {
+      id: requiredId(value.review_id),
+      type: value.review_type,
+      status: nullableString(value.status, 'review status') || 'unknown',
+      rating: nullableNumber(value.rating, 'review rating'),
+      comment: nullableString(value.comment, 'review comment'),
+      createdAt: nullableString(value.created_at, 'review date'),
+      reviewerName: nullableString(value.reviewer_name, 'reviewer name') || 'Unknown reviewer',
+      targetName: nullableString(value.target_name, 'review target') || 'Unknown target',
+      targetDetail: nullableString(value.target_detail, 'review target details') || '',
+    };
+  });
+}
+
+export async function moderateAdminReview(
+  review: Pick<AdminReview, 'id' | 'type'>,
+  status: 'published' | 'hidden',
+  reason = '',
+): Promise<void> {
+  if (!Number.isInteger(review.id) || review.id < 1) throw new Error('Choose a valid review.');
+  if (status === 'hidden' && !reason.trim()) throw new Error('Add a reason before hiding a review.');
+  await postJson(`/api/admin/reviews/${review.id}/status`, {
+    reviewType: review.type,
+    status,
+    ...(reason.trim() ? { reason: reason.trim().slice(0, 1000) } : {}),
+  }, true);
+}
+
+export async function getAdminAgentBadges(): Promise<AdminAgentBadge[]> {
+  const payload = await getJson('/api/admin/agents');
+  if (!isRecord(payload) || !Array.isArray(payload.agents)) {
+    throw new Error('The server returned an invalid administrator agents response.');
+  }
+  return payload.agents.map((value): AdminAgentBadge => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid agent record.');
+    return {
+      id: requiredId(value.id),
+      name: nullableString(value.name, 'agent name') || 'Unnamed agent',
+      email: nullableString(value.email, 'agent email') || '',
+      badgeLabel: nullableString(value.badgeLabel, 'badge label'),
+      badgeExpiresAt: nullableString(value.badgeExpiresAt, 'badge expiry'),
+    };
+  });
+}
+
+export async function assignAdminAgentBadge(
+  agentId: number,
+  label: string,
+  duration: '7' | '30' | '90' | '365' | 'forever',
+): Promise<void> {
+  if (!Number.isInteger(agentId) || agentId < 1) throw new Error('Choose a valid agent.');
+  await postJson(`/api/admin/agents/${agentId}/badge`, { label: label.trim(), duration }, true);
+}
+
+export async function removeAdminAgentBadge(agentId: number): Promise<void> {
+  if (!Number.isInteger(agentId) || agentId < 1) throw new Error('Choose a valid agent.');
+  await deleteJson(`/api/admin/agents/${agentId}/badge`);
+}
+
+export async function getAdminAuditLogs(input: {
+  page?: number;
+  query?: string;
+  action?: string;
+  entityType?: string;
+} = {}): Promise<AdminAuditPage> {
+  const params = new URLSearchParams({ page: String(input.page ?? 1), limit: '50' });
+  if (input.query?.trim()) params.set('q', input.query.trim().slice(0, 100));
+  if (input.action?.trim()) params.set('action', input.action.trim().slice(0, 80));
+  if (input.entityType?.trim()) params.set('entityType', input.entityType.trim().slice(0, 60));
+  const payload = await getJson(`/api/admin/audit-logs?${params.toString()}`);
+  if (!isRecord(payload) || !Array.isArray(payload.logs)) {
+    throw new Error('The server returned an invalid audit log response.');
+  }
+  const logs = payload.logs.map((value): AdminAuditLog => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid audit record.');
+    return {
+      id: requiredId(value.id),
+      actorId: nullableNumber(value.actor_user_id, 'audit actor ID'),
+      actorName: nullableString(value.actor_name, 'audit actor name') || 'System',
+      action: nullableString(value.action, 'audit action') || 'Unknown action',
+      entityType: nullableString(value.entity_type, 'audit entity type') || 'unknown',
+      entityId: nullableNumber(value.entity_id, 'audit entity ID'),
+      ipAddress: nullableString(value.ip_address, 'audit IP address'),
+      userAgent: nullableString(value.user_agent, 'audit user agent'),
+      metadata: nullableString(value.metadata, 'audit metadata'),
+      createdAt: nullableString(value.created_at, 'audit date'),
+    };
+  });
+  const page = requiredCount(payload.page, 'audit page');
+  const pages = requiredCount(payload.pages, 'audit pages');
+  requiredCount(payload.total, 'audit total');
+  return { logs, page, pages, total: Number(payload.total) };
+}
+
+export async function getAdminSettings(): Promise<AdminSettingsSnapshot> {
+  const payload = await getJson('/api/admin/settings');
+  if (!isRecord(payload)
+    || !Array.isArray(payload.settings)
+    || !Array.isArray(payload.features)
+    || !Array.isArray(payload.templates)
+    || !Array.isArray(payload.rules)) {
+    throw new Error('The server returned an invalid administrator settings response.');
+  }
+  const settings: Record<string, string> = {};
+  payload.settings.forEach((value) => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid setting.');
+    const key = nullableString(value.setting_key, 'setting key');
+    const settingValue = nullableString(value.setting_value, 'setting value');
+    if (key && settingValue !== null) settings[key] = settingValue;
+  });
+  const features = payload.features.map((value): AdminFeatureFlag => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid feature flag.');
+    const enabled = nullableBoolean(value.enabled, 'feature flag status');
+    if (enabled === null) throw new Error('The server returned an invalid feature flag status.');
+    return {
+      key: nullableString(value.feature_key, 'feature key') || '',
+      enabled,
+      description: nullableString(value.description, 'feature description'),
+    };
+  });
+  const templates = payload.templates.map((value): AdminEmailTemplate => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid email template.');
+    return {
+      key: nullableString(value.template_key, 'template key') || '',
+      subject: nullableString(value.subject, 'template subject') || '',
+      body: nullableString(value.body, 'template body') || '',
+    };
+  });
+  const rules = payload.rules.map((value): AdminIpRule => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid IP rule.');
+    const enabled = nullableBoolean(value.enabled, 'IP rule status');
+    if (enabled === null) throw new Error('The server returned an invalid IP rule status.');
+    return {
+      id: requiredId(value.id),
+      type: nullableString(value.rule_type, 'IP rule type') || '',
+      cidr: nullableString(value.cidr, 'IP rule network') || '',
+      label: nullableString(value.label, 'IP rule label'),
+      enabled,
+      createdAt: nullableString(value.created_at, 'IP rule date'),
+    };
+  });
+  return { settings, features, templates, rules };
+}
+
+export async function updateAdminSettings(settings: Record<string, string | boolean>): Promise<void> {
+  await patchJson('/api/admin/settings', { settings });
+}
+
+export async function updateAdminFeature(key: string, enabled: boolean): Promise<void> {
+  await patchJson(`/api/admin/features/${encodeURIComponent(key)}`, { enabled });
+}
+
+export async function updateAdminEmailTemplate(
+  key: string,
+  subject: string,
+  body: string,
+): Promise<void> {
+  await patchJson(`/api/admin/email-templates/${encodeURIComponent(key)}`, {
+    subject: subject.trim().slice(0, 255),
+    body: body.trim().slice(0, 20_000),
+  });
+}
+
+export async function createAdminIpRule(input: {
+  type: 'allow' | 'deny';
+  cidr: string;
+  label: string;
+}): Promise<void> {
+  await postJson('/api/admin/ip-rules', {
+    ruleType: input.type,
+    cidr: input.cidr.trim(),
+    label: input.label.trim(),
+  }, true);
+}
+
+export async function deleteAdminIpRule(id: number): Promise<void> {
+  if (!Number.isInteger(id) || id < 1) throw new Error('Choose a valid IP rule.');
+  await deleteJson(`/api/admin/ip-rules/${id}`);
+}
+
+export async function getAdminAnnouncements(): Promise<AdminAnnouncement[]> {
+  const payload = await getJson('/api/admin/announcements');
+  if (!isRecord(payload) || !Array.isArray(payload.announcements)) {
+    throw new Error('The server returned an invalid announcements response.');
+  }
+  return payload.announcements.map((value): AdminAnnouncement => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid announcement.');
+    return {
+      id: requiredId(value.id),
+      title: nullableString(value.title, 'announcement title') || '',
+      body: nullableString(value.body, 'announcement body') || '',
+      audience: nullableString(value.audience, 'announcement audience') || 'all',
+      status: nullableString(value.status, 'announcement status') || 'scheduled',
+      scheduledFor: nullableString(value.scheduled_for, 'announcement schedule'),
+      publishedAt: nullableString(value.published_at, 'announcement publication date'),
+      createdAt: nullableString(value.created_at, 'announcement creation date'),
+    };
+  });
+}
+
+export async function createAdminAnnouncement(input: {
+  title: string;
+  body: string;
+  audience: 'all' | 'tenants' | 'agents' | 'administrators';
+  publishNow: boolean;
+  scheduledFor?: string;
+}): Promise<void> {
+  await postJson('/api/admin/announcements', input, true);
+}
+
+export async function getAdminInsights(): Promise<AdminInsights> {
+  const payload = await getJson('/api/admin/insights');
+  if (!isRecord(payload) || !isRecord(payload.summary) || !Array.isArray(payload.security)) {
+    throw new Error('The server returned an invalid administrator insights response.');
+  }
+  const summary = payload.summary;
+  const security = payload.security.map((value) => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid security metric.');
+    return {
+      eventType: nullableString(value.event_type, 'security event') || 'unknown',
+      count: requiredCount(value.count, 'security event count'),
+    };
+  });
+  return {
+    summary: {
+      newUsersToday: requiredCount(summary.newUsersToday, 'new users today'),
+      newUsers30Days: requiredCount(summary.newUsers30Days, 'new users in 30 days'),
+      bookings30Days: requiredCount(summary.bookings30Days, 'bookings in 30 days'),
+      publishedListings: requiredCount(summary.publishedListings, 'published listings'),
+    },
+    security,
+  };
+}
+
+export async function getAdminGoogleAnalytics(): Promise<AdminGoogleAnalytics> {
+  const payload = await getJson('/api/admin/analytics');
+  if (!isRecord(payload) || typeof payload.available !== 'boolean') {
+    throw new Error('The server returned an invalid analytics response.');
+  }
+  const topPagesPayload = payload.topPages ?? [];
+  const trafficSourcesPayload = payload.trafficSources ?? [];
+  if (!Array.isArray(topPagesPayload) || !Array.isArray(trafficSourcesPayload)) {
+    throw new Error('The server returned invalid analytics breakdowns.');
+  }
+  const topPages = topPagesPayload.map((value) => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid top page metric.');
+    return {
+      page: nullableString(value.page, 'analytics page') || '(not set)',
+      views: requiredCount(value.views, 'page views'),
+    };
+  });
+  const trafficSources = trafficSourcesPayload.map((value) => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid traffic source metric.');
+    return {
+      source: nullableString(value.source, 'traffic source') || '(not set)',
+      sessions: requiredCount(value.sessions, 'traffic sessions'),
+    };
+  });
+  return {
+    available: payload.available,
+    error: nullableString(payload.error, 'analytics error'),
+    propertyId: nullableString(payload.propertyId, 'analytics property'),
+    generatedAt: nullableString(payload.generatedAt, 'analytics generation time'),
+    activeUsers7: payload.activeUsers7 === undefined ? null : requiredCount(payload.activeUsers7, 'active users in 7 days'),
+    activeUsers30: payload.activeUsers30 === undefined ? null : requiredCount(payload.activeUsers30, 'active users in 30 days'),
+    pageViews7: payload.pageViews7 === undefined ? null : requiredCount(payload.pageViews7, 'page views in 7 days'),
+    topPages,
+    trafficSources,
+  };
+}
+
+export async function createAdminAccount(input: {
+  username: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  password: string;
+  confirmationPassword: string;
+}): Promise<number> {
+  const payload = await postJson('/api/admin/admins', input, true);
+  if (!isRecord(payload) || payload.ok !== true) {
+    throw new Error('The server returned an invalid administrator account response.');
+  }
+  return requiredId(payload.id);
+}
+
+export async function getAdminAccessAccounts(): Promise<{
+  features: AdminAccessFeature[];
+  admins: AdminAccessAccount[];
+}> {
+  const payload = await getJson('/api/admin/admin-access');
+  if (!isRecord(payload) || !Array.isArray(payload.features) || !Array.isArray(payload.admins)) {
+    throw new Error('The server returned an invalid administrator access response.');
+  }
+  const validFeatures: AdminAccessFeature[] = [
+    'overview', 'users', 'access', 'agents', 'businesses', 'listings', 'posts', 'badges',
+    'bookings', 'verifications', 'reviews', 'reports', 'audit', 'settings', 'analytics', 'monetization',
+  ];
+  const features = payload.features.map((feature) => {
+    if (typeof feature !== 'string' || !validFeatures.includes(feature as AdminAccessFeature)) {
+      throw new Error('The server returned an unsupported administrator feature.');
+    }
+    return feature as AdminAccessFeature;
+  });
+  const admins = payload.admins.map((value): AdminAccessAccount => {
+    if (!isRecord(value) || !Array.isArray(value.permissions)) {
+      throw new Error('The server returned an invalid administrator account.');
+    }
+    const permissions = value.permissions.map((feature) => {
+      if (typeof feature !== 'string' || !features.includes(feature as AdminAccessFeature)) {
+        throw new Error('The server returned an unsupported administrator permission.');
+      }
+      return feature as AdminAccessFeature;
+    });
+    const mfaEnabled = nullableBoolean(value.mfa_enabled, 'administrator MFA status');
+    const hasAccessProfile = nullableBoolean(value.has_access_profile, 'administrator access profile status');
+    if (mfaEnabled === null || hasAccessProfile === null) {
+      throw new Error('The server returned invalid administrator access details.');
+    }
+    return {
+      id: requiredId(value.id),
+      name: nullableString(value.name, 'administrator name') || 'Administrator',
+      username: nullableString(value.username, 'administrator username') || '',
+      email: nullableString(value.email, 'administrator email') || '',
+      status: nullableString(value.status, 'administrator status') || 'unknown',
+      mfaEnabled,
+      hasAccessProfile,
+      permissions,
+    };
+  });
+  return { features, admins };
+}
+
+export async function updateAdminAccessPermissions(
+  adminId: number,
+  permissions: AdminAccessFeature[],
+): Promise<void> {
+  if (!Number.isInteger(adminId) || adminId < 1) throw new Error('Choose a valid administrator.');
+  await patchJson(`/api/admin/admin-access/${adminId}`, { permissions });
+}
+
+export async function getAdminMonetizationPlans(): Promise<AdminMonetizationPlan[]> {
+  const payload = await getJson('/api/admin/monetization-plans');
+  if (!isRecord(payload) || !Array.isArray(payload.plans)) {
+    throw new Error('The server returned an invalid monetization plan response.');
+  }
+  return payload.plans.map((value): AdminMonetizationPlan => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid monetization plan.');
+    const audience = nullableString(value.audience, 'plan audience');
+    const billingInterval = nullableString(value.billing_interval, 'plan billing interval');
+    if (audience !== 'agents' && audience !== 'agencies' && audience !== 'developers' && audience !== 'owners') {
+      throw new Error('The server returned an unsupported monetization plan audience.');
+    }
+    if (billingInterval !== 'monthly' && billingInterval !== 'yearly' && billingInterval !== 'one_time') {
+      throw new Error('The server returned an unsupported monetization plan configuration.');
+    }
+    let features: unknown = value.features_json;
+    if (typeof features === 'string') {
+      try {
+        features = JSON.parse(features);
+      } catch {
+        throw new Error('The server returned invalid plan feature data.');
+      }
+    }
+    if (!isRecord(features)) throw new Error('The server returned invalid plan feature data.');
+    const enabled = nullableBoolean(value.is_enabled, 'plan enabled status');
+    if (enabled === null) throw new Error('The server returned invalid plan enabled status.');
+    return {
+      id: requiredId(value.id),
+      key: nullableString(value.plan_key, 'plan key') || '',
+      name: nullableString(value.name, 'plan name') || '',
+      audience,
+      description: nullableString(value.description, 'plan description') || '',
+      priceAmount: nullableString(value.price_amount, 'plan price') || '0',
+      currency: nullableString(value.currency, 'plan currency') || 'TZS',
+      billingInterval,
+      features,
+      enabled,
+      updatedAt: nullableString(value.updated_at, 'plan update time'),
+    };
+  });
+}
+
+export async function saveAdminMonetizationPlan(input: {
+  id?: number;
+  key: string;
+  name: string;
+  audience: AdminMonetizationPlan['audience'];
+  description: string;
+  priceAmount: string;
+  currency: string;
+  billingInterval: AdminMonetizationPlan['billingInterval'];
+  features: Record<string, unknown>;
+  enabled: boolean;
+}): Promise<void> {
+  await postJson('/api/admin/monetization-plans', {
+    ...(input.id ? { id: input.id } : {}),
+    planKey: input.key.trim(),
+    name: input.name.trim(),
+    audience: input.audience,
+    description: input.description.trim(),
+    priceAmount: input.priceAmount.trim(),
+    currency: input.currency.trim().toUpperCase(),
+    billingInterval: input.billingInterval,
+    features: input.features,
+    isEnabled: input.enabled,
+  }, true);
+}
+
+export async function startAdminImpersonation(userId: number): Promise<void> {
+  if (!Number.isInteger(userId) || userId < 1) throw new Error('Choose a valid account.');
+  await postJson(`/api/admin/users/${userId}/impersonate`, {}, true);
+}
+
+export async function stopAdminImpersonation(): Promise<void> {
+  await postJson('/api/admin/impersonation/stop', {}, true);
+}
+
+export async function getAdminLoginSecurity(): Promise<AdminLoginSecurity> {
+  const payload = await getJson('/api/admin/login-security');
+  if (!isRecord(payload) || !Array.isArray(payload.locked) || !Array.isArray(payload.history)) {
+    throw new Error('The server returned an invalid login security response.');
+  }
+  const locked = payload.locked.map((value) => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid locked account.');
+    return {
+      id: requiredId(value.id),
+      email: nullableString(value.email, 'locked account email'),
+      phone: nullableString(value.phone, 'locked account phone'),
+      firstName: nullableString(value.firstName, 'first name') || '',
+      lastName: nullableString(value.lastName, 'last name') || '',
+      failedLoginCount: requiredCount(value.failed_login_count, 'failed login count'),
+      lockUntil: nullableString(value.login_locked_until, 'lockout expiry'),
+      lastFailedAt: nullableString(value.last_failed_login_at, 'last failed login'),
+    };
+  });
+  const history = payload.history.map((value) => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid login attempt.');
+    const successful = nullableBoolean(value.successful, 'login result');
+    if (successful === null) throw new Error('The server returned an invalid login result.');
+    return {
+      id: requiredId(value.id),
+      userId: nullableNumber(value.user_id, 'login account ID'),
+      successful,
+      attemptedAt: nullableString(value.attempted_at, 'login attempt time'),
+      firstName: nullableString(value.firstName, 'first name') || '',
+      lastName: nullableString(value.lastName, 'last name') || '',
+    };
+  });
+  return { locked, history };
+}
+
+export async function unlockAdminUser(userId: number): Promise<void> {
+  if (!Number.isInteger(userId) || userId < 1) throw new Error('Choose a valid account.');
+  await postJson(`/api/admin/users/${userId}/unlock`, {}, true);
+}
+
+export async function getAdminPasswordRecoveryRequests(): Promise<AdminPasswordRecoveryRequest[]> {
+  const payload = await getJson('/api/admin/password-recovery-requests');
+  if (!isRecord(payload) || !Array.isArray(payload.requests)) {
+    throw new Error('The server returned an invalid password recovery response.');
+  }
+  return payload.requests.map((value): AdminPasswordRecoveryRequest => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid password recovery request.');
+    return {
+      id: requiredId(value.id),
+      userId: nullableNumber(value.user_id, 'recovery account ID'),
+      status: nullableString(value.status, 'recovery status') || 'unknown',
+      requestedAt: nullableString(value.requested_at, 'recovery request time'),
+      handledAt: nullableString(value.handled_at, 'recovery handling time'),
+      note: nullableString(value.note, 'recovery note'),
+      email: nullableString(value.email, 'recovery email'),
+      phone: nullableString(value.phone, 'recovery phone'),
+      firstName: nullableString(value.firstName, 'first name') || '',
+      lastName: nullableString(value.lastName, 'last name') || '',
+    };
+  });
+}
+
+export async function decideAdminPasswordRecovery(
+  id: number,
+  status: 'rejected' | 'expired',
+): Promise<void> {
+  if (!Number.isInteger(id) || id < 1) throw new Error('Choose a valid recovery request.');
+  await postJson(`/api/admin/password-recovery-requests/${id}/decision`, { status }, true);
+}
+
+export async function issueAdminTemporaryPassword(id: number): Promise<{
+  temporaryPassword: string;
+  expiresInHours: number;
+  warning: string;
+}> {
+  if (!Number.isInteger(id) || id < 1) throw new Error('Choose a valid recovery request.');
+  const payload = await postJson(`/api/admin/password-recovery-requests/${id}/issue`, {}, true);
+  if (!isRecord(payload)
+    || typeof payload.temporaryPassword !== 'string'
+    || typeof payload.warning !== 'string') {
+    throw new Error('The server returned an invalid temporary password response.');
+  }
+  return {
+    temporaryPassword: payload.temporaryPassword,
+    expiresInHours: requiredCount(payload.expiresInHours, 'temporary password lifetime'),
+    warning: payload.warning,
+  };
+}
+
+export async function updateAdminUserRole(userId: number, role: string): Promise<void> {
+  await assignAdminUserRole(userId, role);
 }
 
 export async function discoverListings(filters: DiscoveryFilters, page = 1): Promise<DiscoveryResult> {

@@ -3,15 +3,18 @@ export const ADMIN_ACCESS_FEATURES = Object.freeze([
   'users',
   'access',
   'agents',
+  'businesses',
   'listings',
   'posts',
   'badges',
   'bookings',
   'verifications',
+  'reviews',
   'reports',
   'audit',
   'settings',
   'analytics',
+  'monetization',
 ]);
 
 export function canAccessAdminFeature({ isFounder, hasProfile, grantedFeatures }, feature) {

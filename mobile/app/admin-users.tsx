@@ -9,7 +9,7 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
@@ -17,7 +17,10 @@ import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
 import {
   getAdminUsers,
+  assignAdminUserRole,
+  removeAdminUserRole,
   resetAdminUserMfa,
+  startAdminImpersonation,
   updateAdminUserStatus,
   verifyAdminUserEmail,
   type AdminUser,
@@ -32,8 +35,10 @@ const userStatuses: { label: string; value: AdminUserStatus }[] = [
 ];
 
 export default function AdminUsersScreen() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, refresh: refreshSession } = useAuth();
+  const router = useRouter();
   const isAdministrator = Boolean(user?.roles.includes('administrator'));
+  const isFounderConsole = isAdministrator && user?.id === null;
   const [status, setStatus] = useState<AdminUserStatus>('pending');
   const [query, setQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
@@ -87,12 +92,13 @@ export default function AdminUsersScreen() {
     setRefreshKey((key) => key + 1);
   };
 
-  const runUserAction = async (account: AdminUser, action: 'activate' | 'suspend' | 'reset-mfa' | 'verify-email') => {
+  const runUserAction = async (account: AdminUser, action: 'activate' | 'suspend' | 'delete' | 'reset-mfa' | 'verify-email') => {
     setBusyUserId(account.id);
     setActionError(null);
     try {
       if (action === 'activate') await updateAdminUserStatus(account.id, 'active');
       if (action === 'suspend') await updateAdminUserStatus(account.id, 'suspended');
+      if (action === 'delete') await updateAdminUserStatus(account.id, 'deleted');
       if (action === 'reset-mfa') await resetAdminUserMfa(account.id);
       if (action === 'verify-email') await verifyAdminUserEmail(account.id);
       refresh();
@@ -103,10 +109,11 @@ export default function AdminUsersScreen() {
     }
   };
 
-  const confirmUserAction = (account: AdminUser, action: 'activate' | 'suspend' | 'reset-mfa' | 'verify-email') => {
+  const confirmUserAction = (account: AdminUser, action: 'activate' | 'suspend' | 'delete' | 'reset-mfa' | 'verify-email') => {
     const descriptions = {
       activate: 'This will reactivate the account.',
       suspend: 'This will suspend the account and revoke its sessions.',
+      delete: 'This will deactivate the account and revoke its sessions. The API retains the record for audit and recovery.',
       'reset-mfa': 'This will disable MFA for the account.',
       'verify-email': 'This will mark the account email as verified.',
     };
@@ -251,8 +258,43 @@ export default function AdminUsersScreen() {
         renderItem={({ item }) => (
           <AdminUserCard
             account={item}
+            founder={isFounderConsole}
             busy={busyUserId === item.id}
             onAction={(action) => confirmUserAction(item, action)}
+            onRoleAction={async (role, operation) => {
+              setBusyUserId(item.id);
+              setActionError(null);
+              try {
+                if (operation === 'assign') await assignAdminUserRole(item.id, role);
+                else await removeAdminUserRole(item.id, role);
+                refresh();
+              } catch (requestError: unknown) {
+                setActionError(requestError instanceof Error ? requestError.message : 'The role change could not be completed.');
+              } finally {
+                setBusyUserId(null);
+              }
+            }}
+            onImpersonate={isFounderConsole ? async () => {
+              Alert.alert(
+                'Start impersonation?',
+                `Your admin session will switch to ${[item.firstName, item.lastName].filter(Boolean).join(' ') || item.email || `account #${item.id}`}.`,
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Continue',
+                    style: 'destructive',
+                    onPress: () => {
+                      void startAdminImpersonation(item.id)
+                        .then(async () => {
+                          await refreshSession();
+                          router.replace('/(tabs)/account');
+                        })
+                        .catch((requestError: unknown) => setActionError(requestError instanceof Error ? requestError.message : 'Impersonation could not be started.'));
+                    },
+                  },
+                ],
+              );
+            } : undefined}
           />
         )}
       />
@@ -262,14 +304,25 @@ export default function AdminUsersScreen() {
 
 function AdminUserCard({
   account,
+  founder,
   busy,
   onAction,
+  onRoleAction,
+  onImpersonate,
 }: {
   account: AdminUser;
+  founder: boolean;
   busy: boolean;
-  onAction: (action: 'activate' | 'suspend' | 'reset-mfa' | 'verify-email') => void;
+  onAction: (action: 'activate' | 'suspend' | 'delete' | 'reset-mfa' | 'verify-email') => void;
+  onRoleAction: (role: string, operation: 'assign' | 'remove') => void | Promise<void>;
+  onImpersonate?: () => void;
 }) {
+  const [accessOpen, setAccessOpen] = useState(false);
   const name = [account.firstName, account.lastName].filter(Boolean).join(' ');
+  const roleOptions = founder
+    ? ['tenant', 'property_owner', 'agent', 'agency', 'developer', 'verification_officer', 'administrator']
+    : ['tenant', 'property_owner', 'agent'];
+  const canManageAccount = founder || !account.roles.includes('administrator');
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
@@ -290,27 +343,71 @@ function AdminUserCard({
         <ActivityIndicator color="#087f5b" style={styles.actionLoading} />
       ) : (
         <View style={styles.actionRow}>
-          {account.status !== 'active' ? (
+          {canManageAccount && account.status !== 'active' ? (
             <Pressable accessibilityRole="button" onPress={() => onAction('activate')} style={styles.actionButton}>
               <Text style={styles.actionText}>Activate</Text>
             </Pressable>
-          ) : (
+          ) : canManageAccount ? (
             <Pressable accessibilityRole="button" onPress={() => onAction('suspend')} style={styles.actionButton}>
               <Text style={styles.actionText}>Suspend</Text>
             </Pressable>
-          )}
-          {account.mfaEnabled ? (
+          ) : null}
+          {canManageAccount && account.status !== 'deleted' ? (
+            <Pressable accessibilityRole="button" onPress={() => onAction('delete')} style={styles.actionButton}>
+              <Text style={styles.actionText}>Delete account</Text>
+            </Pressable>
+          ) : null}
+          {canManageAccount && account.mfaEnabled ? (
             <Pressable accessibilityRole="button" onPress={() => onAction('reset-mfa')} style={styles.actionButton}>
               <Text style={styles.actionText}>Reset MFA</Text>
             </Pressable>
           ) : null}
-          {!account.emailVerifiedAt && account.email ? (
+          {canManageAccount && !account.emailVerifiedAt && account.email ? (
             <Pressable accessibilityRole="button" onPress={() => onAction('verify-email')} style={styles.actionButton}>
               <Text style={styles.actionText}>Verify email</Text>
             </Pressable>
           ) : null}
+          {canManageAccount ? (
+            <Pressable accessibilityRole="button" onPress={() => setAccessOpen((open) => !open)} style={styles.actionButton}>
+              <Text style={styles.actionText}>{accessOpen ? 'Hide roles' : 'Manage roles'}</Text>
+            </Pressable>
+          ) : null}
+          {onImpersonate && account.status === 'active' ? (
+            <Pressable accessibilityRole="button" onPress={onImpersonate} style={styles.actionButton}>
+              <Text style={styles.actionText}>Impersonate</Text>
+            </Pressable>
+          ) : null}
         </View>
       )}
+      {accessOpen && !busy ? (
+        <View style={styles.roleList}>
+          <Text style={styles.roleHeader}>Role assignments</Text>
+          {roleOptions.map((role) => {
+            const assigned = account.roles.includes(role);
+            return (
+              <View key={role} style={styles.roleRow}>
+                <Text style={styles.roleName}>{role.replaceAll('_', ' ')}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    const action = assigned ? 'remove' : 'assign';
+                    Alert.alert(`${assigned ? 'Remove' : 'Assign'} role?`, `${role} ${assigned ? 'will be removed from' : 'will be assigned to'} this account.`, [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: assigned ? 'Remove' : 'Assign',
+                        style: assigned ? 'destructive' : 'default',
+                        onPress: () => { void onRoleAction(role, action); },
+                      },
+                    ]);
+                  }}
+                  style={[styles.roleButton, assigned && styles.roleRemoveButton]}>
+                  <Text style={[styles.roleButtonText, assigned && styles.roleRemoveText]}>{assigned ? 'Remove' : 'Assign'}</Text>
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -500,6 +597,48 @@ const styles = StyleSheet.create({
     color: '#087f5b',
     fontSize: 12,
     fontWeight: '700',
+  },
+  roleList: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#f5f8f6',
+  },
+  roleHeader: {
+    color: '#173222',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  roleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e5ece7',
+  },
+  roleName: {
+    color: '#53665b',
+    fontSize: 12,
+    textTransform: 'capitalize',
+  },
+  roleButton: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#087f5b',
+  },
+  roleRemoveButton: {
+    backgroundColor: '#fff0ed',
+  },
+  roleButtonText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  roleRemoveText: {
+    color: '#a43b2a',
   },
   actionLoading: {
     marginTop: 12,

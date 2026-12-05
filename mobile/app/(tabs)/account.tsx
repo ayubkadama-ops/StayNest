@@ -18,7 +18,7 @@ import { requestPasswordReset, resolveMediaUrl } from '@/constants/marketplaceAp
 import { isListingCategory } from '@/constants/listingCategories';
 
 export default function AccountScreen() {
-  const { user, loading, error: sessionError, signIn, signInAdminGate, signOut } = useAuth();
+  const { user, loading, error: sessionError, signIn, signInAdminGate, signOut, stopImpersonation } = useAuth();
   const params = useLocalSearchParams<{ returnListingCategory?: string | string[] }>();
   const rawReturnCategory = Array.isArray(params.returnListingCategory)
     ? params.returnListingCategory[0]
@@ -135,6 +135,19 @@ export default function AccountScreen() {
     }
   };
 
+  const handleStopImpersonation = async () => {
+    setBusy(true);
+    setFormError(null);
+    try {
+      await stopImpersonation();
+      router.replace('/(tabs)/admin');
+    } catch (requestError: unknown) {
+      setFormError(requestError instanceof Error ? requestError.message : 'Impersonation could not be stopped.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePasswordReset = async () => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recoveryEmail.trim())) {
       setFormError('Enter a valid email address.');
@@ -173,6 +186,18 @@ export default function AccountScreen() {
           </View>
         ) : user ? (
           <View style={styles.card}>
+            {user.isImpersonating ? (
+              <View accessibilityRole="alert" style={styles.impersonationNotice}>
+                <Text style={styles.impersonationText}>You are viewing the app as another account. Actions are performed as that user.</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => { void handleStopImpersonation(); }}
+                  style={[styles.primaryButton, busy && styles.disabled]}>
+                  <Text style={styles.primaryButtonText}>{busy ? 'Restoring admin…' : 'Stop impersonation'}</Text>
+                </Pressable>
+              </View>
+            ) : null}
             <View style={styles.identityRow}>
               {avatarUrl && !avatarFailed ? (
                 <Image
@@ -558,6 +583,17 @@ const styles = StyleSheet.create({
   },
   noticeText: {
     color: '#705714',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  impersonationNotice: {
+    marginBottom: 14,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#fff3f0',
+  },
+  impersonationText: {
+    color: '#8a3125',
     fontSize: 13,
     lineHeight: 19,
   },

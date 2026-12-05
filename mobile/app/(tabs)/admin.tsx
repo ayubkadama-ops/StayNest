@@ -7,6 +7,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  TextInput,
 } from 'react-native';
 import { Link } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -50,10 +51,20 @@ const listingStatuses: { label: string; value: AdminListingStatus }[] = [
   { label: 'Archived', value: 'archived' },
 ];
 
+const listingSorts = [
+  { label: 'Newest', value: 'recent' },
+  { label: 'Oldest', value: 'oldest' },
+  { label: 'Title', value: 'title' },
+  { label: 'Status', value: 'status' },
+] as const;
+
 export default function AdminScreen() {
   const { user, loading: authLoading } = useAuth();
   const isAdministrator = Boolean(user?.roles.includes('administrator'));
   const [status, setStatus] = useState<AdminListingStatus>('pending_review');
+  const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const [sort, setSort] = useState<(typeof listingSorts)[number]['value']>('recent');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [listings, setListings] = useState<AdminListing[]>([]);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -110,7 +121,7 @@ export default function AdminScreen() {
 
     setLoading(true);
     setError(null);
-    void getAdminListings(status)
+    void getAdminListings(status, appliedQuery, sort)
       .then((result) => {
         if (active) setListings(result);
       })
@@ -133,7 +144,13 @@ export default function AdminScreen() {
     return () => {
       active = false;
     };
-  }, [authLoading, isAdministrator, refreshKey, status]);
+  }, [authLoading, isAdministrator, refreshKey, status, appliedQuery, sort]);
+
+  useEffect(() => {
+    if (!isAdministrator) return undefined;
+    const interval = setInterval(() => setRefreshKey((key) => key + 1), 60_000);
+    return () => clearInterval(interval);
+  }, [isAdministrator]);
 
   const refresh = () => {
     setRefreshing(true);
@@ -277,6 +294,16 @@ export default function AdminScreen() {
                 <Text style={styles.peopleButtonText}>Agent approvals</Text>
               </Pressable>
             </Link>
+            <Link href="../admin-operations" asChild>
+              <Pressable accessibilityRole="button" style={styles.peopleButton}>
+                <Text style={styles.peopleButtonText}>Operations: bookings, identity, reports, badges, audit</Text>
+              </Pressable>
+            </Link>
+            <Link href="../admin-settings" asChild>
+              <Pressable accessibilityRole="button" style={styles.peopleButton}>
+                <Text style={styles.peopleButtonText}>Settings, analytics, announcements and access</Text>
+              </Pressable>
+            </Link>
             <ScrollView
               horizontal
               contentContainerStyle={styles.statusRow}
@@ -290,6 +317,38 @@ export default function AdminScreen() {
                   style={[styles.statusChip, status === item.value && styles.statusChipSelected]}>
                   <Text style={[styles.statusChipText, status === item.value && styles.statusChipTextSelected]}>
                     {item.label}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <View style={styles.searchRow}>
+              <TextInput
+                accessibilityLabel="Search listings"
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={100}
+                onChangeText={setQuery}
+                onSubmitEditing={() => setAppliedQuery(query.trim().slice(0, 100))}
+                placeholder="Search title or location"
+                placeholderTextColor="#52655a"
+                returnKeyType="search"
+                style={styles.searchInput}
+                value={query}
+              />
+              <Pressable accessibilityRole="button" onPress={() => setAppliedQuery(query.trim().slice(0, 100))} style={styles.searchButton}>
+                <Text style={styles.searchButtonText}>Search</Text>
+              </Pressable>
+            </View>
+            <ScrollView horizontal contentContainerStyle={styles.statusRow} showsHorizontalScrollIndicator={false}>
+              {listingSorts.map((item) => (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: sort === item.value }}
+                  key={item.value}
+                  onPress={() => setSort(item.value)}
+                  style={[styles.statusChip, sort === item.value && styles.statusChipSelected]}>
+                  <Text style={[styles.statusChipText, sort === item.value && styles.statusChipTextSelected]}>
+                    Sort: {item.label}
                   </Text>
                 </Pressable>
               ))}
@@ -449,6 +508,31 @@ const styles = StyleSheet.create({
   statusRow: {
     gap: 8,
     paddingVertical: 16,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    minHeight: 42,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#dce8df',
+    color: '#173222',
+    backgroundColor: '#ffffff',
+  },
+  searchButton: {
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: '#087f5b',
+  },
+  searchButtonText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
   },
   overviewSection: {
     marginTop: 18,
