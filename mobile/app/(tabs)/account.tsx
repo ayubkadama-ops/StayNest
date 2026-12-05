@@ -8,16 +8,23 @@ import {
   Switch,
   TextInput,
 } from 'react-native';
-import { Link } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
 import { requestPasswordReset, resolveMediaUrl } from '@/constants/marketplaceApi';
+import { isListingCategory } from '@/constants/listingCategories';
 
 export default function AccountScreen() {
   const { user, loading, error: sessionError, signIn, signInAdminGate, signOut } = useAuth();
+  const params = useLocalSearchParams<{ returnListingCategory?: string | string[] }>();
+  const rawReturnCategory = Array.isArray(params.returnListingCategory)
+    ? params.returnListingCategory[0]
+    : params.returnListingCategory;
+  const returnListingCategory = isListingCategory(rawReturnCategory) ? rawReturnCategory : null;
+  const router = useRouter();
   const [adminMode, setAdminMode] = useState(false);
   const [loginIdentifier, setLoginIdentifier] = useState('');
   const [username, setUsername] = useState('');
@@ -73,6 +80,21 @@ export default function AccountScreen() {
           setAwaitingMfa(true);
           setFormError(null);
           return;
+        }
+        if (returnListingCategory) {
+          const hasHostRole = result.user.roles.some((role) => (
+            ['agent', 'property_owner', 'agency', 'developer'].includes(role)
+          ));
+          const canCreateListing = hasHostRole
+            && (!result.user.isSubAgent || result.user.permissions.includes('listings.create'));
+          if (canCreateListing) {
+            setPassword('');
+            setMfaCode('');
+            setAwaitingMfa(false);
+            router.replace(`../agent-listing?category=${returnListingCategory}`);
+            return;
+          }
+          setFormError('You signed in, but this account is not allowed to host listings. Use an active agent, owner, agency, or developer account.');
         }
       }
       setPassword('');

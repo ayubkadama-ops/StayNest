@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   ActivityIndicator,
   Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,15 +23,7 @@ import {
   type ListingSummary,
 } from '@/constants/marketplaceApi';
 import { useAuth } from '@/components/AuthProvider';
-
-const categories = [
-  { value: 'house', label: 'Homes' },
-  { value: 'apartment', label: 'Apartments' },
-  { value: 'land', label: 'Land' },
-  { value: 'hotel', label: 'Hotels' },
-  { value: 'commercial', label: 'Commercial' },
-  { value: 'venue', label: 'Venues' },
-] as const;
+import { listingCategories, type ListingCategory } from '@/constants/listingCategories';
 
 const transactionOptions = [
   { value: '', label: 'Any' },
@@ -107,9 +101,9 @@ type Props = {
 };
 
 export default function PropertyBrowseScreen({ category, mode }: Props) {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const router = useRouter();
-  const selectedCategory = categories.find((item) => item.value === category);
+  const selectedCategory = listingCategories.find((item) => item.value === category);
   const initial = createFilters(selectedCategory?.value ?? '');
   const [draft, setDraft] = useState(initial);
   const [filters, setFilters] = useState(initial);
@@ -122,7 +116,13 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [categoryPickerVisible, setCategoryPickerVisible] = useState(false);
   const requestId = useRef(0);
+  const hasHostRole = user?.roles.some((role) => (
+    ['agent', 'property_owner', 'agency', 'developer'].includes(role)
+  )) === true;
+  const canCreateListing = hasHostRole
+    && (!user?.isSubAgent || user.permissions.includes('listings.create'));
 
   useEffect(() => {
     const activeRequest = ++requestId.current;
@@ -149,6 +149,30 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
 
   const patchFilter = <K extends keyof DiscoveryFilters>(key: K, value: DiscoveryFilters[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
+  };
+  const startListing = (selected: ListingCategory) => {
+    setCategoryPickerVisible(false);
+    if (authLoading) {
+      Alert.alert('Checking your account', 'Please wait while your sign-in status is checked.');
+      return;
+    }
+    if (!user) {
+      router.push({
+        pathname: '/(tabs)/account',
+        params: { returnListingCategory: selected },
+      });
+      return;
+    }
+    if (!canCreateListing) {
+      Alert.alert(
+        'Host access required',
+        user.isSubAgent
+          ? 'Ask your main agent to grant listing creation permission.'
+          : 'Use an active agent, property owner, agency, or developer account to host a listing.',
+      );
+      return;
+    }
+    router.push(`../agent-listing?category=${selected}`);
   };
   const toggleAmenity = (amenity: string) => {
     const selected = draft.amenities ?? [];
@@ -238,7 +262,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
 
         {!selectedCategory ? (
           <View style={styles.categoryRow}>
-            {categories.map((item) => (
+            {listingCategories.map((item) => (
               <Link
                 href={`../category/${item.value}`}
                 key={item.value}
@@ -340,7 +364,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
                 <Pressable onPress={() => patchFilter('propertyType', '')} style={[styles.pill, !draft.propertyType && styles.pillActive]}>
                   <Text style={[styles.pillText, !draft.propertyType && styles.pillTextActive]}>Any</Text>
                 </Pressable>
-                {categories.map((item) => (
+                {listingCategories.map((item) => (
                   <Pressable
                     key={item.value}
                     onPress={() => patchFilter('propertyType', item.value)}
@@ -731,6 +755,58 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
           </Pressable>
         ) : null}
       </ScrollView>
+      {mode === 'listings' ? (
+        <>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Create a listing"
+            onPress={() => setCategoryPickerVisible(true)}
+            style={styles.addListingButton}>
+            <Text style={styles.addListingPlus}>+</Text>
+          </Pressable>
+          <Modal
+            animationType="slide"
+            onRequestClose={() => setCategoryPickerVisible(false)}
+            transparent
+            visible={categoryPickerVisible}>
+            <View style={styles.modalBackdrop}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close category picker"
+                onPress={() => setCategoryPickerVisible(false)}
+                style={StyleSheet.absoluteFill}
+              />
+              <View style={styles.categorySheet}>
+                <View style={styles.categorySheetHeader}>
+                  <View>
+                    <Text style={styles.cardTitle}>Host a new listing</Text>
+                    <Text style={styles.resultCount}>Choose the property category to continue.</Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Close"
+                    onPress={() => setCategoryPickerVisible(false)}
+                    style={styles.closePickerButton}>
+                    <Text style={styles.closePickerText}>×</Text>
+                  </Pressable>
+                </View>
+                <ScrollView contentContainerStyle={styles.categoryOptions}>
+                  {listingCategories.map((item) => (
+                    <Pressable
+                      accessibilityRole="button"
+                      key={item.value}
+                      onPress={() => startListing(item.value)}
+                      style={styles.categoryOption}>
+                      <Text style={styles.categoryOptionText}>{item.label}</Text>
+                      <Text style={styles.categoryOptionArrow}>›</Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            </View>
+          </Modal>
+        </>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -738,6 +814,17 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f1f6f2' },
   content: { paddingHorizontal: 16, paddingTop: 18, paddingBottom: 112 },
+  addListingButton: { position: 'absolute', right: 20, bottom: 92, width: 58, height: 58, alignItems: 'center', justifyContent: 'center', borderRadius: 29, backgroundColor: '#087f5b', shadowColor: '#06372b', shadowOpacity: 0.28, shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 8, zIndex: 5 },
+  addListingPlus: { color: '#fff', fontSize: 34, lineHeight: 40, fontWeight: '500' },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', backgroundColor: 'rgba(8,31,24,0.44)' },
+  categorySheet: { width: '100%', maxWidth: 560, maxHeight: '82%', padding: 20, paddingBottom: 28, gap: 14, borderTopLeftRadius: 24, borderTopRightRadius: 24, backgroundColor: '#f7fbf8' },
+  categorySheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  closePickerButton: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: '#e5eee8' },
+  closePickerText: { color: '#365347', fontSize: 26, lineHeight: 30 },
+  categoryOptions: { gap: 9, paddingBottom: 10 },
+  categoryOption: { minHeight: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, borderRadius: 16, borderWidth: 1, borderColor: '#d8e6dc', backgroundColor: '#fff' },
+  categoryOptionText: { color: '#173222', fontSize: 14, fontWeight: '700' },
+  categoryOptionArrow: { color: '#087f5b', fontSize: 24, lineHeight: 28 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
   title: { marginTop: 7, color: '#102b24', fontSize: 28, lineHeight: 34, fontWeight: '800' },
   description: { marginTop: 8, color: '#52655a', fontSize: 14, lineHeight: 21 },

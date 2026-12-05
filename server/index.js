@@ -851,7 +851,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
     const submittedPassword = String(req.body.password || '');
     let passwordValid = false;
     let temporaryPassword = false;
-    if (user?.status === 'active' && user.password_hash) {
+    if (['active', 'pending'].includes(user?.status) && user.password_hash) {
       passwordValid = await bcrypt.compare(submittedPassword, user.password_hash);
     }
     if (!passwordValid && user?.status === 'active') {

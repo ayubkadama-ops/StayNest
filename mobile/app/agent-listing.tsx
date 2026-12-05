@@ -16,6 +16,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Text, View } from '@/components/Themed';
+import { useAuth } from '@/components/AuthProvider';
 import {
   createAgentListing,
   getAgentListings,
@@ -23,6 +24,7 @@ import {
   uploadAgentListingMedia,
   type AgentListingInput,
 } from '@/constants/marketplaceApi';
+import { isListingCategory, listingCategories, type ListingCategory } from '@/constants/listingCategories';
 
 type UploadAsset = { uri: string; name: string; mimeType: string };
 type ListingForm = AgentListingInput;
@@ -65,15 +67,26 @@ const initialForm: ListingForm = {
   documentType: 'business_license',
 };
 
-const categories = [
-  ['house', 'House'],
-  ['apartment', 'Apartment'],
-  ['room', 'Room'],
-  ['hotel', 'Hotel'],
-  ['land', 'Land'],
-  ['commercial', 'Commercial'],
-  ['venue', 'Venue'],
-] as const;
+const categoryChoices = listingCategories.map(({ value, label }) => [value, label] as const);
+
+function formForCategory(category: ListingCategory | null): ListingForm {
+  const propertyType = category ?? 'house';
+  const landOrCommercial = propertyType === 'land' || propertyType === 'commercial';
+  const transactionType = landOrCommercial ? 'sale' : 'stay';
+
+  return {
+    ...initialForm,
+    propertyType,
+    structureType: propertyType === 'land' ? 'land_plot' : propertyType,
+    transactionType,
+    rentalMode: landOrCommercial ? 'long_term' : 'short_term',
+    bedrooms: propertyType === 'venue' ? '0' : initialForm.bedrooms,
+    beds: propertyType === 'venue' ? '0' : initialForm.beds,
+    maxGuests: propertyType === 'venue' ? '100' : initialForm.maxGuests,
+    categoryDetails: {},
+    amenities: [],
+  };
+}
 
 function assetFile(asset: UploadAsset): Blob {
   return new File(asset.uri);
@@ -107,11 +120,14 @@ function withTransaction(
 }
 
 export default function AgentListingScreen() {
-  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; category?: string | string[] }>();
   const rawId = Array.isArray(params.id) ? params.id[0] : params.id;
+  const rawCategory = Array.isArray(params.category) ? params.category[0] : params.category;
+  const requestedCategory = isListingCategory(rawCategory) ? rawCategory : null;
   const listingId = rawId && /^[1-9]\d*$/.test(rawId) ? Number(rawId) : null;
   const router = useRouter();
-  const [form, setForm] = useState(initialForm);
+  const { user, loading: authLoading, error: authError } = useAuth();
+  const [form, setForm] = useState<ListingForm>(() => formForCategory(requestedCategory));
   const [document, setDocument] = useState<UploadAsset | null>(null);
   const [media, setMedia] = useState<UploadAsset[]>([]);
   const [loading, setLoading] = useState(Boolean(rawId));
@@ -119,11 +135,25 @@ export default function AgentListingScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = listingId !== null;
+  const hasHostRole = user?.roles.some((role) => (
+    ['agent', 'property_owner', 'agency', 'developer'].includes(role)
+  )) === true;
+  const canManageListings = Boolean(
+    user && hasHostRole && (!user.isSubAgent || user.permissions.includes('listings.manage')),
+  );
+  const canCreateListings = Boolean(
+    user && hasHostRole && (!user.isSubAgent || user.permissions.includes('listings.create')),
+  );
+  const canUseForm = isEditing ? canManageListings : canCreateListings;
   const allowedTransactions = useMemo(() => (
     form.propertyType === 'land' || form.propertyType === 'commercial'
       ? [['sale', 'Buy'], ['rent', 'Rent']] as const
       : [['stay', 'Stay'], ['rent', 'Rent'], ['sale', 'Buy'], ['both', 'Both']] as const
   ), [form.propertyType]);
+
+  useEffect(() => {
+    if (!listingId) setForm(formForCategory(requestedCategory));
+  }, [listingId, requestedCategory]);
 
   useEffect(() => {
     if (!rawId) return;
@@ -194,6 +224,38 @@ export default function AgentListingScreen() {
       ...current,
       categoryDetails: { ...current.categoryDetails, [key]: value },
     }));
+    setError(null);
+  };
+  const selectCategory = (nextType: ListingCategory) => {
+    setForm((current) => {
+      const nextTransaction = ['land', 'commercial'].includes(nextType)
+        && ['stay', 'both'].includes(current.transactionType)
+        ? 'rent'
+        : current.transactionType;
+      const next = {
+        ...current,
+        propertyType: nextType,
+        structureType: nextType === 'land' ? 'land_plot' : nextType,
+        bookingMode: ['stay', 'both'].includes(nextTransaction) ? current.bookingMode : 'request',
+        categoryDetails: {},
+        plotSize: '',
+        plotSizeUnit: 'sqm',
+        landUse: '',
+        titleStatus: '',
+        floorArea: '',
+        commercialUse: '',
+        propertySize: ['land', 'commercial', 'venue'].includes(nextType) ? '' : current.propertySize,
+        furnished: ['land', 'commercial', 'venue'].includes(nextType) ? '' : current.furnished,
+        bedrooms: nextType === 'venue' ? '0' : current.propertyType === 'venue' ? '1' : current.bedrooms,
+        beds: nextType === 'venue' ? '0' : current.propertyType === 'venue' ? '1' : current.beds,
+        maxGuests: nextType === 'venue'
+          ? current.propertyType === 'venue' ? current.maxGuests : '100'
+          : current.propertyType === 'venue' ? '1' : current.maxGuests,
+      };
+      return nextTransaction === current.transactionType
+        ? next
+        : withTransaction(next, nextTransaction);
+    });
     setError(null);
   };
 
@@ -306,10 +368,48 @@ export default function AgentListingScreen() {
     setForm((current) => withTransaction(current, transactionType));
   };
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.centered}><ActivityIndicator color="#087f5b" /><Text>Loading your property…</Text></View>
+        <View style={styles.centered}><ActivityIndicator color="#087f5b" /><Text>Checking account access…</Text></View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!user || !canUseForm) {
+    const message = !user
+      ? authError || 'Sign in with an active property professional account to create or manage listings.'
+      : user.isSubAgent
+        ? `Your main agent must grant ${isEditing ? 'listing management' : 'listing creation'} permission to continue.`
+        : 'Use an active agent, property owner, agency, or developer account to host listings.';
+    return (
+      <SafeAreaView edges={['top']} style={styles.safeArea}>
+        <Stack.Screen options={{ title: 'Host a listing', headerShown: true }} />
+        <StatusBar style="dark" />
+        <View style={styles.accessCard}>
+          <Text style={styles.eyebrow}>HOST ACCESS</Text>
+          <Text accessibilityRole="header" style={styles.title}>
+            {!user ? 'Sign in to continue' : 'Host account required'}
+          </Text>
+          <Text style={styles.intro}>{message}</Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              if (!user) {
+                router.replace({
+                  pathname: '/(tabs)/account',
+                  params: { returnListingCategory: requestedCategory ?? form.propertyType },
+                });
+              } else if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/');
+              }
+            }}
+            style={styles.submitButton}>
+            <Text style={styles.submitText}>{!user ? 'Sign in and continue' : 'Back to listings'}</Text>
+          </Pressable>
+        </View>
       </SafeAreaView>
     );
   }
@@ -321,32 +421,16 @@ export default function AgentListingScreen() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.eyebrow}>AGENT WORKSPACE</Text>
         <Text accessibilityRole="header" style={styles.title}>
-          {isEditing ? 'Update your property' : 'List a property'}
+          {isEditing
+            ? 'Update your property'
+            : `List ${listingCategories.find((item) => item.value === form.propertyType)?.label ?? 'a property'}`}
         </Text>
         <Text style={styles.intro}>
           New listings need a registration document and at least five photos or videos. Submissions enter review before publication.
         </Text>
 
         <Section title="1. Property type">
-          <ChoiceRow values={categories} selected={form.propertyType} onSelect={(value) => {
-            const nextType = value;
-            const nextTransaction = ['land', 'commercial'].includes(nextType)
-              && ['stay', 'both'].includes(form.transactionType) ? 'rent' : form.transactionType;
-            setForm((current) => {
-              const next = {
-                ...current,
-                propertyType: nextType,
-                structureType: nextType === 'land' ? 'land_plot' : nextType,
-                bookingMode: ['stay', 'both'].includes(nextTransaction) ? current.bookingMode : 'request',
-                bedrooms: nextType === 'venue' ? '0' : current.bedrooms,
-                beds: nextType === 'venue' ? '0' : current.beds,
-                maxGuests: nextType === 'venue' && current.propertyType !== 'venue' ? '100' : current.maxGuests,
-              };
-              return nextTransaction === current.transactionType
-                ? next
-                : withTransaction(next, nextTransaction);
-            });
-          }} />
+          <ChoiceRow values={categoryChoices} selected={form.propertyType} onSelect={selectCategory} />
           <Text style={styles.label}>Offer</Text>
           <ChoiceRow values={allowedTransactions} selected={form.transactionType} onSelect={transactionChange} />
           {['stay', 'both'].includes(form.transactionType) ? (
@@ -562,6 +646,7 @@ function Field({
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#eef5f1' },
   content: { padding: 16, paddingBottom: 42, gap: 12 },
+  accessCard: { flex: 1, justifyContent: 'center', padding: 24, gap: 14 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1 },
   title: { color: '#102b24', fontSize: 28, lineHeight: 34, fontWeight: '800' },
