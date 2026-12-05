@@ -1,4 +1,5 @@
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+const mobileWebPreviewOrigin = 'http://localhost:8081';
 
 export function isLoopbackDevelopmentOrigin(origin) {
   try {
@@ -11,5 +12,6 @@ export function isLoopbackDevelopmentOrigin(origin) {
 
 export function isAllowedCorsOrigin(origin, configuredOrigins, environment = process.env.NODE_ENV) {
   return configuredOrigins.has(origin)
+    || origin === mobileWebPreviewOrigin
     || (environment !== 'production' && isLoopbackDevelopmentOrigin(origin));
 }

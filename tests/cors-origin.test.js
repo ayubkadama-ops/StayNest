@@ -16,8 +16,8 @@ test('rejects non-loopback, secure, and non-origin URLs', () => {
   assert.equal(isLoopbackDevelopmentOrigin('not a URL'), false);
 });
 
-test('production allows only explicitly configured local preview origins', () => {
-  const allowedOrigins = new Set(['https://staynest-fb9b.onrender.com', 'http://localhost:8081']);
+test('production allows the mobile preview origin but rejects other localhost ports', () => {
+  const allowedOrigins = new Set(['https://staynest-fb9b.onrender.com']);
   assert.equal(isAllowedCorsOrigin('http://localhost:8081', allowedOrigins, 'production'), true);
   assert.equal(isAllowedCorsOrigin('http://localhost:8082', allowedOrigins, 'production'), false);
   assert.equal(isAllowedCorsOrigin('http://127.0.0.1:8081', allowedOrigins, 'production'), false);
