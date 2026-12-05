@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
+import AdminImagePreview from '@/components/AdminImagePreview';
 import { useAuth } from '@/components/AuthProvider';
 import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
@@ -396,13 +397,9 @@ function VerificationsPanel() {
       },
     ]);
   };
-  const openDocument = async (record: AdminIdentityVerification, kind: 'front' | 'back' | 'selfie') => {
-    try {
-      const url = await getAdminIdentityDocumentUrl(record.id, kind);
-      await Linking.openURL(url);
-    } catch (requestError: unknown) {
-      setError(requestError instanceof Error ? requestError.message : 'The private document could not be opened.');
-    }
+  const openDocumentExternally = async (record: AdminIdentityVerification, kind: 'front' | 'back' | 'selfie') => {
+    const url = await getAdminIdentityDocumentUrl(record.id, kind);
+    await Linking.openURL(url);
   };
 
   return (
@@ -424,7 +421,15 @@ function VerificationsPanel() {
           </Text>
           <View style={styles.actionRow}>
             {(['front', 'back', 'selfie'] as const).map((kind) => (
-              <ActionButton key={kind} label={`Open ${kind}`} onPress={() => { void openDocument(record, kind); }} />
+              <AdminImagePreview
+                key={kind}
+                title={`${kind} identity image · ${record.applicantName}`}
+                getImageUrl={() => getAdminIdentityDocumentUrl(record.id, kind)}
+                openOriginal={() => openDocumentExternally(record, kind)}>
+                <View style={styles.actionButton}>
+                  <Text style={styles.actionButtonText}>Review {kind}</Text>
+                </View>
+              </AdminImagePreview>
             ))}
           </View>
           {record.status === 'pending' || record.status === 'needs_resubmission' ? (

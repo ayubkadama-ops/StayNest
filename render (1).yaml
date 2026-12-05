@@ -1,0 +1,59 @@
+# Exported from Render on 2026-12-05T09:04:32Z
+version: "1"
+services:
+- type: web
+  name: Makazi_Go
+  runtime: node
+  repo: https://github.com/ayubkadama-ops/StayNest
+  plan: free
+  envVars:
+  - key: DJANGO_ADMIN_URL
+    sync: false
+  - key: CLOUDINARY_API_SECRET
+    sync: false
+  - key: CLOUDINARY_CLOUD_NAME
+    sync: false
+  - key: CLOUDINARY_ASSETS_ENABLED
+    sync: false
+  - key: CLOUDINARY_API_KEY
+    sync: false
+  - key: GOOGLE_CLIENT_SECRET
+    sync: false
+  - key: GOOGLE_CLIENT_ID
+    sync: false
+  - key: GOOGLE_CALLBACK_URL
+    sync: false
+  - key: MYSQL_HOST
+    sync: false
+  - key: MYSQL_DATABASE
+    sync: false
+  - key: CORS_ORIGINS
+    sync: false
+  - key: APP_ORIGIN
+    sync: false
+  - key: APP_ENCRYPTION_KEY
+    sync: false
+  - key: ADMIN_GATE_USERNAME
+    sync: false
+  - key: ADMIN_GATE_PASSWORD_HASH
+    sync: false
+  - key: TRUST_PROXY
+    sync: false
+  - key: MYSQL_SSL
+    sync: false
+  - key: MYSQL_USER
+    sync: false
+  - key: MYSQL_PASSWORD
+    sync: false
+  - key: MYSQL_PORT
+    sync: false
+  - key: SESSION_SECRET
+    sync: false
+  - key: NODE_ENV
+    sync: false
+  region: oregon
+  buildCommand: npm ci --include=dev && npm run cloudinary:sync-assets && npm run
+    build
+  startCommand: npm run start
+  healthCheckPath: /api/ready
+  autoDeployTrigger: commit

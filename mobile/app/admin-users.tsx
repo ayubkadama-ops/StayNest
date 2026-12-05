@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,11 +16,13 @@ import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import AdminImagePreview from '@/components/AdminImagePreview';
 import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   getAdminUsers,
   assignAdminUserRole,
   removeAdminUserRole,
+  resolveMediaUrl,
   resetAdminUserMfa,
   startAdminImpersonation,
   updateAdminUserStatus,
@@ -365,15 +368,29 @@ function AdminUserCard({
     ? ['tenant', 'property_owner', 'agent', 'agency', 'developer', 'verification_officer', 'administrator']
     : ['tenant', 'property_owner', 'agent'];
   const canManageAccount = founder || !account.roles.includes('administrator');
+  const avatar = resolveMediaUrl(account.avatarUrl, 120);
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
         <Text style={styles.statusLabel}>{account.status}</Text>
         <Text style={styles.recordId}>Account #{account.id}</Text>
       </View>
-      <Text style={styles.cardTitle}>{name || account.email || 'Unnamed account'}</Text>
-      {account.email ? <Text style={styles.bodyText}>{account.email}</Text> : null}
-      {account.phone ? <Text style={styles.bodyText}>{account.phone}</Text> : null}
+      <View style={styles.identityRow}>
+        {avatar ? (
+          <AdminImagePreview title={`${name || 'User'} profile photo`} imageUrl={avatar}>
+            <Image accessibilityLabel={`${name || 'User'} profile photo`} source={{ uri: avatar }} style={styles.avatar} />
+          </AdminImagePreview>
+        ) : (
+          <View style={styles.avatarFallback}>
+            <Text style={styles.avatarText}>{`${account.firstName[0] || ''}${account.lastName[0] || ''}`.toUpperCase() || 'U'}</Text>
+          </View>
+        )}
+        <View style={styles.identityCopy}>
+          <Text style={[styles.cardTitle, styles.identityTitle]}>{name || account.email || 'Unnamed account'}</Text>
+          {account.email ? <Text style={styles.bodyText}>{account.email}</Text> : null}
+          {account.phone ? <Text style={styles.bodyText}>{account.phone}</Text> : null}
+        </View>
+      </View>
       <Text style={styles.bodyText}>
         Roles: {account.roles.length > 0 ? account.roles.join(', ') : 'None assigned'}
       </Text>
@@ -607,6 +624,37 @@ const styles = StyleSheet.create({
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+  },
+  identityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 8,
+  },
+  identityCopy: {
+    flex: 1,
+  },
+  identityTitle: {
+    marginTop: 0,
+  },
+  avatar: {
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: '#e5eee8',
+  },
+  avatarFallback: {
+    width: 58,
+    height: 58,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 29,
+    backgroundColor: '#e5eee8',
+  },
+  avatarText: {
+    color: '#087f5b',
+    fontSize: 18,
+    fontWeight: '800',
   },
   statusLabel: {
     color: '#087f5b',

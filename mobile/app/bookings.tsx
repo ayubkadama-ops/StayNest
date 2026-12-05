@@ -34,6 +34,12 @@ function displayDateRange(booking: AccountBooking): string {
     const time = [booking.startTime, booking.endTime].filter(Boolean).map((value) => value?.slice(0, 5)).join('–');
     return `Venue · ${booking.checkIn || 'Date pending'}${time ? ` · ${time}` : ''}${booking.eventType ? ` · ${booking.eventType}` : ''}`;
   }
+  if (booking.bookingKind === 'rental') {
+    const term = booking.rentalPeriods && booking.rentalPeriod
+      ? `${booking.rentalPeriods} ${booking.rentalPeriod} period${booking.rentalPeriods === 1 ? '' : 's'}`
+      : 'Rental term';
+    return `${term} · ${booking.checkIn || 'Date pending'} to ${booking.checkOut || 'Date pending'}`;
+  }
   if (booking.checkIn && booking.checkOut) return `${booking.checkIn} to ${booking.checkOut}`;
   return 'Stay dates not available';
 }
@@ -164,7 +170,7 @@ export default function BookingsScreen() {
   };
 
   const canManageBooking = (booking: AccountBooking) =>
-    (booking.bookingKind === 'stay' || booking.bookingKind === 'venue')
+    (booking.bookingKind === 'stay' || booking.bookingKind === 'venue' || booking.bookingKind === 'rental')
       && booking.paymentStatus === 'unpaid'
       && ['pending', 'confirmed'].includes(booking.status);
 
@@ -243,8 +249,18 @@ export default function BookingsScreen() {
                       ) : (
                         <Text style={styles.meta}>The exact address is shared after the booking is confirmed.</Text>
                       )}
-                      <Text style={styles.meta}>Guests: {bookingDetail.guests}</Text>
+                      {bookingDetail.bookingKind !== 'rental' ? (
+                        <Text style={styles.meta}>Guests: {bookingDetail.guests}</Text>
+                      ) : null}
                       <Text style={styles.meta}>Payment: {displayStatus(bookingDetail.paymentStatus)}</Text>
+                      {bookingDetail.bookingKind === 'rental' ? (
+                        <>
+                          <Text style={styles.meta}>
+                            Rental rate: {bookingDetail.currency} {bookingDetail.rentalRate?.toLocaleString() || '—'} / {bookingDetail.rentalPeriod || 'period'}
+                          </Text>
+                          <Text style={styles.meta}>This is a quote for agent review; no payment was charged.</Text>
+                        </>
+                      ) : null}
                       {bookingDetail.appointmentAt ? (
                         <Text style={styles.meta}>Requested viewing: {bookingDetail.appointmentAt}</Text>
                       ) : null}

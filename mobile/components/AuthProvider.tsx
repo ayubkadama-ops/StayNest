@@ -9,6 +9,7 @@ import {
 
 import {
   getCurrentUser,
+  getNotificationDeviceStatus,
   signIn as apiSignIn,
   signInAdminGate as apiSignInAdminGate,
   signOut as apiSignOut,
@@ -16,6 +17,10 @@ import {
   type LoginResult,
   type SessionUser,
 } from '@/constants/marketplaceApi';
+import {
+  disablePushNotifications,
+  hasPushProjectConfiguration,
+} from '@/constants/pushNotifications';
 
 type AuthContextValue = {
   user: SessionUser | null;
@@ -82,9 +87,22 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }, []);
 
   const signOut = useCallback(async () => {
+    let pushCleanupError: string | null = null;
+    if (hasPushProjectConfiguration()) {
+      try {
+        const pushStatus = await getNotificationDeviceStatus();
+        if (pushStatus.enabled) await disablePushNotifications();
+      } catch (requestError: unknown) {
+        pushCleanupError = requestError instanceof Error
+          ? requestError.message
+          : 'Push alerts could not be disabled for this device.';
+      }
+    }
     await apiSignOut();
     setUser(null);
-    setError(null);
+    setError(pushCleanupError
+      ? `Signed out, but push alerts may remain enabled on this device: ${pushCleanupError}`
+      : null);
   }, []);
 
   const stopImpersonation = useCallback(async () => {

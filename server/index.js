@@ -15,7 +15,7 @@ import { persistProfileImageUrl } from './profile-media.js';
 import { MySqlSessionStore, ensureSessionTable } from './session-store.js';
 import { decryptSecret, encryptSecret } from './crypto.js';
 import { MAX_IMAGE_UPLOAD_BYTES, readPrivateDocument, storeAgentProfileImage, storeListingImage, storeListingVideo, storePrivateDocument, storeUserProfileImage, validateUpload } from './storage.js';
-import { verifyWebhookSignature, calculateBooking, calculateStayBooking, validateBookingGuestCount, hasAgentPermission, hasRole, isActiveSubAgent, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, loginLockoutForFailureCount, withPublicListingCoordinates, ipMatchesNetwork, isValidIpNetwork } from './rules.js';
+import { verifyWebhookSignature, calculateBooking, calculateRentalBooking, calculateStayBooking, validateBookingGuestCount, hasAgentPermission, hasRole, isActiveSubAgent, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, loginLockoutForFailureCount, withPublicListingCoordinates, ipMatchesNetwork, isValidIpNetwork } from './rules.js';
 import { boundedPage, isValidDate, nonEmptyString, positiveId, registrationDetails } from './validation.js';
 import { geocodeAddress } from './geocoding.js';
 import { notifyUser } from './notifications.js';
@@ -1724,6 +1724,48 @@ app.post('/api/notifications/read', requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.post('/api/notifications/device', requireAuth, async (req, res, next) => {
+  try {
+    const token = typeof req.body.token === 'string' ? req.body.token.trim() : '';
+    const platform = req.body.platform;
+    if (!/^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]{8,230}\]$/.test(token)
+      || (platform !== 'ios' && platform !== 'android')) {
+      return res.status(400).json({ error: 'Choose a valid Expo push token and platform' });
+    }
+    await pool.execute(
+      `INSERT INTO notification_devices (user_id, expo_push_token, platform, enabled)
+       VALUES (?, ?, ?, TRUE)
+       ON DUPLICATE KEY UPDATE user_id=VALUES(user_id), platform=VALUES(platform), enabled=TRUE`,
+      [req.session.user.id, token, platform]
+    );
+    res.status(201).json({ ok: true });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/notifications/device', requireAuth, async (req, res, next) => {
+  try {
+    const [[device]] = await pool.execute(
+      'SELECT 1 enabled FROM notification_devices WHERE user_id=? AND enabled=TRUE LIMIT 1',
+      [req.session.user.id]
+    );
+    res.json({ enabled: Boolean(device) });
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/notifications/device', requireAuth, async (req, res, next) => {
+  try {
+    const token = typeof req.body.token === 'string' ? req.body.token.trim() : '';
+    if (!/^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]{8,230}\]$/.test(token)) {
+      return res.status(400).json({ error: 'Choose a valid Expo push token' });
+    }
+    await pool.execute(
+      'UPDATE notification_devices SET enabled=FALSE WHERE user_id=? AND expo_push_token=?',
+      [req.session.user.id, token]
+    );
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+});
+
 app.get('/api/users/:id/block', requireAuth, async (req, res, next) => {
   try {
     const blockedUserId = positiveId(req.params.id);
@@ -1925,7 +1967,7 @@ app.get('/api/account/bookings', requireAuth, async (req, res, next) => {
     await pool.execute('UPDATE bookings SET status="completed" WHERE guest_user_id=? AND status="confirmed" AND check_out < UTC_DATE()', [req.session.user.id]);
     const [rows] = await pool.execute(
       `SELECT b.id, b.booking_code, b.booking_kind, b.appointment_at, b.check_in, b.check_out,
-        b.start_time, b.end_time, b.event_type,
+        b.rental_period, b.rental_periods, b.rental_rate, b.start_time, b.end_time, b.event_type,
         b.total_amount, b.currency, b.status, b.payment_status, b.created_at, l.id listing_id, l.title, l.slug,
         b.host_user_id agent_id,
         lr.id listing_review_id,lr.status listing_review_status,
@@ -1944,7 +1986,8 @@ app.get('/api/bookings/:id', requireAuth, async (req, res, next) => {
   try {
     const [[booking]] = await pool.query(
       `SELECT b.id, b.booking_code bookingCode, b.booking_kind bookingKind, b.appointment_at appointmentAt,
-        b.check_in checkIn, b.check_out checkOut, b.start_time startTime, b.end_time endTime,
+        b.check_in checkIn, b.check_out checkOut, b.rental_period rentalPeriod,
+        b.rental_periods rentalPeriods, b.rental_rate rentalRate, b.start_time startTime, b.end_time endTime,
         b.event_type eventType, b.guests, b.total_amount totalAmount, b.currency, b.status,
         b.payment_status paymentStatus,
         b.created_at createdAt, l.id listingId, l.title, l.city,
@@ -2727,7 +2770,8 @@ app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'),
   try {
     const [bookings] = await pool.execute(
       `SELECT b.id, b.booking_code bookingCode, b.booking_kind bookingKind, b.appointment_at appointmentAt,
-        b.check_in checkIn, b.check_out checkOut, b.start_time startTime, b.end_time endTime,
+        b.check_in checkIn, b.check_out checkOut, b.rental_period rentalPeriod,
+        b.rental_periods rentalPeriods, b.rental_rate rentalRate, b.start_time startTime, b.end_time endTime,
         b.event_type eventType, b.guests,
         b.total_amount totalAmount, b.currency, b.status, b.created_at createdAt,
         l.id listingId, l.title, l.city, l.address_line1 addressLine1,
@@ -3844,7 +3888,7 @@ app.get('/api/admin/users', requireAuth, requireAdminAccess('users'), async (req
     if (status) { where.push('u.status=?'); params.push(status); }
     const [users] = await pool.query(`
       SELECT u.id, u.email, u.phone, u.status, u.mfa_enabled, u.email_verified_at, u.last_login_at, u.created_at,
-             p.first_name, p.last_name,
+             p.first_name, p.last_name, p.avatar_url,
              (SELECT COALESCE(GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', '), '')
               FROM user_roles ur
               JOIN roles r ON r.id=ur.role_id
@@ -3958,6 +4002,10 @@ app.get('/api/admin/listings', requireAuth, requireAdminAccess('listings'), asyn
     const sort = sortMap[String(req.query.sort)] || 'l.updated_at DESC';
     const [listings] = await pool.query(`
       SELECT l.id, l.title, l.city, l.status, l.currency, l.nightly_price, l.monthly_price,
+             (SELECT lm.public_url FROM listing_media lm
+              WHERE lm.listing_id=l.id
+              ORDER BY lm.is_cover DESC, lm.sort_order ASC, lm.id ASC
+              LIMIT 1) cover_url,
              l.created_at, l.updated_at, u.id owner_id, COALESCE(p.display_name, CONCAT(p.first_name, ' ', p.last_name), u.email) owner_name
       FROM listings l
       JOIN users u ON u.id=l.owner_user_id
@@ -4984,10 +5032,12 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
   try {
     if (!(await isFeatureEnabled('bookings'))) return res.status(503).json({ error: 'Booking requests are temporarily paused' });
     let { listingId, checkIn, checkOut, guests = 1, bookingKind = 'stay', appointmentAt = null,
-      startTime = null, endTime = null, eventType = null, addons = [] } = req.body;
+      startTime = null, endTime = null, eventType = null, addons = [],
+      startDate = null, rentalPeriod = null, rentalPeriods = null } = req.body;
     const validListingId = positiveId(listingId);
     const idempotencyKey = req.get('idempotency-key')?.trim();
     const isViewing = bookingKind === 'viewing';
+    const isRental = bookingKind === 'rental';
     let normalizedAppointment = null;
     if (isViewing) {
       if (typeof appointmentAt !== 'string'
@@ -5011,13 +5061,20 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
       startTime = typeof startTime === 'string' ? startTime : '';
       endTime = typeof endTime === 'string' ? endTime : '';
     }
-    if (!validListingId || !['stay', 'viewing', 'venue'].includes(bookingKind)
-      || (!isViewing && (!isValidDate(checkIn) || !isValidDate(checkOut)
+    if (isRental) {
+      if (!isValidDate(startDate) || (rentalPeriod !== 'monthly' && rentalPeriod !== 'yearly')) {
+        return res.status(400).json({ error: 'Choose a valid rental start date and monthly or yearly rate' });
+      }
+      checkIn = startDate;
+      guests = 1;
+    }
+    if (!validListingId || !['stay', 'viewing', 'venue', 'rental'].includes(bookingKind)
+      || (!isViewing && !isRental && (!isValidDate(checkIn) || !isValidDate(checkOut)
         || !Number.isSafeInteger(Number(guests)) || Number(guests) < 1 || Number(guests) > 100))) {
       return res.status(400).json({ error: 'Invalid listing, dates, or guest count' });
     }
     if (!isViewing && checkIn < new Date().toISOString().slice(0, 10)) {
-      return res.status(400).json({ error: 'Check-in must be today or a future date' });
+      return res.status(400).json({ error: isRental ? 'Rental start date must be today or later' : 'Check-in must be today or a future date' });
     }
     if (idempotencyKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) return res.status(400).json({ error: 'Invalid idempotency key' });
     await connection.beginTransaction();
@@ -5030,7 +5087,7 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
     }
     const [listingRows] = await connection.execute(
       `SELECT l.id,l.owner_user_id,l.agent_user_id,l.managing_agent_id,l.title,l.currency,l.transaction_type,
-              l.nightly_price,l.cleaning_fee,l.min_stay_nights,l.max_guests,pt.name propertyType,
+              l.nightly_price,l.monthly_price,l.yearly_price,l.cleaning_fee,l.min_stay_nights,l.max_guests,pt.name propertyType,
               l.seated_capacity,l.standing_capacity,l.venue_rules,l.venue_pricing,l.venue_availability
        FROM listings l JOIN property_types pt ON pt.id=l.property_type_id
        WHERE l.id=? AND l.status="published" FOR UPDATE`,
@@ -5041,11 +5098,15 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
       await connection.rollback();
       return res.status(404).json({ error: 'Listing not found' });
     }
-    if (!isViewing && bookingKind !== 'venue' && !['stay', 'both'].includes(listing.transaction_type)) {
+    if (isRental && !['rent', 'both'].includes(listing.transaction_type)) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'Only long-term rental listings accept rental requests' });
+    }
+    if (!isViewing && !isRental && bookingKind !== 'venue' && !['stay', 'both'].includes(listing.transaction_type)) {
       await connection.rollback();
       return res.status(400).json({ error: 'Only short-stay listings accept booking requests. Contact the agent about this property instead.' });
     }
-    if (!isViewing) {
+    if (!isViewing && !isRental) {
       const guestValidation = validateBookingGuestCount(guests, listing.max_guests);
       if (guestValidation.error) {
         await connection.rollback();
@@ -5054,7 +5115,32 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
       guests = guestValidation.guestCount;
     }
     let booking;
-    if (bookingKind === 'venue') {
+    if (isRental) {
+      try {
+        booking = calculateRentalBooking({
+          startDate,
+          period: rentalPeriod,
+          periodCount: rentalPeriods,
+          monthlyPrice: listing.monthly_price,
+          yearlyPrice: listing.yearly_price
+        });
+        checkOut = booking.checkOut;
+      } catch (error) {
+        await connection.rollback();
+        return res.status(400).json({ error: error.message });
+      }
+      const [overlaps] = await connection.execute(
+        `SELECT id FROM bookings
+         WHERE listing_id=? AND booking_kind IN ("stay","rental")
+         AND status IN ("pending","payment_pending","confirmed")
+         AND check_in < ? AND check_out > ? FOR UPDATE`,
+        [validListingId, checkOut, checkIn]
+      );
+      if (overlaps.length) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Those rental dates are no longer available' });
+      }
+    } else if (bookingKind === 'venue') {
       if (listing.propertyType !== 'venue') {
         await connection.rollback();
         return res.status(400).json({ error: 'Venue booking requests require a venue listing' });
@@ -5096,7 +5182,7 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
     } else if (isViewing) {
       booking = { nights: 1, subtotal: 0, total: 0 };
     } else {
-      const [overlaps] = await connection.execute('SELECT id FROM bookings WHERE listing_id=? AND booking_kind="stay" AND status IN ("pending","payment_pending","confirmed") AND check_in < ? AND check_out > ? FOR UPDATE', [listingId, checkOut, checkIn]);
+      const [overlaps] = await connection.execute('SELECT id FROM bookings WHERE listing_id=? AND booking_kind IN ("stay","rental") AND status IN ("pending","payment_pending","confirmed") AND check_in < ? AND check_out > ? FOR UPDATE', [validListingId, checkOut, checkIn]);
       if (overlaps.length) {
         await connection.rollback();
         return res.status(409).json({ error: 'Those dates are no longer available' });
@@ -5116,14 +5202,16 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
       : 0;
     const [result] = await connection.execute(
       `INSERT INTO bookings
-       (booking_code,listing_id,guest_user_id,host_user_id,booking_kind,appointment_at,check_in,check_out,guests,currency,
-        nightly_rate,nights,subtotal,cleaning_fee,total_amount,start_time,end_time,event_type,venue_addons,venue_buffer_minutes,status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "pending")`,
+       (booking_code,listing_id,guest_user_id,host_user_id,booking_kind,appointment_at,check_in,check_out,
+        rental_period,rental_periods,rental_rate,guests,currency,nightly_rate,nights,subtotal,cleaning_fee,
+        total_amount,start_time,end_time,event_type,venue_addons,venue_buffer_minutes,status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "pending")`,
       [
         bookingCode, validListingId, req.session.user.id, bookingHost, bookingKind, normalizedAppointment,
-        checkIn, checkOut, guests, listing.currency, isViewing ? 0 : listing.nightly_price || 0,
-        booking.nights || 1, subtotal, isViewing ? 0 : listing.cleaning_fee || 0, total,
+        checkIn, checkOut, isRental ? rentalPeriod : null, isRental ? booking.rentalPeriods : null,
+        isRental ? booking.rentalRate : null, guests, listing.currency,
+        isViewing || isRental ? 0 : listing.nightly_price || 0,
+        booking.nights || 1, subtotal, isViewing || isRental ? 0 : listing.cleaning_fee || 0, total,
         bookingKind === 'venue' ? startTime : null,
         bookingKind === 'venue' ? endTime : null,
         bookingKind === 'venue' ? String(eventType || '').slice(0, 80) || null : null,
@@ -5131,7 +5219,7 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
         venueBuffer
       ]
     );
-    if (!isViewing) {
+    if (!isViewing && !isRental) {
       for (let date = new Date(`${checkIn}T00:00:00Z`); date < new Date(`${checkOut}T00:00:00Z`); date.setUTCDate(date.getUTCDate() + 1)) {
         await connection.execute('INSERT INTO booking_date_locks (listing_id, stay_date, booking_id, expires_at) VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 15 MINUTE))', [validListingId, date.toISOString().slice(0, 10), result.insertId]);
       }
@@ -5141,6 +5229,9 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
     await connection.commit();
     await audit(req, 'booking_created', 'booking', result.insertId, { listingId: validListingId });
     const venueSchedule = [checkIn, startTime && endTime ? `${startTime}-${endTime}` : null, eventType].filter(Boolean).join(' · ');
+    const rentalSchedule = isRental
+      ? `${booking.rentalPeriods} ${booking.rentalPeriod} period${booking.rentalPeriods === 1 ? '' : 's'} · ${listing.currency || 'TZS'} ${total.toLocaleString()}`
+      : null;
     const bookingRecipients = [...new Set([
       listing.owner_user_id,
       listing.agent_user_id,
@@ -5149,9 +5240,11 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
     for (const recipientId of bookingRecipients) {
       void notifyUser(recipientId, {
         type: 'booking_request',
-        title: isViewing ? 'New viewing request' : bookingKind === 'venue' ? 'New venue booking request' : 'New stay request',
+        title: isViewing ? 'New viewing request' : isRental ? 'New rental request' : bookingKind === 'venue' ? 'New venue booking request' : 'New stay request',
         body: isViewing
           ? `Viewing requested for ${listing.title || 'your listing'} at ${normalizedAppointment} UTC.`
+          : isRental
+            ? `Long-term rental requested for ${listing.title || 'your listing'} · ${rentalSchedule} · ${checkIn} to ${checkOut}.`
           : bookingKind === 'venue'
             ? `Venue request for ${listing.title || 'your listing'} · ${venueSchedule}.`
             : `Stay requested for ${listing.title || 'your listing'} from ${checkIn} to ${checkOut}.`,
@@ -5160,9 +5253,11 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
     }
     void notifyUser(req.session.user.id, {
       type: 'booking_created',
-      title: isViewing ? 'Viewing request sent' : bookingKind === 'venue' ? 'Venue request sent' : 'Stay request sent',
+      title: isViewing ? 'Viewing request sent' : isRental ? 'Rental request sent' : bookingKind === 'venue' ? 'Venue request sent' : 'Stay request sent',
       body: isViewing
         ? `${listing.title || 'Your selected property'} · viewing requested for ${normalizedAppointment} UTC.`
+        : isRental
+          ? `${listing.title || 'Your selected home'} · ${rentalSchedule} · awaiting agent review.`
         : bookingKind === 'venue'
           ? `${listing.title || 'Your selected venue'} · ${venueSchedule} · awaiting agent review.`
           : `${listing.title || 'Your selected home'} · awaiting agent review.`,

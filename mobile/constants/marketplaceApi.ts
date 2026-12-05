@@ -290,19 +290,30 @@ export type BookingRequestInput =
     eventType: string;
     addons: string[];
     idempotencyKey: string;
+  }
+  | {
+    listingId: number;
+    bookingKind: 'rental';
+    startDate: string;
+    rentalPeriod: 'monthly' | 'yearly';
+    rentalPeriods: number;
+    idempotencyKey: string;
   };
 
 export type BookingRequestReceipt = {
   bookingId: number;
   bookingCode: string;
   amount: number;
-  bookingKind: 'stay' | 'viewing' | 'venue';
+  bookingKind: 'stay' | 'viewing' | 'venue' | 'rental';
 };
 
 export type AccountBooking = {
   id: number;
   bookingCode: string;
-  bookingKind: 'stay' | 'viewing' | 'venue';
+  bookingKind: 'stay' | 'viewing' | 'venue' | 'rental';
+  rentalPeriod: 'monthly' | 'yearly' | null;
+  rentalPeriods: number | null;
+  rentalRate: number | null;
   appointmentAt: string | null;
   checkIn: string | null;
   checkOut: string | null;
@@ -324,7 +335,10 @@ export type AccountBooking = {
 export type BookingDetail = {
   id: number;
   bookingCode: string;
-  bookingKind: 'stay' | 'viewing' | 'venue';
+  bookingKind: 'stay' | 'viewing' | 'venue' | 'rental';
+  rentalPeriod: 'monthly' | 'yearly' | null;
+  rentalPeriods: number | null;
+  rentalRate: number | null;
   appointmentAt: string | null;
   checkIn: string | null;
   checkOut: string | null;
@@ -530,6 +544,9 @@ export type AgentBooking = {
   startTime: string | null;
   endTime: string | null;
   eventType: string | null;
+  rentalPeriod: 'monthly' | 'yearly' | null;
+  rentalPeriods: number | null;
+  rentalRate: number | null;
   guests: number | null;
   totalAmount: number | null;
   currency: string | null;
@@ -567,6 +584,7 @@ export type AdminListing = {
   id: number;
   title: string;
   city: string | null;
+  coverUrl: string | null;
   status: AdminListingStatus;
   currency: string | null;
   nightlyPrice: number | null;
@@ -617,6 +635,7 @@ export type AdminUser = {
   id: number;
   firstName: string;
   lastName: string;
+  avatarUrl: string | null;
   email: string | null;
   phone: string | null;
   status: AdminUserStatus;
@@ -642,7 +661,6 @@ export type AdminUserActivity = {
 export type AdminUserDetail = AdminUser & {
   username: string | null;
   displayName: string | null;
-  avatarUrl: string | null;
   bio: string | null;
   preferredLanguage: string | null;
   preferredCurrency: string | null;
@@ -1258,6 +1276,10 @@ function parseAgentBooking(value: unknown): AgentBooking {
   const title = nullableString(value.title, 'booking property title');
   const status = nullableString(value.status, 'booking status');
   const paymentStatus = nullableString(value.payment_status, 'booking payment status');
+  const rentalPeriod = nullableString(value.rentalPeriod, 'rental period');
+  if (rentalPeriod !== null && rentalPeriod !== 'monthly' && rentalPeriod !== 'yearly') {
+    throw new Error('The server returned an invalid rental period.');
+  }
   if (!title || !status) {
     throw new Error('The server returned a booking without a property title or status.');
   }
@@ -1266,6 +1288,9 @@ function parseAgentBooking(value: unknown): AgentBooking {
     id: requiredId(value.id),
     bookingCode: nullableString(value.bookingCode, 'booking code'),
     bookingKind: nullableString(value.bookingKind, 'booking kind'),
+    rentalPeriod,
+    rentalPeriods: nullableNumber(value.rentalPeriods, 'rental period count'),
+    rentalRate: nullableNumber(value.rentalRate, 'rental rate'),
     appointmentAt: nullableString(value.appointmentAt, 'appointment time'),
     checkIn: nullableString(value.checkIn, 'check-in date'),
     checkOut: nullableString(value.checkOut, 'check-out date'),
@@ -1774,6 +1799,48 @@ export async function markSystemNotificationsRead(): Promise<void> {
   const payload = await postJson('/api/notifications/read', {}, true);
   if (!isRecord(payload) || payload.ok !== true) {
     throw new Error('The server did not confirm the notifications were marked as read.');
+  }
+}
+
+export async function registerNotificationDevice(
+  token: string,
+  platform: 'ios' | 'android',
+): Promise<void> {
+  if (!/^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]{8,230}\]$/.test(token)) {
+    throw new Error('The device returned an invalid push token.');
+  }
+  const payload = await postJson('/api/notifications/device', { token, platform }, true);
+  if (!isRecord(payload) || payload.ok !== true) {
+    throw new Error('The server did not confirm push notifications were enabled.');
+  }
+}
+
+export async function getNotificationDeviceStatus(): Promise<{ enabled: boolean }> {
+  const payload = await getJson('/api/notifications/device');
+  if (!isRecord(payload) || typeof payload.enabled !== 'boolean') {
+    throw new Error('The server returned an invalid push notification status.');
+  }
+  return { enabled: payload.enabled };
+}
+
+export async function unregisterNotificationDevice(token: string): Promise<void> {
+  if (!/^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]{8,230}\]$/.test(token)) {
+    throw new Error('The device returned an invalid push token.');
+  }
+  const response = await fetch(apiUrl('/api/notifications/device'), {
+    method: 'DELETE',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-CSRF-Token': await getCsrfToken(),
+    },
+    credentials: 'include',
+    body: JSON.stringify({ token }),
+  });
+  const payload = await responseJson(response);
+  if (!response.ok) throw responseError(payload, response.status);
+  if (!isRecord(payload) || payload.ok !== true) {
+    throw new Error('The server did not confirm push notifications were disabled.');
   }
 }
 
@@ -2514,6 +2581,7 @@ export async function getAdminListings(
       id: requiredId(value.id),
       title: nullableString(value.title, 'title') || 'Untitled listing',
       city: nullableString(value.city, 'city'),
+      coverUrl: nullableString(value.cover_url, 'listing cover image'),
       status: listingStatus,
       currency: nullableString(value.currency, 'currency'),
       nightlyPrice: nullableNumber(value.nightly_price, 'nightly price'),
@@ -2648,6 +2716,7 @@ export async function getAdminUsers(
       id: requiredId(value.id),
       firstName: nullableString(value.first_name, 'first name') ?? '',
       lastName: nullableString(value.last_name, 'last name') ?? '',
+      avatarUrl: nullableString(value.avatar_url, 'account profile photo'),
       email: nullableString(value.email, 'email address'),
       phone: nullableString(value.phone, 'phone number'),
       status: userStatus,
@@ -3775,6 +3844,27 @@ export async function createBookingRequest(input: BookingRequestInput): Promise<
       checkOut: input.checkOut,
       guests: input.guests,
     };
+  } else if (input.bookingKind === 'rental') {
+    const date = new Date(`${input.startDate}T00:00:00Z`);
+    const maximumPeriods = input.rentalPeriod === 'monthly' ? 120 : 20;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startDate)
+      || !Number.isFinite(date.getTime())
+      || date.toISOString().slice(0, 10) !== input.startDate
+      || input.startDate < new Date().toISOString().slice(0, 10)) {
+      throw new Error('Choose a valid rental start date today or later.');
+    }
+    if (!Number.isSafeInteger(input.rentalPeriods)
+      || input.rentalPeriods < 1
+      || input.rentalPeriods > maximumPeriods) {
+      throw new Error(`Choose between 1 and ${maximumPeriods} ${input.rentalPeriod} rental periods.`);
+    }
+    body = {
+      listingId: input.listingId,
+      bookingKind: input.bookingKind,
+      startDate: input.startDate,
+      rentalPeriod: input.rentalPeriod,
+      rentalPeriods: input.rentalPeriods,
+    };
   } else if (input.bookingKind === 'venue') {
     const date = new Date(`${input.date}T00:00:00Z`);
     const isCalendarDate = /^\d{4}-\d{2}-\d{2}$/.test(input.date)
@@ -3849,13 +3939,20 @@ export async function getAccountBookings(): Promise<AccountBooking[]> {
     const bookingCode = nullableString(value.booking_code, 'booking code');
     const totalAmount = nullableNumber(value.total_amount, 'booking total');
     if (!title || !currency || !status || !paymentStatus || !bookingCode || totalAmount === null
-      || (bookingKind !== 'stay' && bookingKind !== 'viewing' && bookingKind !== 'venue')) {
+      || (bookingKind !== 'stay' && bookingKind !== 'viewing' && bookingKind !== 'venue' && bookingKind !== 'rental')) {
       throw new Error('The server returned incomplete booking history details.');
+    }
+    const rentalPeriodValue = nullableString(value.rental_period, 'rental period');
+    if (rentalPeriodValue !== null && rentalPeriodValue !== 'monthly' && rentalPeriodValue !== 'yearly') {
+      throw new Error('The server returned an invalid rental period.');
     }
     return {
       id: requiredId(value.id),
       bookingCode,
       bookingKind,
+      rentalPeriod: rentalPeriodValue,
+      rentalPeriods: nullableNumber(value.rental_periods, 'rental period count'),
+      rentalRate: nullableNumber(value.rental_rate, 'rental rate'),
       appointmentAt: nullableString(value.appointment_at, 'appointment time'),
       checkIn: nullableString(value.check_in, 'check-in date'),
       checkOut: nullableString(value.check_out, 'check-out date'),
@@ -3892,13 +3989,20 @@ export async function getBookingDetails(id: number): Promise<BookingDetail> {
   const guests = nullableNumber(value.guests, 'booking guest count');
   const totalAmount = nullableNumber(value.totalAmount, 'booking total');
   if (!title || !bookingCode || !currency || !status || !paymentStatus || guests === null || totalAmount === null
-    || (bookingKind !== 'stay' && bookingKind !== 'viewing' && bookingKind !== 'venue')) {
+    || (bookingKind !== 'stay' && bookingKind !== 'viewing' && bookingKind !== 'venue' && bookingKind !== 'rental')) {
     throw new Error('The server returned incomplete booking details.');
+  }
+  const rentalPeriodValue = nullableString(value.rentalPeriod, 'rental period');
+  if (rentalPeriodValue !== null && rentalPeriodValue !== 'monthly' && rentalPeriodValue !== 'yearly') {
+    throw new Error('The server returned an invalid rental period.');
   }
   return {
     id: requiredId(value.id),
     bookingCode,
     bookingKind,
+    rentalPeriod: rentalPeriodValue,
+    rentalPeriods: nullableNumber(value.rentalPeriods, 'rental period count'),
+    rentalRate: nullableNumber(value.rentalRate, 'rental rate'),
     appointmentAt: nullableString(value.appointmentAt, 'appointment time'),
     checkIn: nullableString(value.checkIn, 'check-in date'),
     checkOut: nullableString(value.checkOut, 'check-out date'),

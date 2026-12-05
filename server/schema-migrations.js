@@ -36,7 +36,9 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'listing-category-details-repair-migration.sql',
   'listing-duplicate-triage-migration.sql',
   'monetization-plans-migration.sql',
-  'reputation-reviews-migration.sql'
+  'reputation-reviews-migration.sql',
+  'long-term-rental-migration.sql',
+  'push-notification-devices-migration.sql'
 ]);
 
 async function columnExists(pool, tableName, columnName) {

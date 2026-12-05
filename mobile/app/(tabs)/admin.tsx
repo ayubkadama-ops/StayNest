@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,11 +16,13 @@ import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import AdminImagePreview from '@/components/AdminImagePreview';
 import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   getAdminOverview,
   getAdminListings,
   moderateListing,
+  resolveMediaUrl,
   type AdminOverview,
   type AdminOverviewStats,
   type AdminListing,
@@ -404,6 +407,7 @@ function AdminListingCard({
 }) {
   const price = listing.nightlyPrice ?? listing.monthlyPrice;
   const period = listing.nightlyPrice !== null ? 'night' : 'month';
+  const cover = resolveMediaUrl(listing.coverUrl, 1200);
 
   return (
     <View style={styles.card}>
@@ -411,6 +415,11 @@ function AdminListingCard({
         <Text style={styles.statusLabel}>{listing.status.replace('_', ' ')}</Text>
         <Text style={styles.recordId}>#{listing.id}</Text>
       </View>
+      {cover ? (
+        <AdminImagePreview title={`${listing.title} listing photo`} imageUrl={cover}>
+          <Image accessibilityLabel={`${listing.title} listing photo`} source={{ uri: cover }} style={styles.coverImage} />
+        </AdminImagePreview>
+      ) : null}
       <Text style={styles.cardTitle}>{listing.title}</Text>
       <Text style={styles.bodyText}>{listing.city || 'Location not listed'}</Text>
       <Text style={styles.bodyText}>Submitted by {listing.ownerName}</Text>
@@ -695,6 +704,13 @@ const styles = StyleSheet.create({
     fontSize: 17,
     lineHeight: 22,
     fontWeight: '800',
+  },
+  coverImage: {
+    width: '100%',
+    height: 190,
+    marginTop: 12,
+    borderRadius: 12,
+    backgroundColor: '#e5eee8',
   },
   price: {
     marginTop: 7,

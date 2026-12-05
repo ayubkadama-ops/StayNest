@@ -3,6 +3,7 @@ const appConfig = require('./app.json').expo;
 const appVariants = new Set(['development', 'preview', 'production']);
 const iosBundleIdPattern = /^(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z0-9][A-Za-z0-9-]*$/;
 const androidPackagePattern = /^(?:[A-Za-z][A-Za-z0-9_]*\.)+[A-Za-z][A-Za-z0-9_]*$/;
+const easProjectIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const defaultApiOrigin = 'https://staynest-fb9b.onrender.com';
 
 function isLocalHostname(hostname) {
@@ -79,6 +80,10 @@ module.exports = ({ config }) => {
     variant,
     `com.makazigo.mobile.${variant}`,
   );
+  const easProjectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID?.trim();
+  if (easProjectId && !easProjectIdPattern.test(easProjectId)) {
+    throw new Error('EXPO_PUBLIC_EAS_PROJECT_ID must be the UUID of the linked EAS project.');
+  }
 
   return {
     ...config,
@@ -96,6 +101,9 @@ module.exports = ({ config }) => {
       ...config.extra,
       appVariant: variant,
       ...(apiOrigin ? { apiOrigin } : {}),
+      ...(easProjectId
+        ? { eas: { ...config.extra?.eas, projectId: easProjectId } }
+        : {}),
     },
   };
 };

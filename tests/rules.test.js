@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
-import { approximateListingCoordinates, calculateBooking, calculateStayBooking, canRespondToListingBooking, datesOverlap, hasAgentPermission, hasRole, ipMatchesNetwork, isActiveSubAgent, isListingAvailable, isValidIpNetwork, loginLockoutForFailureCount, resolvePropertyType, validateBookingGuestCount, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, verifyWebhookSignature, withPublicListingCoordinates } from '../server/rules.js';
+import { approximateListingCoordinates, calculateBooking, calculateRentalBooking, calculateStayBooking, canRespondToListingBooking, datesOverlap, hasAgentPermission, hasRole, ipMatchesNetwork, isActiveSubAgent, isListingAvailable, isValidIpNetwork, loginLockoutForFailureCount, resolvePropertyType, validateBookingGuestCount, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, verifyWebhookSignature, withPublicListingCoordinates } from '../server/rules.js';
 import { hasFileSignature, isLocalPublicMediaAllowed, MAX_IMAGE_UPLOAD_BYTES, optimizeImageBuffer, validateUpload } from '../server/storage.js';
 import { cloudinaryAssetPublicId, cloudinaryAssetUrl } from '../server/cloudinary.js';
 import { boundedPage, isValidDate, positiveId, registrationDetails } from '../server/validation.js';
@@ -91,6 +91,48 @@ test('date overlap detects intersecting stays but permits checkout/check-in boun
 test('booking calculation applies nights, cleaning fee, and minimum stay', () => {
   assert.deepEqual(calculateBooking({ nightlyPrice: 80, cleaningFee: 20, checkIn: '2026-10-10', checkOut: '2026-10-13', minimumNights: 2 }), { nights: 3, subtotal: 240, total: 260 });
   assert.throws(() => calculateBooking({ nightlyPrice: 80, checkIn: '2026-10-10', checkOut: '2026-10-11', minimumNights: 2 }));
+});
+
+test('rental booking quotes monthly and yearly terms with calendar-safe end dates', () => {
+  assert.deepEqual(calculateRentalBooking({
+    startDate: '2026-01-31',
+    period: 'monthly',
+    periodCount: 2,
+    monthlyPrice: 900000,
+  }), {
+    checkOut: '2026-03-31',
+    days: 59,
+    rentalPeriod: 'monthly',
+    rentalPeriods: 2,
+    rentalRate: 900000,
+    nights: 59,
+    subtotal: 1800000,
+    total: 1800000,
+  });
+  assert.equal(calculateRentalBooking({
+    startDate: '2024-02-29',
+    period: 'yearly',
+    periodCount: 1,
+    yearlyPrice: 10000000,
+  }).checkOut, '2025-02-28');
+  assert.throws(() => calculateRentalBooking({
+    startDate: '2026-01-01',
+    period: 'monthly',
+    periodCount: 121,
+    monthlyPrice: 900000,
+  }), /between 1 and 120/);
+  assert.throws(() => calculateRentalBooking({
+    startDate: '2026-01-01',
+    period: 'yearly',
+    periodCount: 1,
+    monthlyPrice: 900000,
+  }), /does not have a valid yearly rental price/);
+  assert.throws(() => calculateRentalBooking({
+    startDate: '2026-01-01',
+    period: 'monthly',
+    periodCount: '2',
+    monthlyPrice: 900000,
+  }), /between 1 and 120/);
 });
 
 test('booking guest count cannot exceed the published listing capacity', () => {

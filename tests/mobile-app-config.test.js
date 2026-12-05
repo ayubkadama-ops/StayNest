@@ -8,6 +8,7 @@ const baseConfig = require('../mobile/app.json').expo;
 const environmentKeys = [
   'APP_VARIANT',
   'EXPO_PUBLIC_API_URL',
+  'EXPO_PUBLIC_EAS_PROJECT_ID',
   'IOS_BUNDLE_IDENTIFIER',
   'ANDROID_PACKAGE',
 ];
@@ -63,6 +64,13 @@ test('production app config requires HTTPS and owner-supplied native identifiers
   assert.equal(config.android.package, 'org.example.makazigo');
   assert.equal(config.scheme, 'makazigo');
   assert.equal(config.extra.appVariant, 'production');
+});
+
+test('push config embeds a valid EAS project ID when provided', () => {
+  const projectId = '123e4567-e89b-42d3-a456-426614174000';
+  const config = loadConfig({ EXPO_PUBLIC_EAS_PROJECT_ID: projectId });
+  assert.equal(config.extra.eas.projectId, projectId);
+  assert.throws(() => loadConfig({ EXPO_PUBLIC_EAS_PROJECT_ID: 'not-a-project-id' }), /must be the UUID/);
 });
 
 test('release app config requires HTTPS and owner-supplied native identifiers', () => {

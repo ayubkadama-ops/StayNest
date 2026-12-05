@@ -456,6 +456,8 @@ function AgentBookingCard({
   ].filter(Boolean).join(' · ');
   const dates = booking.bookingKind === 'venue'
     ? `Venue · ${venueSchedule || 'Schedule not provided'}`
+    : booking.bookingKind === 'rental'
+      ? `Rental · ${booking.rentalPeriods ?? '—'} ${booking.rentalPeriod || 'period'}${booking.rentalPeriods === 1 ? '' : 's'} · ${booking.checkIn ? formatDate(booking.checkIn) : 'Start date pending'} to ${booking.checkOut ? formatDate(booking.checkOut) : 'End date pending'}`
     : booking.appointmentAt
     ? `Viewing · ${formatDate(booking.appointmentAt)}`
     : booking.checkIn && booking.checkOut
@@ -473,9 +475,14 @@ function AgentBookingCard({
       <View style={styles.bookingDetails}>
         {booking.bookingCode ? <Text style={styles.itemMeta}>Request {booking.bookingCode}</Text> : null}
         {booking.eventType ? <Text style={styles.itemMeta}>Event: {booking.eventType}</Text> : null}
-        {booking.guests !== null ? (
+        {booking.guests !== null && booking.bookingKind !== 'rental' ? (
           <Text style={styles.itemMeta}>
             {booking.guests} {booking.bookingKind === 'venue' ? 'attendees' : 'guests'}
+          </Text>
+        ) : null}
+        {booking.bookingKind === 'rental' && booking.rentalRate !== null ? (
+          <Text style={styles.itemMeta}>
+            Quoted rate: {booking.currency || 'TZS'} {booking.rentalRate.toLocaleString()} / {booking.rentalPeriod || 'period'}
           </Text>
         ) : null}
         {booking.totalAmount !== null ? (

@@ -321,6 +321,51 @@ export function calculateBooking({ nightlyPrice, cleaningFee = 0, checkIn, check
   return { nights, subtotal, total: subtotal + Number(cleaningFee) };
 }
 
+export function calculateRentalBooking({ startDate, period, periodCount, monthlyPrice, yearlyPrice }) {
+  const start = new Date(`${startDate}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(startDate || ''))
+    || !Number.isFinite(start.getTime())
+    || start.toISOString().slice(0, 10) !== startDate) {
+    throw new Error('Choose a valid rental start date');
+  }
+  if (period !== 'monthly' && period !== 'yearly') {
+    throw new Error('Choose a monthly or yearly rental rate');
+  }
+  const count = periodCount;
+  const maximumPeriods = period === 'monthly' ? 120 : 20;
+  if (!Number.isSafeInteger(count) || count < 1 || count > maximumPeriods) {
+    throw new Error(`Choose between 1 and ${maximumPeriods} ${period} rental periods`);
+  }
+  const rate = Number(period === 'monthly' ? monthlyPrice : yearlyPrice);
+  const total = rate * count;
+  if (!Number.isFinite(rate) || rate <= 0 || !Number.isFinite(total) || total <= 0) {
+    throw new Error(`This listing does not have a valid ${period} rental price`);
+  }
+
+  const monthIndex = start.getUTCFullYear() * 12 + start.getUTCMonth()
+    + (period === 'monthly' ? count : count * 12);
+  const endYear = Math.floor(monthIndex / 12);
+  const endMonth = monthIndex % 12;
+  const endDay = Math.min(
+    start.getUTCDate(),
+    new Date(Date.UTC(endYear, endMonth + 1, 0)).getUTCDate(),
+  );
+  const checkOut = new Date(Date.UTC(endYear, endMonth, endDay)).toISOString().slice(0, 10);
+  const days = Math.round((Date.parse(`${checkOut}T00:00:00Z`) - start.getTime()) / 86400000);
+  if (!Number.isSafeInteger(days) || days < 1) throw new Error('The rental period is invalid');
+
+  return {
+    checkOut,
+    days,
+    rentalPeriod: period,
+    rentalPeriods: count,
+    rentalRate: rate,
+    nights: days,
+    subtotal: total,
+    total,
+  };
+}
+
 export function validateBookingGuestCount(guests, maximumGuests = 100) {
   const guestCount = Number(guests);
   const capacity = Number(maximumGuests);

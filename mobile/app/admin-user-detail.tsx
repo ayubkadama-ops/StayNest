@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import AdminImagePreview from '@/components/AdminImagePreview';
 import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   getAdminUserDetail,
@@ -209,7 +210,9 @@ export default function AdminUserDetailScreen() {
         <AdminWorkspaceHeader />
         <View style={styles.profileHeader}>
           {avatar ? (
-            <Image accessibilityLabel={`${fullName || 'User'} profile photo`} source={{ uri: avatar }} style={styles.avatar} />
+            <AdminImagePreview title={`${fullName || 'User'} profile photo`} imageUrl={avatar}>
+              <Image accessibilityLabel={`${fullName || 'User'} profile photo`} source={{ uri: avatar }} style={styles.avatar} />
+            </AdminImagePreview>
           ) : (
             <View style={styles.avatarFallback}>
               <Text style={styles.avatarText}>{`${account.firstName[0] || ''}${account.lastName[0] || ''}`.toUpperCase() || 'U'}</Text>

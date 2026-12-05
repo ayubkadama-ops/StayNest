@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,9 +15,14 @@ import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import {
   getSystemNotifications,
+  getNotificationDeviceStatus,
   markSystemNotificationsRead,
   type SystemNotification,
 } from '@/constants/marketplaceApi';
+import {
+  disablePushNotifications,
+  enablePushNotifications,
+} from '@/constants/pushNotifications';
 
 function notificationData(value: unknown): Record<string, unknown> | null {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -59,6 +65,9 @@ export default function NotificationsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState<string | null>(null);
 
   const loadNotifications = useCallback(async () => {
     setLoading(true);
@@ -68,6 +77,14 @@ export default function NotificationsScreen() {
       const result = await getSystemNotifications();
       setNotifications(result.notifications);
       setUnread(result.unread);
+      try {
+        const pushStatus = await getNotificationDeviceStatus();
+        setPushEnabled(pushStatus.enabled);
+      } catch (requestError: unknown) {
+        setPushMessage(requestError instanceof Error
+          ? requestError.message
+          : 'Push notification status could not be checked.');
+      }
       if (result.unread > 0) {
         try {
           await markSystemNotificationsRead();
@@ -120,6 +137,28 @@ export default function NotificationsScreen() {
     }
   };
 
+  const togglePushNotifications = async () => {
+    setPushBusy(true);
+    setPushMessage(null);
+    try {
+      if (pushEnabled) {
+        await disablePushNotifications();
+        setPushEnabled(false);
+        setPushMessage('Push notifications are disabled for this device.');
+      } else {
+        await enablePushNotifications();
+        setPushEnabled(true);
+        setPushMessage('Push notifications are enabled for this device.');
+      }
+    } catch (requestError: unknown) {
+      setPushMessage(requestError instanceof Error
+        ? requestError.message
+        : 'Push notification settings could not be updated.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <Stack.Screen options={{ title: 'Notifications', headerShown: true }} />
@@ -159,6 +198,30 @@ export default function NotificationsScreen() {
               <Text style={styles.secondaryText}>Open secure inbox</Text>
             </Pressable>
           </Link>
+          {Platform.OS !== 'web' ? (
+            <View style={styles.pushCard}>
+              <Text style={styles.notificationTitle}>Push notifications</Text>
+              <Text style={styles.bodyText}>
+                {pushEnabled
+                  ? 'This device is registered for booking and account alerts.'
+                  : 'Enable device alerts for booking and account updates.'}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={pushBusy}
+                onPress={() => void togglePushNotifications()}
+                style={[styles.primaryButton, pushBusy && styles.disabledButton]}>
+                {pushBusy ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.primaryText}>{pushEnabled ? 'Disable push alerts' : 'Enable push alerts'}</Text>
+                )}
+              </Pressable>
+              {pushMessage ? (
+                <Text accessibilityRole="alert" style={styles.pushMessage}>{pushMessage}</Text>
+              ) : null}
+            </View>
+          ) : null}
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
           {error && !notifications.length ? (
             <Pressable accessibilityRole="button" onPress={() => setRetryKey((key) => key + 1)} style={styles.primaryButton}>
@@ -232,6 +295,9 @@ const styles = StyleSheet.create({
   primaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 11, backgroundColor: '#087f5b' },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   emptyCard: { alignItems: 'center', padding: 24, borderRadius: 14, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 7 },
+  pushCard: { padding: 16, borderRadius: 14, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 8 },
+  pushMessage: { color: '#53665b', fontSize: 13, lineHeight: 19 },
+  disabledButton: { opacity: 0.6 },
   error: { color: '#9e2929', fontSize: 13, lineHeight: 19 },
   readError: { padding: 12, borderRadius: 10, backgroundColor: '#fff8e8', gap: 8 },
   retryReadButton: { alignSelf: 'flex-start', paddingVertical: 5 },

@@ -43,6 +43,8 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-duplicate-triage-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('monetization-plans-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('reputation-reviews-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('long-term-rental-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('push-notification-devices-migration.sql'));
 });
 
 test('approximate listing coordinates are added independently for TiDB upgrades', async () => {
@@ -84,6 +86,19 @@ test('reputation migration separates property review status and agent review tab
   assert.ok(pool.statements.some(statement => /^ALTER TABLE reviews[\r\n]MODIFY COLUMN status/.test(statement)));
   assert.ok(pool.statements.some(statement => statement.startsWith('CREATE TABLE IF NOT EXISTS agent_reviews')));
   assert.ok(pool.statements.some(statement => statement.startsWith('INSERT INTO schema_migrations')));
+});
+
+test('rental bookings and push devices are included in startup migrations', async () => {
+  const pool = createMigrationPool();
+
+  await applySchemaMigrations(pool, 'database', [
+    'long-term-rental-migration.sql',
+    'push-notification-devices-migration.sql',
+  ]);
+
+  assert.ok(pool.statements.some(statement => statement.includes("'rental'")));
+  assert.ok(pool.statements.some(statement => statement.includes('ADD COLUMN rental_period ENUM')));
+  assert.ok(pool.statements.some(statement => statement.includes('CREATE TABLE IF NOT EXISTS notification_devices')));
 });
 
 test('username column migration keeps its unique index separate for TiDB compatibility', async () => {

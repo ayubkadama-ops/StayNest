@@ -40,9 +40,12 @@ export default function ListingScreen() {
   const [selectedMedia, setSelectedMedia] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [mapError, setMapError] = useState<string | null>(null);
-  const [bookingKind, setBookingKind] = useState<'stay' | 'viewing' | 'venue'>('stay');
+  const [bookingKind, setBookingKind] = useState<'stay' | 'rental' | 'viewing' | 'venue'>('stay');
   const [checkIn, setCheckIn] = useState('');
   const [checkOut, setCheckOut] = useState('');
+  const [rentalStartDate, setRentalStartDate] = useState('');
+  const [rentalPeriod, setRentalPeriod] = useState<'monthly' | 'yearly'>('monthly');
+  const [rentalPeriods, setRentalPeriods] = useState('1');
   const [appointmentDate, setAppointmentDate] = useState('');
   const [appointmentTime, setAppointmentTime] = useState('');
   const [venueDate, setVenueDate] = useState('');
@@ -67,6 +70,9 @@ export default function ListingScreen() {
     setBookingKind('stay');
     setCheckIn('');
     setCheckOut('');
+    setRentalStartDate('');
+    setRentalPeriod('monthly');
+    setRentalPeriods('1');
     setAppointmentDate('');
     setAppointmentTime('');
     setVenueDate('');
@@ -92,6 +98,7 @@ export default function ListingScreen() {
       .then((result) => {
         if (active) {
           setDetails(result);
+          setRentalPeriod(result.listing.monthlyPrice && result.listing.monthlyPrice > 0 ? 'monthly' : 'yearly');
           setSelectedMedia(result.media.find((item) => item.mediaType !== 'video')?.mediaUrl
             ?? result.listing.coverUrl);
         }
@@ -130,9 +137,23 @@ export default function ListingScreen() {
   const amenities = listing?.amenities?.split(',').map((amenity) => amenity.trim()).filter(Boolean) ?? [];
   const agentName = [listing?.agentFirstName, listing?.agentLastName].filter(Boolean).join(' ');
   const canRequestStay = ['stay', 'both'].includes(listing?.transactionType || '');
+  const canRequestRental = ['rent', 'both'].includes(listing?.transactionType || '')
+    && ['long_term', 'both'].includes(listing?.rentalMode || '')
+    && ((listing?.monthlyPrice ?? 0) > 0 || (listing?.yearlyPrice ?? 0) > 0);
   const isVenue = listing?.propertyType === 'venue';
-  const activeBookingKind = isVenue ? 'venue' : canRequestStay ? bookingKind : 'viewing';
+  const activeBookingKind = isVenue
+    ? 'venue'
+    : canRequestStay && canRequestRental
+      ? bookingKind === 'rental' || bookingKind === 'viewing' ? bookingKind : 'stay'
+      : canRequestStay
+        ? bookingKind === 'viewing' ? 'viewing' : 'stay'
+        : canRequestRental
+          ? bookingKind === 'viewing' ? 'viewing' : 'rental'
+          : 'viewing';
   const stayQuote = getStayQuote(checkIn, checkOut, listing?.nightlyPrice, listing?.cleaningFee, listing?.minStayNights);
+  const rentalRate = rentalPeriod === 'monthly' ? listing?.monthlyPrice : listing?.yearlyPrice;
+  const rentalQuote = getRentalQuote(rentalStartDate, rentalPeriod, rentalPeriods, rentalRate);
+  const rentalPeriodsNumber = Number(rentalPeriods);
   const guestCountNumber = Number(guestCount);
   const venueCapacity = Math.max(listing?.seatedCapacity ?? 0, listing?.standingCapacity ?? 0);
   const guestCountLimit = Math.min(100, listing?.maxGuests ?? venueCapacity);
@@ -181,6 +202,15 @@ export default function ListingScreen() {
           guests: Number(guestCount),
           idempotencyKey: requestKey,
         })
+        : activeBookingKind === 'rental'
+          ? await createBookingRequest({
+            listingId: listing.id,
+            bookingKind: 'rental',
+            startDate: rentalStartDate,
+            rentalPeriod,
+            rentalPeriods: rentalPeriodsNumber,
+            idempotencyKey: requestKey,
+          })
         : activeBookingKind === 'venue'
           ? await createBookingRequest({
             listingId: listing.id,
@@ -425,9 +455,9 @@ export default function ListingScreen() {
               {listing.rentalMode ? <Fact label="Stay" value={listing.rentalMode.replace('_', ' ')} /> : null}
             </View>
 
-            <Section title={isVenue ? 'Request this venue' : 'Request a stay or viewing'}>
+            <Section title={isVenue ? 'Request this venue' : canRequestRental ? 'Request a stay, rental, or viewing' : 'Request a stay or viewing'}>
               <Text style={styles.bodyText}>
-                Requests go to the responsible agent for review. A booking is not confirmed until the agent accepts it.
+                Requests go to the responsible agent for review. A booking is not confirmed until the agent accepts it. Rental totals are quotes only; no payment is charged when you submit a request.
               </Text>
               {!isVenue ? (
                 <View style={styles.bookingModeRow}>
@@ -438,6 +468,15 @@ export default function ListingScreen() {
                       onPress={() => changeBookingField(() => setBookingKind('stay'))}
                       style={[styles.bookingModeButton, activeBookingKind === 'stay' && styles.bookingModeSelected]}>
                       <Text style={[styles.bookingModeText, activeBookingKind === 'stay' && styles.bookingModeSelectedText]}>Request a stay</Text>
+                    </Pressable>
+                  ) : null}
+                  {canRequestRental ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: activeBookingKind === 'rental' }}
+                      onPress={() => changeBookingField(() => setBookingKind('rental'))}
+                      style={[styles.bookingModeButton, activeBookingKind === 'rental' && styles.bookingModeSelected]}>
+                      <Text style={[styles.bookingModeText, activeBookingKind === 'rental' && styles.bookingModeSelectedText]}>Long-term rental</Text>
                     </Pressable>
                   ) : null}
                   <Pressable
@@ -506,6 +545,66 @@ export default function ListingScreen() {
                   {checkIn && checkOut && !stayQuote ? (
                     <Text style={styles.bookingHint} accessibilityRole="alert">
                       Enter future dates and meet the minimum stay of {listing.minStayNights || 1} night(s).
+                    </Text>
+                  ) : null}
+                </>
+              ) : activeBookingKind === 'rental' ? (
+                <>
+                  <CalendarDateField
+                    label="Rental start date"
+                    value={rentalStartDate}
+                    minimumDate={todayCalendarDate()}
+                    onChange={(value) => changeBookingField(() => setRentalStartDate(value))}
+                  />
+                  <Text style={styles.bookingLabel}>Rate period</Text>
+                  <View style={styles.bookingModeRow}>
+                    {(['monthly', 'yearly'] as const).map((periodOption) => {
+                      const optionPrice = periodOption === 'monthly' ? listing.monthlyPrice : listing.yearlyPrice;
+                      if (optionPrice === null || optionPrice <= 0) return null;
+                      const selected = rentalPeriod === periodOption;
+                      return (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          key={periodOption}
+                          onPress={() => changeBookingField(() => setRentalPeriod(periodOption))}
+                          style={[styles.bookingModeButton, selected && styles.bookingModeSelected]}>
+                          <Text style={[styles.bookingModeText, selected && styles.bookingModeSelectedText]}>
+                            {periodOption === 'monthly' ? 'Monthly' : 'Yearly'} · {listing.currency || 'TZS'} {optionPrice.toLocaleString()}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <View style={styles.bookingField}>
+                    <Text style={styles.bookingLabel}>
+                      Number of {rentalPeriod === 'monthly' ? 'months' : 'years'} (maximum {rentalPeriod === 'monthly' ? 120 : 20})
+                    </Text>
+                    <TextInput
+                      accessibilityLabel={`Number of ${rentalPeriod === 'monthly' ? 'months' : 'years'}`}
+                      keyboardType="number-pad"
+                      onChangeText={(value) => changeBookingField(() => setRentalPeriods(value))}
+                      style={styles.bookingInput}
+                      value={rentalPeriods}
+                    />
+                  </View>
+                  {rentalQuote ? (
+                    <View style={styles.quoteCard}>
+                      <Text style={styles.quoteText}>
+                        {rentalQuote.periods} {rentalPeriod === 'monthly' ? 'months' : 'years'} × {listing.currency || 'TZS'} {rentalQuote.rate.toLocaleString()}
+                      </Text>
+                      <Text style={styles.quoteText}>
+                        {rentalStartDate} to {rentalQuote.endDate}
+                      </Text>
+                      <Text style={styles.quoteTotal}>
+                        Estimated quote · {listing.currency || 'TZS'} {rentalQuote.total.toLocaleString()}
+                      </Text>
+                      <Text style={styles.quoteText}>No payment is taken until you and the agent agree to rental terms.</Text>
+                    </View>
+                  ) : null}
+                  {rentalStartDate && !rentalQuote ? (
+                    <Text style={styles.bookingHint} accessibilityRole="alert">
+                      Enter a valid start date and a period count between 1 and {rentalPeriod === 'monthly' ? 120 : 20}.
                     </Text>
                   ) : null}
                 </>
@@ -606,6 +705,8 @@ export default function ListingScreen() {
                   <Text style={styles.bodyText}>
                     {bookingReceipt.bookingKind === 'stay'
                       ? `Estimated total ${listing.currency || 'TZS'} ${bookingReceipt.amount.toLocaleString()}. The agent will review your request.`
+                      : bookingReceipt.bookingKind === 'rental'
+                        ? `Estimated ${rentalPeriod} rental quote ${listing.currency || 'TZS'} ${bookingReceipt.amount.toLocaleString()} for ${rentalPeriodsNumber} period(s). The agent will review your request; no payment was charged.`
                       : bookingReceipt.bookingKind === 'venue'
                         ? `Estimated venue total ${listing.currency || 'TZS'} ${bookingReceipt.amount.toLocaleString()}. The agent will review your request.`
                         : 'The agent will review your viewing request.'}
@@ -616,12 +717,14 @@ export default function ListingScreen() {
                   accessibilityRole="button"
                   disabled={bookingSubmitting
                     || (activeBookingKind === 'stay' && (!stayQuote || !guestCountValid))
+                    || (activeBookingKind === 'rental' && !rentalQuote)
                     || (activeBookingKind === 'venue' && (
                       !guestCountValid || !venueDate || !venueStartTime || !venueEndTime || !venueEventType.trim()
                     ))}
                   onPress={() => void submitBookingRequest()}
                   style={[styles.submitBookingButton, (bookingSubmitting
                     || (activeBookingKind === 'stay' && (!stayQuote || !guestCountValid))
+                    || (activeBookingKind === 'rental' && !rentalQuote)
                     || (activeBookingKind === 'venue' && (
                       !guestCountValid || !venueDate || !venueStartTime || !venueEndTime || !venueEventType.trim()
                     ))) && styles.disabledBookingButton]}>
@@ -629,6 +732,7 @@ export default function ListingScreen() {
                     {bookingSubmitting
                       ? 'Sending request…'
                       : activeBookingKind === 'stay' ? 'Send stay request'
+                        : activeBookingKind === 'rental' ? 'Send rental request'
                         : activeBookingKind === 'venue' ? 'Send venue request' : 'Send viewing request'}
                   </Text>
                 </Pressable>
@@ -807,6 +911,39 @@ function getStayQuote(
   if (!Number.isInteger(nights) || nights < Math.max(1, minimumNights ?? 1)
     || !Number.isFinite(fee) || fee < 0) return null;
   return { nights, cleaningFee: fee, total: nightlyPrice * nights + fee };
+}
+
+function getRentalQuote(
+  startDate: string,
+  period: 'monthly' | 'yearly',
+  periodCount: string,
+  rate: number | null | undefined,
+): { periods: number; rate: number; total: number; endDate: string } | null {
+  const count = Number(periodCount);
+  const maximumPeriods = period === 'monthly' ? 120 : 20;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)
+    || !Number.isSafeInteger(count)
+    || count < 1
+    || count > maximumPeriods
+    || rate === null
+    || rate === undefined
+    || !Number.isFinite(rate)
+    || rate <= 0) return null;
+
+  const start = new Date(`${startDate}T00:00:00Z`);
+  if (!Number.isFinite(start.getTime())
+    || start.toISOString().slice(0, 10) !== startDate
+    || startDate < todayCalendarDate()) return null;
+  const monthIndex = start.getUTCFullYear() * 12 + start.getUTCMonth()
+    + count * (period === 'monthly' ? 1 : 12);
+  const endYear = Math.floor(monthIndex / 12);
+  const endMonth = monthIndex % 12;
+  const endDay = Math.min(start.getUTCDate(), new Date(Date.UTC(endYear, endMonth + 1, 0)).getUTCDate());
+  const endDate = new Date(Date.UTC(endYear, endMonth, endDay)).toISOString().slice(0, 10);
+  const total = rate * count;
+  return Number.isFinite(total) && total > 0
+    ? { periods: count, rate, total, endDate }
+    : null;
 }
 
 function createLocalAppointmentIso(dateValue: string, timeValue: string): string {
