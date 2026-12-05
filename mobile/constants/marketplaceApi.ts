@@ -202,6 +202,49 @@ export type AgentProfessionalDetails = {
   businessName: string | null;
 };
 
+export type OwnerBusinessDocument = {
+  id: number;
+  documentType: 'registration_certificate' | 'tax_certificate' | 'business_license';
+  filename: string;
+  createdAt: string | null;
+};
+
+export type OwnerOrganization = {
+  id: number;
+  legalName: string;
+  registrationNumber: string | null;
+  licenseNumber: string | null;
+  taxIdentifier: string | null;
+  countryCode: string | null;
+  status: AdminBusinessStatus;
+  directPublishEnabled: boolean;
+  documents: OwnerBusinessDocument[];
+};
+
+export type OwnerDashboard = {
+  identity: { status: string; expiresAt: string | null; documentType: string | null };
+  organization: OwnerOrganization | null;
+  canPublishDirectly: boolean;
+  summary: {
+    totalListings: number;
+    publishedListings: number;
+    pendingListings: number;
+    teamMembers: number;
+    pendingBookings: number;
+  };
+  listings: {
+    id: number;
+    title: string;
+    slug: string | null;
+    status: string;
+    city: string | null;
+    updatedAt: string | null;
+    propertyVerificationStatus: string;
+    agentInvitationStatus: string | null;
+    managingAgentId: number | null;
+  }[];
+};
+
 export type AgentDirectoryItem = {
   id: number;
   firstName: string;
@@ -701,7 +744,7 @@ export type AdminBusinessStatus = 'pending' | 'verified' | 'rejected';
 
 export type AdminBusiness = {
   id: number;
-  type: 'agency' | 'developer';
+  type: 'owner' | 'agency' | 'developer';
   legalName: string;
   registrationNumber: string | null;
   status: AdminBusinessStatus;
@@ -709,6 +752,9 @@ export type AdminBusiness = {
   ownerName: string;
   email: string;
   createdAt: string | null;
+  directPublishEnabled: boolean;
+  identityStatus: string | null;
+  documents: OwnerBusinessDocument[];
 };
 
 export type AdminBookingStatus =
@@ -2158,6 +2204,124 @@ export async function getAgentTeamSettings(): Promise<AgentTeamSettings> {
   };
 }
 
+export async function getOwnerDashboard(): Promise<OwnerDashboard> {
+  const payload = await getJson('/api/owner/dashboard');
+  if (!isRecord(payload) || !isRecord(payload.identity) || !isRecord(payload.summary) || !Array.isArray(payload.listings)) {
+    throw new Error('The server returned an invalid owner dashboard.');
+  }
+  const organization = isRecord(payload.organization) ? parseOwnerOrganization(payload.organization) : null;
+  const identity = payload.identity;
+  const summary = payload.summary;
+  return {
+    identity: {
+      status: nullableString(identity.status, 'identity status') || 'not_submitted',
+      expiresAt: nullableString(identity.expiresAt, 'identity expiry'),
+      documentType: nullableString(identity.documentType, 'identity document type'),
+    },
+    organization,
+    canPublishDirectly: payload.canPublishDirectly === true,
+    summary: {
+      totalListings: Number(summary.totalListings) || 0,
+      publishedListings: Number(summary.publishedListings) || 0,
+      pendingListings: Number(summary.pendingListings) || 0,
+      teamMembers: Number(summary.teamMembers) || 0,
+      pendingBookings: Number(summary.pendingBookings) || 0,
+    },
+    listings: payload.listings.map((value) => {
+      if (!isRecord(value)) throw new Error('The server returned an invalid owner listing.');
+      return {
+        id: requiredId(value.id),
+        title: nullableString(value.title, 'owner listing title') || 'Untitled property',
+        slug: nullableString(value.slug, 'owner listing slug'),
+        status: nullableString(value.status, 'owner listing status') || 'unknown',
+        city: nullableString(value.city, 'owner listing city'),
+        updatedAt: nullableString(value.updatedAt, 'owner listing update time'),
+        propertyVerificationStatus: nullableString(value.propertyVerificationStatus, 'property verification status') || 'unverified',
+        agentInvitationStatus: nullableString(value.agentInvitationStatus, 'agent invitation status'),
+        managingAgentId: value.managingAgentId == null ? null : requiredId(value.managingAgentId),
+      };
+    }),
+  };
+}
+
+function parseOwnerOrganization(value: Record<string, unknown>): OwnerOrganization {
+  const status = nullableString(value.status, 'organization status');
+  if (status !== 'pending' && status !== 'verified' && status !== 'rejected') {
+    throw new Error('The server returned an unsupported owner organization status.');
+  }
+  const documents = Array.isArray(value.documents) ? value.documents.map((item): OwnerBusinessDocument => {
+    if (!isRecord(item)) throw new Error('The server returned an invalid organization document.');
+    const type = nullableString(item.documentType, 'organization document type');
+    if (type !== 'registration_certificate' && type !== 'tax_certificate' && type !== 'business_license') {
+      throw new Error('The server returned an unsupported organization document type.');
+    }
+    return {
+      id: requiredId(item.id),
+      documentType: type,
+      filename: nullableString(item.filename, 'organization document filename') || '',
+      createdAt: nullableString(item.createdAt, 'organization document date'),
+    };
+  }) : [];
+  return {
+    id: requiredId(value.id),
+    legalName: nullableString(value.legalName, 'organization name') || '',
+    registrationNumber: nullableString(value.registrationNumber, 'registration number'),
+    licenseNumber: nullableString(value.licenseNumber, 'business license number'),
+    taxIdentifier: nullableString(value.taxIdentifier, 'tax identifier'),
+    countryCode: nullableString(value.countryCode, 'country code'),
+    status,
+    directPublishEnabled: value.directPublishEnabled === true,
+    documents,
+  };
+}
+
+export async function submitOwnerOrganization(input: {
+  legalName: string;
+  registrationNumber: string;
+  licenseNumber: string;
+  taxIdentifier: string;
+  countryCode: string;
+  documents: Record<OwnerBusinessDocument['documentType'], { file: Blob; filename: string }>;
+}): Promise<OwnerOrganization> {
+  const form = new FormData();
+  form.append('legalName', input.legalName.trim());
+  form.append('registrationNumber', input.registrationNumber.trim());
+  form.append('licenseNumber', input.licenseNumber.trim());
+  form.append('taxIdentifier', input.taxIdentifier.trim());
+  form.append('countryCode', input.countryCode.trim().toUpperCase());
+  for (const [type, document] of Object.entries(input.documents)) {
+    form.append(type, document.file, document.filename);
+  }
+  const response = await fetch(apiUrl('/api/owner/organization'), {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    credentials: 'include',
+    body: form,
+  });
+  const payload = await responseJson(response);
+  if (!response.ok) throw responseError(payload, response.status);
+  if (!isRecord(payload) || !isRecord(payload.organization)) {
+    throw new Error('The server did not confirm the owner organization submission.');
+  }
+  return parseOwnerOrganization(payload.organization);
+}
+
+export async function inviteAgentToOwnerListing(listingId: number, agentId: number): Promise<void> {
+  if (!Number.isSafeInteger(listingId) || listingId < 1 || !Number.isSafeInteger(agentId) || agentId < 1) {
+    throw new Error('Choose a valid property and agent.');
+  }
+  const payload = await postJson(`/api/owner/listings/${listingId}/invite-agent`, { agentId }, true);
+  if (!isRecord(payload) || payload.status !== 'pending') {
+    throw new Error('The server did not confirm the agent invitation.');
+  }
+}
+
+export async function revokeAgentFromOwnerListing(listingId: number): Promise<void> {
+  if (!Number.isSafeInteger(listingId) || listingId < 1) throw new Error('Choose a valid property.');
+  const payload = await postJson(`/api/owner/listings/${listingId}/revoke-agent`, {}, true);
+  if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the agent access removal.');
+}
+
 export async function createAgentSubagent(input: {
   email: string;
   phone: string;
@@ -2270,7 +2434,7 @@ export async function createAgentListing(
   document: Blob,
   documentFilename: string,
   media: { file: Blob; filename: string }[],
-): Promise<{ id: number; status: string }> {
+): Promise<{ id: number; status: string; directPublished: boolean }> {
   if (media.length < 5 || media.length > 10) {
     throw new Error('Choose between five and ten property photos or videos.');
   }
@@ -2297,10 +2461,14 @@ export async function createAgentListing(
   });
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
-  if (!isRecord(payload) || payload.status !== 'pending_review') {
-    throw new Error('The server did not confirm listing submission for review.');
+  if (!isRecord(payload) || (payload.status !== 'pending_review' && payload.status !== 'published')) {
+    throw new Error('The server did not confirm listing submission.');
   }
-  return { id: requiredId(payload.id), status: payload.status };
+  return {
+    id: requiredId(payload.id),
+    status: payload.status,
+    directPublished: payload.directPublished === true,
+  };
 }
 
 export async function updateAgentListing(id: number, input: AgentListingInput): Promise<string> {
@@ -2772,7 +2940,7 @@ export async function getAdminBusinesses(status?: AdminBusinessStatus): Promise<
   }
   return payload.businesses.map((value): AdminBusiness => {
     if (!isRecord(value)
-      || (value.business_type !== 'agency' && value.business_type !== 'developer')) {
+      || (value.business_type !== 'owner' && value.business_type !== 'agency' && value.business_type !== 'developer')) {
       throw new Error('The server returned an invalid organization record.');
     }
     const statusValue = nullableString(value.status, 'organization status');
@@ -2789,6 +2957,21 @@ export async function getAdminBusinesses(status?: AdminBusinessStatus): Promise<
       ownerName: nullableString(value.owner_name, 'organization owner') || 'Unknown owner',
       email: nullableString(value.email, 'organization email') || '',
       createdAt: nullableString(value.created_at, 'organization creation time'),
+      directPublishEnabled: value.directPublishEnabled === true,
+      identityStatus: nullableString(value.identityStatus, 'owner identity status'),
+      documents: Array.isArray(value.documents) ? value.documents.map((item): OwnerBusinessDocument => {
+        if (!isRecord(item)) throw new Error('The server returned an invalid organization document.');
+        const documentType = nullableString(item.documentType, 'organization document type');
+        if (documentType !== 'registration_certificate' && documentType !== 'tax_certificate' && documentType !== 'business_license') {
+          throw new Error('The server returned an unsupported organization document type.');
+        }
+        return {
+          id: requiredId(item.id),
+          documentType,
+          filename: nullableString(item.filename, 'organization document filename') || '',
+          createdAt: nullableString(item.createdAt, 'organization document date'),
+        };
+      }) : [],
     };
   });
 }
@@ -2804,6 +2987,23 @@ export async function decideAdminBusiness(
     status,
     ...(reason.trim() ? { reason: reason.trim().slice(0, 500) } : {}),
   }, true);
+}
+
+export async function setAdminOwnerDirectPublishing(businessId: number, enabled: boolean): Promise<void> {
+  if (!Number.isSafeInteger(businessId) || businessId < 1) throw new Error('Choose a valid owner organization.');
+  const payload = await patchJson(`/api/admin/businesses/${businessId}/direct-publishing`, { enabled });
+  if (!isRecord(payload) || payload.ok !== true || payload.enabled !== enabled) {
+    throw new Error('The server did not confirm the direct-publishing update.');
+  }
+}
+
+export async function getAdminBusinessDocumentUrl(documentId: number): Promise<string> {
+  if (!Number.isSafeInteger(documentId) || documentId < 1) throw new Error('Choose a valid organization document.');
+  const payload = await postJson(`/api/admin/business-documents/${documentId}/download-token`, {}, true);
+  if (!isRecord(payload) || typeof payload.url !== 'string') {
+    throw new Error('The server did not provide a secure document link.');
+  }
+  return apiUrl(payload.url);
 }
 
 export async function updateAdminUserStatus(

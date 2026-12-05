@@ -20,12 +20,14 @@ import {
 import {
   disablePushNotifications,
   hasPushProjectConfiguration,
+  registerPushNotificationsIfPermitted,
 } from '@/constants/pushNotifications';
 
 type AuthContextValue = {
   user: SessionUser | null;
   loading: boolean;
   error: string | null;
+  pushError: string | null;
   refresh: () => Promise<void>;
   signIn: (
     identifier: string,
@@ -44,14 +46,30 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pushError, setPushError] = useState<string | null>(null);
+
+  const refreshPushRegistration = useCallback((hasUser: boolean) => {
+    if (!hasUser || !hasPushProjectConfiguration()) return;
+    void registerPushNotificationsIfPermitted()
+      .then(() => setPushError(null))
+      .catch((requestError: unknown) => {
+        setPushError(requestError instanceof Error
+          ? requestError.message
+          : 'Push alerts could not be registered for this device.');
+      });
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      setUser(await getCurrentUser());
+      const currentUser = await getCurrentUser();
+      setUser(currentUser);
       setError(null);
+      setPushError(null);
+      refreshPushRegistration(Boolean(currentUser));
     } catch (requestError: unknown) {
       setUser(null);
+      setPushError(null);
       setError(
         requestError instanceof Error
           ? requestError.message
@@ -60,7 +78,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refreshPushRegistration]);
 
   useEffect(() => {
     void refresh();
@@ -76,9 +94,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
     if (!result.mfaRequired) {
       setUser(result.user);
       setError(null);
+      setPushError(null);
+      refreshPushRegistration(true);
     }
     return result;
-  }, []);
+  }, [refreshPushRegistration]);
 
   const signInAdminGate = useCallback(async (username: string, password: string) => {
     const nextUser = await apiSignInAdminGate(username, password);
@@ -100,6 +120,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
     }
     await apiSignOut();
     setUser(null);
+    setPushError(null);
     setError(pushCleanupError
       ? `Signed out, but push alerts may remain enabled on this device: ${pushCleanupError}`
       : null);
@@ -112,7 +133,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, error, refresh, signIn, signInAdminGate, signOut, stopImpersonation }}>
+      value={{ user, loading, error, pushError, refresh, signIn, signInAdminGate, signOut, stopImpersonation }}>
       {children}
     </AuthContext.Provider>
   );

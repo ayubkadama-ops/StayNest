@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import test from 'node:test';
-import { approximateListingCoordinates, calculateBooking, calculateRentalBooking, calculateStayBooking, canRespondToListingBooking, datesOverlap, hasAgentPermission, hasRole, ipMatchesNetwork, isActiveSubAgent, isListingAvailable, isValidIpNetwork, loginLockoutForFailureCount, resolvePropertyType, validateBookingGuestCount, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, verifyWebhookSignature, withPublicListingCoordinates } from '../server/rules.js';
+import { approximateListingCoordinates, calculateBooking, calculateRentalBooking, calculateStayBooking, canEnableOwnerDirectPublishing, canOwnerPublishDirectly, canRespondToListingBooking, datesOverlap, hasAgentPermission, hasRole, ipMatchesNetwork, isActiveSubAgent, isListingAvailable, isPropertyVerificationPublishable, isValidIpNetwork, loginLockoutForFailureCount, OWNER_BUSINESS_DOCUMENT_TYPES, resolvePropertyType, validateBookingGuestCount, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, verifyWebhookSignature, withPublicListingCoordinates } from '../server/rules.js';
 import { hasFileSignature, isLocalPublicMediaAllowed, MAX_IMAGE_UPLOAD_BYTES, optimizeImageBuffer, validateUpload } from '../server/storage.js';
 import { cloudinaryAssetPublicId, cloudinaryAssetUrl } from '../server/cloudinary.js';
 import { boundedPage, isValidDate, positiveId, registrationDetails } from '../server/validation.js';
@@ -58,10 +58,45 @@ test('owner and assigned agent can respond to their listing bookings only', () =
   assert.equal(canRespondToListingBooking(40, listing), false);
 });
 
-test('progressive login lockout uses 15, 30, and 60 minute rounds', () => {
+test('progressive login lockout keeps increasing and caps at 24 hours', () => {
   assert.deepEqual(loginLockoutForFailureCount(5, 0), { round: 1, minutes: 15 });
   assert.deepEqual(loginLockoutForFailureCount(10, 1), { round: 2, minutes: 30 });
   assert.deepEqual(loginLockoutForFailureCount(15, 2), { round: 3, minutes: 60 });
+  assert.deepEqual(loginLockoutForFailureCount(20, 3), { round: 4, minutes: 120 });
+  assert.deepEqual(loginLockoutForFailureCount(500, 99), { round: 100, minutes: 1440 });
+});
+
+test('owner direct publishing requires approved identity and every current organization document', () => {
+  const approval = {
+    businessType: 'owner',
+    businessStatus: 'verified',
+    identityStatus: 'approved',
+    identityExpiresAt: '2027-01-01T00:00:00.000Z',
+    documentTypes: [...OWNER_BUSINESS_DOCUMENT_TYPES],
+    now: new Date('2026-01-01T00:00:00.000Z')
+  };
+  assert.equal(canEnableOwnerDirectPublishing(approval), true);
+  assert.equal(canEnableOwnerDirectPublishing({ ...approval, documentTypes: ['registration_certificate'] }), false);
+  assert.equal(canEnableOwnerDirectPublishing({ ...approval, identityStatus: 'pending' }), false);
+  assert.equal(canEnableOwnerDirectPublishing({ ...approval, identityExpiresAt: '2025-01-01T00:00:00.000Z' }), false);
+  assert.equal(canOwnerPublishDirectly({ ...approval, role: 'property_owner', directPublishEnabled: true }), true);
+  assert.equal(canOwnerPublishDirectly({ ...approval, role: 'agent', directPublishEnabled: true }), false);
+});
+
+test('moderation accepts current completed property verification as authority approval', () => {
+  assert.equal(isPropertyVerificationPublishable({
+    verification_status: 'verified',
+    is_current: 1
+  }), true);
+  assert.equal(isPropertyVerificationPublishable({
+    verification_status: 'verified',
+    is_current: 0
+  }), false);
+  assert.equal(isPropertyVerificationPublishable({
+    verification_status: 'under_review',
+    is_current: 1
+  }), false);
+  assert.equal(isPropertyVerificationPublishable(null), false);
 });
 
 test('optional listing coordinates accept a skipped pin and reject incomplete coordinates', () => {

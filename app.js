@@ -2003,4 +2003,221 @@ document.addEventListener('click',event=>{const button=event.target.closest('#cr
 document.addEventListener('click',event=>{const button=event.target.closest('.host-nav-cta');if(button){event.preventDefault();startHosting()}},true);
 document.querySelectorAll('#postsNav').forEach(link=>{link.href='/index.html#explore';link.textContent='Explore stays';link.removeAttribute('id')});
 document.querySelectorAll('#createProfilePost').forEach(button=>button.remove());
+
+const ownerDocumentFields=[
+  ['registration_certificate','Organization registration / BRELA certificate'],
+  ['tax_certificate','TRA / tax certificate'],
+  ['business_license','Business license']
+];
+let lastOwnerListingStatus=null;
+const existingApiJson=apiJson;
+apiJson=async(url,options={},retryInvalidCsrf=true)=>{
+  const result=await existingApiJson(url,options,retryInvalidCsrf);
+  if(url==='/api/agent/listings'&&options.method==='POST')lastOwnerListingStatus=result.status||null;
+  return result;
+};
+const existingShowToast=showToast;
+showToast=(message,type='success')=>{
+  if(message==='Listing submitted for moderation.'&&lastOwnerListingStatus){
+    message=lastOwnerListingStatus==='published'
+      ? 'Property published. Ownership-document verification remains pending.'
+      : 'Property submitted for administrator review.';
+    lastOwnerListingStatus=null;
+  }
+  return existingShowToast(message,type);
+};
+
+async function openOwnerWorkspace(){
+  try{
+    const dashboard=await apiJson('/api/owner/dashboard');
+    const organization=dashboard.organization||null;
+    const identityStatus=String(dashboard.identity?.status||'not submitted').replaceAll('_',' ');
+    const organizationStatus=String(organization?.status||'not submitted').replaceAll('_',' ');
+    const summary=dashboard.summary||{};
+    const count=value=>Number(value||0).toLocaleString();
+    const documentTypes=new Set((organization?.documents||[]).map(document=>document.documentType));
+    const documentStatus=ownerDocumentFields.map(([key,label])=>`<li>${documentTypes.has(key)?'✓':'•'} ${escapeHtml(label)}</li>`).join('');
+    const listings=(dashboard.listings||[]).map(listing=>`<article class="professional-workspace-section owner-listing">
+      <div class="professional-section-heading"><div><h3>${escapeHtml(listing.title||'Untitled property')}</h3><p class="professional-help">${escapeHtml([listing.city,listing.status?.replaceAll('_',' ')].filter(Boolean).join(' · '))}</p></div><span class="professional-plan-state">${escapeHtml(listing.status||'unknown')}</span></div>
+      <p class="professional-help">Property checks: ${escapeHtml(String(listing.propertyVerificationStatus||'unverified').replaceAll('_',' '))}. Direct publishing does not mark ownership documents as verified.</p>
+      ${listing.agentInvitationStatus?`<p class="professional-help">Agent invitation: ${escapeHtml(listing.agentInvitationStatus)}</p>`:''}
+      ${listing.agentInvitationStatus==='accepted'?`<button type="button" class="outline-btn" data-owner-revoke="${escapeHtml(listing.id)}">Remove agent access</button>`:''}
+      <button type="button" class="outline-btn" data-owner-invite="${escapeHtml(listing.id)}">Assign existing agent</button>
+    </article>`).join('')||'<p class="professional-empty">No properties yet. Create a listing to get started.</p>';
+    setSafeMarkup(content,`<section class="professional-workspace owner-workspace">
+      <p class="eyebrow">Property owner workspace</p><h2>Your properties, company, and team</h2>
+      <p class="professional-workspace-intro">Identity approval stays mandatory. Once an administrator verifies your identity and organization documents, they may grant direct publishing for eligible listings.</p>
+      <div class="professional-verification-status">
+        <span class="${identityStatus==='approved'?'is-verified':''}">Identity ${escapeHtml(identityStatus)}</span>
+        <span class="${organization?.status==='verified'?'is-verified':''}">Organization ${escapeHtml(organizationStatus)}</span>
+        <span class="${dashboard.canPublishDirectly?'is-verified':''}">Direct publishing ${dashboard.canPublishDirectly?'enabled':'disabled'}</span>
+      </div>
+      <div class="professional-kpi-grid">
+        <article class="professional-kpi"><span>Total properties</span><strong>${count(summary.totalListings)}</strong></article>
+        <article class="professional-kpi"><span>Published</span><strong>${count(summary.publishedListings)}</strong></article>
+        <article class="professional-kpi"><span>Awaiting review</span><strong>${count(summary.pendingListings)}</strong></article>
+        <article class="professional-kpi"><span>Team members</span><strong>${count(summary.teamMembers)}</strong></article>
+        <article class="professional-kpi"><span>Booking requests</span><strong>${count(summary.pendingBookings)}</strong></article>
+      </div>
+      <div class="professional-section-heading owner-workspace-actions">
+        <button type="button" class="primary" id="ownerCreateListing">Create a property</button>
+        <button type="button" class="outline-btn" id="ownerManageListings">Manage properties</button>
+        <button type="button" class="outline-btn" id="ownerManageTeam">Manage agents</button>
+        <button type="button" class="outline-btn" id="ownerNotifications">Notification settings</button>
+      </div>
+      <section class="professional-workspace-section">
+        <p class="eyebrow">Organization verification</p><h3>${organization?'Update organization application':'Register your organization'}</h3>
+        <p class="professional-help">${organization?`Application: <strong>${escapeHtml(organization.legalName)}</strong> · ${escapeHtml(organizationStatus)}. Resubmitting replaces the current documents and returns the organization to review.`:'Submit your legal registration, TRA/tax certificate, and business license. Direct publishing remains off until identity and organization checks are approved.'}</p>
+        <ul class="owner-document-status">${documentStatus}</ul>
+        <form id="ownerOrganizationForm" enctype="multipart/form-data">
+          <label>Registered organization name<input name="legalName" maxlength="190" required value="${escapeHtml(organization?.legalName||'')}"></label>
+          <label>Registration number<input name="registrationNumber" maxlength="100" required value="${escapeHtml(organization?.registrationNumber||'')}"></label>
+          <label>Business license number<input name="licenseNumber" maxlength="100" required value="${escapeHtml(organization?.licenseNumber||'')}"></label>
+          <label>TRA / tax identifier<input name="taxIdentifier" maxlength="100" required value="${escapeHtml(organization?.taxIdentifier||'')}"></label>
+          <label>Country code<input name="countryCode" maxlength="2" required value="${escapeHtml(organization?.countryCode||'TZ')}"></label>
+          ${ownerDocumentFields.map(([key,label])=>`<label>${escapeHtml(label)}<input name="${key}" type="file" accept="application/pdf,image/jpeg,image/png" required></label>`).join('')}
+          <p class="professional-help">Files are encrypted in private storage and visible only to authorized administrators through short-lived review links.</p>
+          <p class="form-error" role="alert"></p>
+          <button type="submit" class="primary">Submit organization for review</button>
+        </form>
+      </section>
+      <section class="professional-workspace-section"><p class="eyebrow">Your inventory</p><h3>Properties and agent assignments</h3>${listings}</section>
+    </section>`);
+    content.querySelector('#ownerCreateListing')?.addEventListener('click',openAgentListingForm);
+    content.querySelector('#ownerManageListings')?.addEventListener('click',openAgentListings);
+    content.querySelector('#ownerManageTeam')?.addEventListener('click',openOwnerTeamWorkspace);
+    content.querySelector('#ownerNotifications')?.addEventListener('click',()=>location.assign('/notifications'));
+    content.querySelectorAll('[data-owner-invite]').forEach(button=>button.addEventListener('click',()=>openOwnerAgentAssignment(Number(button.dataset.ownerInvite))));
+    content.querySelectorAll('[data-owner-revoke]').forEach(button=>button.addEventListener('click',async()=>{
+      if(!window.confirm('Remove this agent’s access to the property?'))return;
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/listings/${encodeURIComponent(button.dataset.ownerRevoke)}/revoke-agent`,{method:'POST',headers:{'X-CSRF-Token':csrf}});
+        showToast('Agent access removed.');
+        await openOwnerWorkspace();
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    }));
+    const form=content.querySelector('#ownerOrganizationForm');
+    form?.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
+      errorNode.textContent='';
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        const submission=new FormData(form);
+        submission.set('countryCode',String(form.elements.countryCode.value||'').trim().toUpperCase());
+        const result=await apiJson('/api/owner/organization',{method:'POST',headers:{'X-CSRF-Token':csrf},body:submission});
+        closeModal();
+        showToast(`Organization submitted for ${result.organization?.status||'review'}. Direct publishing remains disabled until administrator approval.`);
+        await openOwnerWorkspace();
+      }catch(error){errorNode.textContent=error.message;button.disabled=false}
+    });
+  }catch(error){
+    openModal(`<p class="eyebrow">Property owner workspace</p><h2>Workspace unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message)}</p><button class="primary" id="retryOwnerWorkspace">Try again</button>`);
+    content.querySelector('#retryOwnerWorkspace')?.addEventListener('click',()=>void openOwnerWorkspace());
+  }
+}
+
+async function openOwnerAgentAssignment(listingId){
+  try{
+    const result=await apiJson('/api/agents?page=1');
+    const agents=result.agents||[];
+    if(!agents.length){showToast('There are no active agents available to invite yet.');return}
+    openModal(`<p class="eyebrow">Owner workspace</p><h2>Assign an existing agent</h2><p>Choose an active agent. They must accept before managing this property.</p><form id="ownerAgentInviteForm"><label>Agent<select name="agentId" required>${agents.map(agent=>`<option value="${escapeHtml(agent.id)}">${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' '))}${agent.city?` · ${escapeHtml(agent.city)}`:''}</option>`).join('')}</select></label><p class="form-error" role="alert"></p><button class="primary" type="submit">Send invitation</button></form>`);
+    const form=content.querySelector('#ownerAgentInviteForm');
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
+      button.disabled=true;errorNode.textContent='';
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/listings/${encodeURIComponent(listingId)}/invite-agent`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({agentId:Number(form.elements.agentId.value)})});
+        closeModal();showToast('Agent invitation sent.');await openOwnerWorkspace();
+      }catch(error){errorNode.textContent=error.message;button.disabled=false}
+    };
+  }catch(error){showToast(`Active agents could not be loaded: ${error.message}`)}
+}
+
+async function openOwnerTeamWorkspace(){
+  try{
+    const result=await apiJson('/api/agent/settings');
+    const members=result.subagents||[],permissions=result.permissions||[];
+    const permissionMarkup=(selected=[])=>permissions.map(permission=>`<label><input type="checkbox" value="${escapeHtml(permission.key)}" ${selected.includes(permission.key)?'checked':''}> ${escapeHtml(permission.label)}</label>`).join('');
+    const memberMarkup=members.map(member=>`<article class="professional-workspace-section owner-team-card" data-owner-member="${escapeHtml(member.id)}">
+      <h3>${escapeHtml([member.firstName,member.lastName].filter(Boolean).join(' ')||member.email)}</h3><p class="professional-help">${escapeHtml(member.label)} · ${escapeHtml(member.status)}</p><p class="professional-help">${escapeHtml(member.email)}</p>
+      <fieldset><legend>Allowed actions</legend>${permissionMarkup(member.permissions||[])}</fieldset>
+      <label>Account status<select data-team-status>
+        <option value="pending" ${member.status==='pending'?'selected':''}>Pending founder approval</option>
+        <option value="active" ${member.status==='active'?'selected':''} ${member.status==='pending'?'disabled':''}>Active</option>
+        <option value="suspended" ${member.status==='suspended'?'selected':''}>Suspended</option>
+        <option value="revoked" ${member.status==='revoked'?'selected':''}>Revoked</option>
+      </select></label><button class="outline-btn" type="button" data-save-team="${escapeHtml(member.id)}">Save access</button>
+    </article>`).join('')||'<p class="professional-empty">No agents have been added to your team yet.</p>';
+    openModal(`<p class="eyebrow">Owner workspace</p><h2>Manage your agents</h2><p>New team accounts remain locked until founder approval. Assign only the property and customer actions each team member needs.</p>
+      <div class="owner-team-list">${memberMarkup}</div>
+      <section class="professional-workspace-section"><p class="eyebrow">Add a team member</p><h3>Create an agent account</h3><form id="ownerCreateAgentForm">
+        <label>First name<input name="firstName" maxlength="80" required></label><label>Last name<input name="lastName" maxlength="80" required></label>
+        <label>Email<input name="email" type="email" required></label><label>Phone<input name="phone" type="tel"></label><label>City or location<input name="location" maxlength="100"></label>
+        <label>Team label<input name="label" maxlength="120" required></label><label>Temporary password (minimum 12 characters)<input name="password" type="password" minlength="12" required></label>
+        <fieldset><legend>Allowed actions</legend>${permissionMarkup([])}</fieldset>
+        <p class="form-error" role="alert"></p><button type="submit" class="primary">Create agent account</button></form>
+      </section>`);
+    content.querySelectorAll('[data-save-team]').forEach(button=>button.addEventListener('click',async()=>{
+      const card=button.closest('[data-owner-member]');
+      const selected=[...card.querySelectorAll('input[type="checkbox"]:checked')].map(input=>input.value);
+      if(!selected.length){showToast('Choose at least one permission for this agent.');return}
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/agent/subagents/${encodeURIComponent(button.dataset.saveTeam)}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({permissions:selected,status:card.querySelector('[data-team-status]').value})});
+        showToast('Agent permissions updated.');await openOwnerTeamWorkspace();
+      }catch(error){showToast(error.message);button.disabled=false}
+    }));
+    const form=content.querySelector('#ownerCreateAgentForm');
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
+      const selected=[...form.querySelectorAll('input[type="checkbox"]:checked')].map(input=>input.value);
+      if(!selected.length){errorNode.textContent='Choose at least one permission for this agent.';return}
+      button.disabled=true;errorNode.textContent='';
+      const body=Object.fromEntries(new FormData(form));
+      body.permissions=JSON.stringify(selected);
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        const created=await apiJson('/api/agent/subagents',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});
+        showToast(created.message||'Agent created. Founder approval is required before sign-in.');
+        await openOwnerTeamWorkspace();
+      }catch(error){errorNode.textContent=error.message;button.disabled=false}
+    };
+  }catch(error){showToast(`Team settings could not be loaded: ${error.message}`)}
+}
+
+const existingShowRoleDashboard=showRoleDashboard;
+showRoleDashboard=async roles=>{
+  if(roles.includes('property_owner')&&!roles.includes('administrator'))return openOwnerWorkspace();
+  return existingShowRoleDashboard(roles);
+};
+const existingOpenOwnProfile=openOwnProfile;
+openOwnProfile=async(preferredRole='')=>{
+  const signedIn=currentUser||(await apiJson('/api/auth/me')).user;
+  if(signedIn?.roles?.includes('property_owner')&&!signedIn.roles.includes('administrator')
+    &&(!preferredRole||preferredRole==='property_owner'||preferredRole==='professional'))return openOwnerWorkspace();
+  return existingOpenOwnProfile(preferredRole);
+};
+const existingOpenOwnAgentProfile=openOwnAgentProfile;
+openOwnAgentProfile=async()=>{
+  const signedIn=currentUser||(await apiJson('/api/auth/me')).user;
+  if(signedIn?.roles?.includes('property_owner')&&!signedIn.roles.includes('administrator'))return openOwnerWorkspace();
+  return existingOpenOwnAgentProfile();
+};
+const existingStartHosting=startHosting;
+startHosting=async()=>{
+  try{
+    const signedIn=currentUser||(await apiJson('/api/auth/me')).user;
+    if(signedIn?.roles?.includes('property_owner')&&!signedIn.roles.includes('administrator'))return openOwnerWorkspace();
+  }catch{}
+  return existingStartHosting();
+};
 document.querySelectorAll('.main-nav a[href="/index.html#explore"]').forEach(link=>{link.textContent='Listings';link.setAttribute('aria-label','Browse listings')});

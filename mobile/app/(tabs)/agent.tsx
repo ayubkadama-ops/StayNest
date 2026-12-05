@@ -7,7 +7,7 @@ import {
   ScrollView,
   StyleSheet,
 } from 'react-native';
-import { Link } from 'expo-router';
+import { Link, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
@@ -209,6 +209,13 @@ export default function AgentWorkspaceScreen() {
         </View>
         {canUseWorkspace ? (
           <View style={styles.workspaceLinks}>
+            {user.roles.includes('property_owner') ? (
+              <Link href={'/owner-workspace' as Href} asChild>
+                <Pressable accessibilityRole="button" style={styles.workspaceLink}>
+                  <Text style={styles.workspaceLinkText}>Owner dashboard</Text>
+                </Pressable>
+              </Link>
+            ) : null}
             {(!user.isSubAgent || user.permissions.includes('profile.manage')) ? (
               <Link href="./agent-profile-edit" asChild>
                 <Pressable accessibilityRole="button" style={styles.workspaceLink}>
@@ -216,7 +223,7 @@ export default function AgentWorkspaceScreen() {
                 </Pressable>
               </Link>
             ) : null}
-            {user.roles.includes('agent') && !user.isSubAgent ? (
+            {(!user.isSubAgent && user.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) ? (
               <Link href="./agent-team" asChild>
                 <Pressable accessibilityRole="button" style={styles.workspaceLink}>
                   <Text style={styles.workspaceLinkText}>Manage team</Text>

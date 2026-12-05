@@ -53,11 +53,12 @@ function categoryFor(type: string): string {
   if (type.startsWith('booking_') || type === 'booking_request') return 'Booking update';
   if (type === 'listing_review_received') return 'Review update';
   if (type.startsWith('verification_') || type.startsWith('agent_')) return 'Account update';
+  if (type.startsWith('owner_') || type.startsWith('business_') || type.startsWith('subagent_') || type.startsWith('listing_agent_')) return 'Owner workspace';
   return 'Important update';
 }
 
 export default function NotificationsScreen() {
-  const { user, loading: sessionLoading } = useAuth();
+  const { user, loading: sessionLoading, pushError } = useAuth();
   const [notifications, setNotifications] = useState<SystemNotification[]>([]);
   const [unread, setUnread] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -203,8 +204,8 @@ export default function NotificationsScreen() {
               <Text style={styles.notificationTitle}>Push notifications</Text>
               <Text style={styles.bodyText}>
                 {pushEnabled
-                  ? 'This device is registered for booking and account alerts.'
-                  : 'Enable device alerts for booking and account updates.'}
+                  ? 'This device is registered for booking, owner verification, property, and team alerts.'
+                  : 'Enable device alerts for booking updates, organization decisions, direct-publishing access, and agent invitations.'}
               </Text>
               <Pressable
                 accessibilityRole="button"
@@ -220,6 +221,7 @@ export default function NotificationsScreen() {
               {pushMessage ? (
                 <Text accessibilityRole="alert" style={styles.pushMessage}>{pushMessage}</Text>
               ) : null}
+              {pushError ? <Text accessibilityRole="alert" style={styles.pushMessage}>{pushError}</Text> : null}
             </View>
           ) : null}
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}

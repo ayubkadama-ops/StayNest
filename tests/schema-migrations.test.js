@@ -45,6 +45,18 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('reputation-reviews-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('long-term-rental-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('push-notification-devices-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('owner-workspace-migration.sql'));
+});
+
+test('owner workspace migration persists review documents and defaults direct publishing off', async () => {
+  const pool = createMigrationPool();
+
+  await applySchemaMigrations(pool, 'database', ['owner-workspace-migration.sql']);
+
+  assert.ok(pool.statements.some(statement => statement.includes('direct_publish_enabled BOOLEAN NOT NULL DEFAULT FALSE')));
+  assert.ok(pool.statements.some(statement => statement.includes('CREATE TABLE IF NOT EXISTS business_documents')));
+  assert.ok(pool.statements.some(statement => statement.includes('CREATE TABLE IF NOT EXISTS business_document_download_tokens')));
+  assert.ok(pool.statements.some(statement => statement.startsWith('INSERT INTO schema_migrations')));
 });
 
 test('approximate listing coordinates are added independently for TiDB upgrades', async () => {

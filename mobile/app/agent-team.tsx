@@ -50,7 +50,7 @@ export default function AgentTeamScreen() {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState('');
-  const canManageTeam = user?.roles.includes('agent') === true && !user.isSubAgent;
+  const canManageTeam = Boolean(user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role)) && !user.isSubAgent);
 
   const load = () => {
     setLoading(true);
@@ -110,7 +110,7 @@ export default function AgentTeamScreen() {
     return (
       <SafeAreaView style={styles.safeArea}>
         <Stack.Screen options={{ title: 'Team management', headerShown: true }} />
-        <View style={styles.centered}><Text style={styles.title}>Main agent access required</Text></View>
+        <View style={styles.centered}><Text style={styles.title}>Owner or team-manager access required</Text></View>
       </SafeAreaView>
     );
   }
@@ -123,7 +123,7 @@ export default function AgentTeamScreen() {
         <View style={styles.centered}><ActivityIndicator color="#087f5b" /><Text>Loading team settings…</Text></View>
       ) : (
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.eyebrow}>AGENT WORKSPACE</Text>
+          <Text style={styles.eyebrow}>{user?.roles.includes('property_owner') ? 'OWNER WORKSPACE' : 'PROFESSIONAL WORKSPACE'}</Text>
           <Text accessibilityRole="header" style={styles.title}>Manage your team</Text>
           <Text style={styles.bodyText}>Access is enforced by the shared API for every request. Newly added sub-agents remain pending until founder approval.</Text>
           {settings?.subagents.map((member) => (
@@ -172,7 +172,7 @@ export default function AgentTeamScreen() {
           ))}
           {settings?.subagents.length === 0 ? <View style={styles.card}><Text style={styles.bodyText}>No team members have been added.</Text></View> : null}
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Add a sub-agent</Text>
+            <Text style={styles.sectionTitle}>Add a team member</Text>
             <Field label="First name" value={newMember.firstName} onChangeText={(firstName) => setNewMember((current) => ({ ...current, firstName }))} />
             <Field label="Last name" value={newMember.lastName} onChangeText={(lastName) => setNewMember((current) => ({ ...current, lastName }))} />
             <Field label="Email" value={newMember.email} onChangeText={(email) => setNewMember((current) => ({ ...current, email }))} />

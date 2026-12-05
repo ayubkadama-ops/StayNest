@@ -349,13 +349,18 @@ export default function AgentListingScreen() {
         })));
         Alert.alert('Property updated', `Your changes were saved. Current status: ${status.replace(/_/g, ' ')}.`);
       } else if (document) {
-        await createAgentListing(
+        const result = await createAgentListing(
           form,
           assetFile(document),
           document.name,
           media.map((item) => ({ file: assetFile(item), filename: item.name })),
         );
-        Alert.alert('Submitted for review', 'Your property and supporting media were submitted to the moderation queue.');
+        Alert.alert(
+          result.directPublished ? 'Property published' : 'Submitted for review',
+          result.directPublished
+            ? 'Your property is live. Ownership-document verification remains pending.'
+            : 'Your property and supporting media were submitted to the moderation queue.',
+        );
       }
       router.replace('/(tabs)/agent');
     } catch (requestError: unknown) {

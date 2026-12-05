@@ -220,8 +220,61 @@ export function loginLockoutForFailureCount(failedCount, previousRound = 0) {
   const round = count > 0 && count % 5 === 0
     ? Math.max(1, previousRound + 1)
     : previousRound;
-  const minutes = [0, 15, 30, 60][Math.min(round, 3)];
+  const minutes = round < 1 ? 0 : Math.min(24 * 60, 15 * (2 ** (round - 1)));
   return { round, minutes };
+}
+
+export const OWNER_BUSINESS_DOCUMENT_TYPES = Object.freeze([
+  'registration_certificate',
+  'tax_certificate',
+  'business_license'
+]);
+
+export function canEnableOwnerDirectPublishing({
+  businessType,
+  businessStatus,
+  identityStatus,
+  identityExpiresAt,
+  documentTypes = [],
+  now = new Date()
+}) {
+  if (businessType !== 'owner' || businessStatus !== 'verified' || identityStatus !== 'approved') return false;
+  if (identityExpiresAt) {
+    const expiresDate = identityExpiresAt instanceof Date
+      ? identityExpiresAt.toISOString().slice(0, 10)
+      : String(identityExpiresAt).slice(0, 10);
+    const expiresAt = Date.parse(`${expiresDate}T23:59:59.999Z`);
+    if (!Number.isFinite(expiresAt) || expiresAt < now.getTime()) return false;
+  }
+  const submittedDocuments = new Set(documentTypes);
+  return OWNER_BUSINESS_DOCUMENT_TYPES.every(type => submittedDocuments.has(type));
+}
+
+export function canOwnerPublishDirectly({
+  role,
+  businessType,
+  businessStatus,
+  directPublishEnabled,
+  identityStatus,
+  identityExpiresAt,
+  documentTypes = [],
+  now = new Date()
+}) {
+  return role === 'property_owner'
+    && (directPublishEnabled === true || directPublishEnabled === 1)
+    && canEnableOwnerDirectPublishing({
+      businessType,
+      businessStatus,
+      identityStatus,
+      identityExpiresAt,
+      documentTypes,
+      now
+    });
+}
+
+export function isPropertyVerificationPublishable(verification) {
+  return verification?.verification_status === 'verified'
+    && (verification.is_current === true || Number(verification.is_current) === 1);
 }
 
 export function validateVenueBooking({

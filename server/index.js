@@ -15,7 +15,7 @@ import { persistProfileImageUrl } from './profile-media.js';
 import { MySqlSessionStore, ensureSessionTable } from './session-store.js';
 import { decryptSecret, encryptSecret } from './crypto.js';
 import { MAX_IMAGE_UPLOAD_BYTES, readPrivateDocument, storeAgentProfileImage, storeListingImage, storeListingVideo, storePrivateDocument, storeUserProfileImage, validateUpload } from './storage.js';
-import { verifyWebhookSignature, calculateBooking, calculateRentalBooking, calculateStayBooking, validateBookingGuestCount, hasAgentPermission, hasRole, isActiveSubAgent, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, loginLockoutForFailureCount, withPublicListingCoordinates, ipMatchesNetwork, isValidIpNetwork } from './rules.js';
+import { verifyWebhookSignature, calculateBooking, calculateRentalBooking, calculateStayBooking, validateBookingGuestCount, hasAgentPermission, hasRole, isActiveSubAgent, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, loginLockoutForFailureCount, withPublicListingCoordinates, ipMatchesNetwork, isValidIpNetwork, OWNER_BUSINESS_DOCUMENT_TYPES, canEnableOwnerDirectPublishing, canOwnerPublishDirectly, isPropertyVerificationPublishable } from './rules.js';
 import { boundedPage, isValidDate, nonEmptyString, positiveId, registrationDetails } from './validation.js';
 import { geocodeAddress } from './geocoding.js';
 import { notifyUser } from './notifications.js';
@@ -140,6 +140,11 @@ const identityDocumentUpload = multer({
   { name: 'backDocument', maxCount: 1 },
   { name: 'selfie', maxCount: 1 }
 ]);
+const businessDocumentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024, files: OWNER_BUSINESS_DOCUMENT_TYPES.length },
+  fileFilter: (_req, file, cb) => cb(null, ['application/pdf', 'image/jpeg', 'image/png'].includes(file.mimetype))
+}).fields(OWNER_BUSINESS_DOCUMENT_TYPES.map(name => ({ name, maxCount: 1 })));
 const sessionStore = new MySqlSessionStore();
 const googleOAuthEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 const googleOAuthClient = new OAuth2Client();
@@ -735,6 +740,75 @@ const SUB_AGENT_PERMISSIONS = [
   { key: 'profile.manage', label: 'Manage agent profile' }
 ];
 const agentOwnerId = (req) => req.session.user?.isSubAgent ? req.session.user.mainAgentId : req.session.user?.id;
+async function getOwnerOrganizationData(database, userId, businessId = null) {
+  const businessQuery = businessId
+    ? `SELECT id, business_type, legal_name, registration_number, license_number, tax_identifier,
+              country_code, status, direct_publish_enabled, created_at, updated_at
+       FROM businesses WHERE owner_user_id=? AND business_type='owner' AND id=?`
+    : `SELECT id, business_type, legal_name, registration_number, license_number, tax_identifier,
+              country_code, status, direct_publish_enabled, created_at, updated_at
+       FROM businesses WHERE owner_user_id=? AND business_type='owner'
+       ORDER BY updated_at DESC, id DESC LIMIT 1`;
+  const [[business]] = await database.execute(
+    businessQuery,
+    businessId ? [userId, businessId] : [userId]
+  );
+  const [[identity]] = await database.execute(
+    `SELECT id, status, expires_at, document_type
+     FROM identity_verifications WHERE user_id=?
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
+    [userId]
+  );
+  const documents = business
+    ? (await database.execute(
+      `SELECT id, document_type, original_filename, created_at
+       FROM business_documents WHERE business_id=? AND is_current=TRUE
+       ORDER BY document_type`,
+      [business.id]
+    ))[0]
+    : [];
+  const identityExpiresAt = identity?.expires_at
+    ? `${identity.expires_at instanceof Date ? identity.expires_at.toISOString().slice(0, 10) : String(identity.expires_at).slice(0, 10)}T23:59:59.999Z`
+    : null;
+  const identityStatus = identity?.status === 'approved' && identityExpiresAt
+    && new Date(identityExpiresAt).getTime() < Date.now()
+    ? 'expired'
+    : identity?.status || 'not_submitted';
+  return {
+    identity: {
+      status: identityStatus,
+      expiresAt: identity?.expires_at || null,
+      documentType: identity?.document_type || null
+    },
+    business: business ? {
+      id: Number(business.id),
+      businessType: business.business_type,
+      legalName: business.legal_name,
+      registrationNumber: business.registration_number,
+      licenseNumber: business.license_number,
+      taxIdentifier: business.tax_identifier,
+      countryCode: business.country_code,
+      status: business.status,
+      directPublishEnabled: business.direct_publish_enabled === true || business.direct_publish_enabled === 1,
+      createdAt: business.created_at,
+      updatedAt: business.updated_at,
+      documents: documents.map(document => ({
+        id: Number(document.id),
+        documentType: document.document_type,
+        filename: document.original_filename,
+        createdAt: document.created_at
+      }))
+    } : null,
+    publication: {
+      businessType: business?.business_type,
+      businessStatus: business?.status,
+      directPublishEnabled: business?.direct_publish_enabled === true || business?.direct_publish_enabled === 1,
+      identityStatus,
+      identityExpiresAt: identity?.expires_at || null,
+      documentTypes: documents.map(document => document.document_type)
+    }
+  };
+}
 async function notifyAdministrators(notification) {
   const [admins] = await pool.query(
     `SELECT DISTINCT u.id FROM users u
@@ -832,20 +906,18 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
   try {
     const identifier = String(req.body.identifier || req.body.email || req.body.username || '').toLowerCase().trim();
     const [rows] = await pool.execute(
-      'SELECT u.id, u.status, u.password_hash, u.mfa_enabled, u.mfa_secret_encrypted, u.failed_login_count, u.failed_login_round, u.login_locked_until, u.require_password_change, p.first_name firstName, p.last_name lastName, GROUP_CONCAT(r.name) roles FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id WHERE (u.email=? OR u.username=? OR u.phone=?) AND u.status IN ("active","pending","suspended") GROUP BY u.id, u.status, p.first_name, p.last_name',
+      'SELECT u.id, u.status, u.password_hash, u.mfa_enabled, u.mfa_secret_encrypted, u.failed_login_count, u.failed_login_round, u.login_locked_until, MAX(u.last_failed_login_at) last_failed_login_at, u.require_password_change, p.first_name firstName, p.last_name lastName, GROUP_CONCAT(r.name) roles FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id WHERE (u.email=? OR u.username=? OR u.phone=?) AND u.status IN ("active","pending","suspended") GROUP BY u.id, u.status, p.first_name, p.last_name',
       [identifier, identifier, identifier]
     );
     const user = rows[0];
     const identifierHash = crypto.createHash('sha256').update(identifier).digest();
     const [ipFailures] = await pool.execute(
-      'SELECT COUNT(*) failed FROM login_attempts WHERE ip_address=INET6_ATON(?) AND successful=FALSE AND attempted_at>=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 24 HOUR)',
+      'SELECT COUNT(*) failed FROM login_attempts WHERE ip_address=INET6_ATON(?) AND successful=FALSE AND attempted_at>=DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)',
       [req.ip]
     );
     const ipFailedCount = Number(ipFailures[0]?.failed || 0);
-    const ipLockRound = Math.floor(ipFailedCount / 5);
-    if (ipFailedCount >= 5 && ipFailedCount % 5 === 0) {
-      const ipLock = loginLockoutForFailureCount(ipFailedCount, ipLockRound - 1);
-      return res.status(429).json({ error: `Too many sign-in attempts. Try again in ${ipLock.minutes} minutes.` });
+    if (ipFailedCount >= 5) {
+      return res.status(429).json({ error: 'Too many sign-in attempts from this network. Try again in 15 minutes.' });
     }
     if (user?.login_locked_until && new Date(user.login_locked_until).getTime() > Date.now()) {
       const remainingMinutes = Math.max(1, Math.ceil((new Date(user.login_locked_until).getTime() - Date.now()) / 60000));
@@ -1962,6 +2034,144 @@ app.post('/api/agent/profile/photo', requireAuth, requireAgentAccess('profile.ma
   } catch (error) { next(error); }
 });
 
+app.get('/api/owner/dashboard', requireAuth, requireRole('property_owner'), async (req, res, next) => {
+  try {
+    const ownerId = req.session.user.id;
+    const organization = await getOwnerOrganizationData(pool, ownerId);
+    const [[summary]] = await pool.execute(
+      `SELECT
+        COUNT(*) totalListings,
+        SUM(l.status='published') publishedListings,
+        SUM(l.status='pending_review') pendingListings,
+        (SELECT COUNT(*) FROM agent_subaccounts sa WHERE sa.main_agent_user_id=? AND sa.status IN ('active','pending')) teamMembers,
+        (SELECT COUNT(*) FROM bookings b WHERE b.host_user_id=? AND b.status IN ('pending','payment_pending')) pendingBookings
+       FROM listings l WHERE l.owner_user_id=? AND l.deleted_at IS NULL`,
+      [ownerId, ownerId, ownerId]
+    );
+    const [listings] = await pool.execute(
+      `SELECT l.id, l.title, l.slug, l.status, l.city, l.updated_at updatedAt,
+              COALESCE(v.verification_status, 'unverified') propertyVerificationStatus,
+              (SELECT lai.status FROM listing_agent_invitations lai
+               WHERE lai.listing_id=l.id AND lai.owner_user_id=?
+                 AND lai.status IN ('pending','accepted')
+               ORDER BY lai.invited_at DESC LIMIT 1) agentInvitationStatus,
+              (SELECT lai.agent_user_id FROM listing_agent_invitations lai
+               WHERE lai.listing_id=l.id AND lai.owner_user_id=?
+                 AND lai.status IN ('pending','accepted')
+               ORDER BY lai.invited_at DESC LIMIT 1) managingAgentId
+       FROM listings l
+       LEFT JOIN listing_verifications v ON v.listing_id=l.id
+       WHERE l.owner_user_id=? AND l.deleted_at IS NULL
+       ORDER BY l.updated_at DESC LIMIT 50`,
+      [ownerId, ownerId, ownerId]
+    );
+    res.json({
+      identity: organization.identity,
+      organization: organization.business,
+      canPublishDirectly: canOwnerPublishDirectly({
+        role: 'property_owner',
+        ...organization.publication
+      }),
+      summary: Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value || 0)])),
+      listings
+    });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/owner/organization', requireAuth, requireRole('property_owner'), async (req, res, next) => {
+  try {
+    const organization = await getOwnerOrganizationData(pool, req.session.user.id);
+    res.json({ identity: organization.identity, organization: organization.business });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/owner/organization', requireAuth, requireRole('property_owner'), businessDocumentUpload, async (req, res, next) => {
+  const connection = await pool.getConnection();
+  try {
+    const legalName = String(req.body.legalName || '').trim().slice(0, 190);
+    const registrationNumber = String(req.body.registrationNumber || '').trim().slice(0, 100);
+    const licenseNumber = String(req.body.licenseNumber || '').trim().slice(0, 100);
+    const taxIdentifier = String(req.body.taxIdentifier || '').trim().slice(0, 100);
+    const countryCode = String(req.body.countryCode || 'TZ').trim().toUpperCase();
+    const files = Object.fromEntries(OWNER_BUSINESS_DOCUMENT_TYPES.map(type => [type, req.files?.[type]?.[0]]));
+    if (!legalName || !registrationNumber || !licenseNumber || !taxIdentifier
+      || !/^[A-Z]{2}$/.test(countryCode)) {
+      return res.status(400).json({ error: 'Enter the registered organization name, registration number, business license number, tax identifier, and a valid country code.' });
+    }
+    const missingDocument = OWNER_BUSINESS_DOCUMENT_TYPES.find(type => !files[type]);
+    if (missingDocument) {
+      const labels = {
+        registration_certificate: 'organization registration certificate',
+        tax_certificate: 'TRA/tax certificate',
+        business_license: 'business license'
+      };
+      return res.status(400).json({ error: `Upload the ${labels[missingDocument]} to submit the organization for review.` });
+    }
+
+    await connection.beginTransaction();
+    await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [req.session.user.id]);
+    const [[existing]] = await connection.execute(
+      "SELECT id FROM businesses WHERE owner_user_id=? AND business_type='owner' ORDER BY updated_at DESC, id DESC LIMIT 1 FOR UPDATE",
+      [req.session.user.id]
+    );
+    let businessId;
+    if (existing) {
+      businessId = Number(existing.id);
+      await connection.execute(
+        `UPDATE businesses SET legal_name=?, registration_number=?, license_number=?, tax_identifier=?,
+         country_code=?, status='pending', direct_publish_enabled=FALSE WHERE id=?`,
+        [legalName, registrationNumber, licenseNumber, taxIdentifier, countryCode, businessId]
+      );
+    } else {
+      const [created] = await connection.execute(
+        `INSERT INTO businesses
+         (business_type, owner_user_id, legal_name, registration_number, license_number, tax_identifier, country_code, status)
+         VALUES ('owner', ?, ?, ?, ?, ?, ?, 'pending')`,
+        [req.session.user.id, legalName, registrationNumber, licenseNumber, taxIdentifier, countryCode]
+      );
+      businessId = Number(created.insertId);
+    }
+    for (const documentType of OWNER_BUSINESS_DOCUMENT_TYPES) {
+      const stored = await storePrivateDocument(files[documentType], req.session.user.id);
+      await connection.execute(
+        'UPDATE business_documents SET is_current=FALSE WHERE business_id=? AND document_type=? AND is_current=TRUE',
+        [businessId, documentType]
+      );
+      await connection.execute(
+        `INSERT INTO business_documents
+         (business_id, document_type, storage_key, encryption_version, original_filename, is_current)
+         VALUES (?, ?, ?, ?, ?, TRUE)`,
+        [
+          businessId,
+          documentType,
+          stored.key,
+          stored.encryptionVersion,
+          path.basename(String(files[documentType].originalname || documentType)).replace(/[\r\n"]/g, '').slice(0, 255) || documentType
+        ]
+      );
+    }
+    await audit(req, 'owner_business_submitted', 'business', businessId, {}, connection);
+    await connection.commit();
+    void notifyAdministrators({
+      type: 'owner_business_pending',
+      title: 'Owner organization needs review',
+      body: `${legalName} submitted organization documents for owner publishing access.`,
+      data: { businessId, ownerId: req.session.user.id }
+    }).catch(error => console.error('Owner organization review notification failed:', error.message));
+    void notifyUser(req.session.user.id, {
+      type: 'owner_business_submitted',
+      title: 'Organization submitted for review',
+      body: 'Your organization documents are with the Makazi Go team for review. Direct publishing remains off until identity and organization checks are approved.',
+      data: { businessId }
+    }).catch(error => console.error('Owner organization confirmation notification failed:', error.message));
+    const organization = await getOwnerOrganizationData(pool, req.session.user.id);
+    res.status(201).json({ identity: organization.identity, organization: organization.business });
+  } catch (error) {
+    try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    next(error);
+  } finally { connection.release(); }
+});
+
 app.get('/api/account/bookings', requireAuth, async (req, res, next) => {
   try {
     await pool.execute('UPDATE bookings SET status="completed" WHERE guest_user_id=? AND status="confirmed" AND check_out < UTC_DATE()', [req.session.user.id]);
@@ -2426,7 +2636,7 @@ app.get('/api/marketplace/live', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.get('/api/agent/settings', requireAuth, requireRole('agent'), async (req, res, next) => {
+app.get('/api/agent/settings', requireAuth, requireAgentAccess('team.manage'), async (req, res, next) => {
   try {
     const ownerId = req.session.user.isSubAgent ? req.session.user.mainAgentId : req.session.user.id;
     const [[owner]] = await pool.query('SELECT user_id id, first_name firstName, last_name lastName FROM user_profiles WHERE user_id=?', [ownerId]);
@@ -2445,7 +2655,7 @@ app.get('/api/agent/settings', requireAuth, requireRole('agent'), async (req, re
   } catch (error) { next(error); }
 });
 
-app.post('/api/agent/subagents', requireAuth, requireRole('agent'), upload.single('profilePic'), async (req, res, next) => {
+app.post('/api/agent/subagents', requireAuth, requireAgentAccess('team.manage'), upload.single('profilePic'), async (req, res, next) => {
   const connection = await pool.getConnection();
   try {
     if (req.session.user.isSubAgent) return res.status(403).json({ error: 'Only the main agent account can create sub-agents' });
@@ -2468,7 +2678,16 @@ app.post('/api/agent/subagents', requireAuth, requireRole('agent'), upload.singl
     await connection.execute('INSERT INTO user_profiles (user_id, first_name, last_name, city, avatar_url) VALUES (?, ?, ?, ?, ?)', [result.insertId, firstName, lastName, location || null, req.file ? (await storeUserProfileImage(req.file, result.insertId)).url : DEFAULT_PROFILE_AVATAR]);
     await connection.execute('INSERT INTO agent_profiles (user_id, bio) VALUES (?, ?)', [result.insertId, `Sub-agent for ${req.session.user.firstName || 'Makazi Go agent'}`]);
     await connection.execute('INSERT INTO user_roles (user_id, role_id, assigned_by) SELECT ?, id, ? FROM roles WHERE name="agent"', [result.insertId, req.session.user.id]);
-    const [account] = await connection.execute('INSERT INTO agent_subaccounts (main_agent_user_id, subagent_user_id, label, status) VALUES (?, ?, ?, "pending")', [req.session.user.id, result.insertId, label]);
+    const [[managedBusiness]] = req.session.user.roles.includes('property_owner')
+      ? await connection.execute(
+        "SELECT id FROM businesses WHERE owner_user_id=? AND business_type='owner' ORDER BY updated_at DESC, id DESC LIMIT 1",
+        [req.session.user.id]
+      )
+      : [[]];
+    const [account] = await connection.execute(
+      'INSERT INTO agent_subaccounts (main_agent_user_id, subagent_user_id, label, business_id, status) VALUES (?, ?, ?, ?, "pending")',
+      [req.session.user.id, result.insertId, label, managedBusiness?.id || null]
+    );
     for (const permission of permissions) await connection.execute('INSERT INTO agent_subaccount_permissions (subaccount_id, permission_key) VALUES (?, ?)', [account.insertId, permission]);
     await connection.commit();
     await audit(req, 'subagent_created', 'agent_subaccount', account.insertId, { permissions });
@@ -2485,19 +2704,19 @@ app.post('/api/agent/subagents', requireAuth, requireRole('agent'), upload.singl
     void notifyUser(req.session.user.id, {
       type: 'subagent_created',
       title: `${label} is pending founder approval`,
-      body: `${firstName} ${lastName} has been added as a sub-agent. Founder approval is required before they can sign in.`,
+      body: `${firstName} ${lastName} has been added to your team. Founder approval is required before they can sign in.`,
       data: notificationData
     }).catch(error => console.error('Main agent sub-agent notification failed:', error.message));
     void notifyAdministrators({
       type: 'subagent_registration_pending',
       title: 'New sub-agent registration needs review',
-      body: `${firstName} ${lastName} (${email}) was created by ${req.session.user.firstName || 'a main agent'} and is awaiting founder approval.`,
+      body: `${firstName} ${lastName} (${email}) was added by ${req.session.user.firstName || 'a team manager'} and is awaiting founder approval.`,
       data: { ...notificationData, mainAgentId: req.session.user.id }
     }).catch(error => console.error('Sub-agent registration notification failed:', error.message));
     void notifyUser(result.insertId, {
       type: 'subagent_pending',
       title: `Your ${label} account is pending approval`,
-      body: `Your Makazi Go sub-agent account was created by your main agent. You can sign in after founder approval.`,
+      body: `Your Makazi Go team account was created by your property manager. You can sign in after founder approval.`,
       data: { ...notificationData, mainAgentId: req.session.user.id }
     }).catch(error => console.error('Sub-agent welcome notification failed:', error.message));
     res.status(201).json({
@@ -2517,19 +2736,28 @@ app.post('/api/agent/subagents', requireAuth, requireRole('agent'), upload.singl
   } finally { connection.release(); }
 });
 
-app.patch('/api/agent/subagents/:id', requireAuth, requireRole('agent'), async (req, res, next) => {
+app.patch('/api/agent/subagents/:id', requireAuth, requireAgentAccess('team.manage'), async (req, res, next) => {
   try {
     if (req.session.user.isSubAgent) return res.status(403).json({ error: 'Only the main agent account can manage sub-agents' });
     let permissions = req.body.permissions;
     const allowed = new Set(SUB_AGENT_PERMISSIONS.map(item => item.key));
     permissions = [...new Set(Array.isArray(permissions) ? permissions : [])].filter(permission => allowed.has(permission));
     if (!permissions.length) return res.status(400).json({ error: 'Keep at least one action enabled for this sub-agent' });
-    const [[account]] = await pool.query('SELECT id FROM agent_subaccounts WHERE id=? AND main_agent_user_id=?', [req.params.id, req.session.user.id]);
+    const [[account]] = await pool.query('SELECT id, subagent_user_id userId, status FROM agent_subaccounts WHERE id=? AND main_agent_user_id=?', [req.params.id, req.session.user.id]);
     if (!account) return res.status(404).json({ error: 'Sub-agent not found' });
+    if (account.status === 'pending' && req.body.status === 'active') {
+      return res.status(409).json({ error: 'Founder approval is required before a pending team account can be activated.' });
+    }
     await pool.query('DELETE FROM agent_subaccount_permissions WHERE subaccount_id=?', [account.id]);
     for (const permission of permissions) await pool.execute('INSERT INTO agent_subaccount_permissions (subaccount_id, permission_key) VALUES (?, ?)', [account.id, permission]);
     if (req.body.status && ['active', 'suspended', 'revoked'].includes(req.body.status)) await pool.execute('UPDATE agent_subaccounts SET status=? WHERE id=?', [req.body.status, account.id]);
     await audit(req, 'subagent_permissions_updated', 'agent_subaccount', account.id, { permissions });
+    void notifyUser(account.userId, {
+      type: 'team_access_updated',
+      title: 'Your team access was updated',
+      body: 'Your team permissions or account status changed. Sign in to review your updated access.',
+      data: { subaccountId: Number(account.id), status: req.body.status || null }
+    }).catch(error => console.error('Team access notification failed:', error.message));
     res.json({ ok: true, permissions });
   } catch (error) { next(error); }
 });
@@ -2641,6 +2869,24 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     if (structureType && !['house', 'apartment', 'room', 'land_plot', 'guesthouse', 'serviced_apartment', 'hotel', 'commercial', 'venue'].includes(structureType)) return res.status(400).json({ error: 'Choose a valid structure type' });
     if (privacyType && !['entire_place', 'private_room', 'shared_room'].includes(privacyType)) return res.status(400).json({ error: 'Choose a valid privacy type' });
     if (!['national_id', 'passport', 'drivers_license', 'business_license'].includes(documentType)) return res.status(400).json({ error: 'Invalid registration document type' });
+    const ownerId = agentOwnerId(req);
+    let ownerAuthorized = req.session.user.roles.includes('property_owner');
+    if (!ownerAuthorized && req.session.user.isSubAgent && req.session.user.mainAgentId) {
+      const [[ownerRole]] = await pool.execute(
+        `SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+         WHERE ur.user_id=? AND r.name='property_owner' LIMIT 1`,
+        [req.session.user.mainAgentId]
+      );
+      ownerAuthorized = Boolean(ownerRole);
+    }
+    const ownerPublicationData = ownerAuthorized
+      ? await getOwnerOrganizationData(pool, ownerId)
+      : null;
+    const directPublishing = ownerAuthorized && canOwnerPublishDirectly({
+      role: 'property_owner',
+      ...ownerPublicationData.publication
+    });
+    const listingStatus = directPublishing ? 'published' : 'pending_review';
     savePhase = 'lookup_property_type';
     const [types] = await pool.execute('SELECT id FROM property_types WHERE name=?', [journey.propertyType]);
     if (!types.length) return res.status(400).json({ error: 'Invalid property type' });
@@ -2656,7 +2902,7 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     ];
     const slug = `${String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${Date.now().toString(36)}`;
     savePhase = 'store_identity_document';
-    const storedDocument = await storePrivateDocument(document, agentOwnerId(req));
+    const storedDocument = await storePrivateDocument(document, ownerId);
     const uploadBatchId = crypto.randomUUID();
     const storedMedia = new Array(media.length);
     let nextMediaIndex = 0;
@@ -2689,19 +2935,20 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
         bedrooms, beds, bathrooms, max_guests, address_line1, neighborhood,
         district, ward, city, region, property_size, furnished, country_code, latitude, longitude,
         approximate_latitude, approximate_longitude, ownership_proof_key, ownership_proof_status,
-        venue_type,seated_capacity,standing_capacity,venue_room_count,venue_details,venue_rules,venue_pricing,venue_availability
+        venue_type,seated_capacity,standing_capacity,venue_room_count,venue_details,venue_rules,venue_pricing,venue_availability,
+        published_at
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, "pending_review",
+        ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, "TZS",
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         UTC_TIMESTAMP(),
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, IF(?="published", UTC_TIMESTAMP(), NULL)
       )`,
       [
-        agentOwnerId(req), agentOwnerId(req), types[0].id, structureType || null, privacyType || null,
-        title, slug, description, bookingMode, journey.rentalMode, journey.transactionType,
+        ownerId, ownerId, types[0].id, structureType || null, privacyType || null,
+        title, slug, description, listingStatus, bookingMode, journey.rentalMode, journey.transactionType,
         journey.prices.salePrice, journey.prices.nightlyPrice, journey.prices.monthlyPrice, journey.prices.yearlyPrice,
         journey.plotSize, journey.plotSizeUnit, journey.landUse, journey.titleStatus,
         journey.floorArea, journey.commercialUse, JSON.stringify(categoryDetails.value),
@@ -2709,7 +2956,8 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
         addressLine1, neighborhood, district, ward, city, region, propertySize, furnished,
         countryCode, latitude, longitude, latitude, longitude, storedDocument.key, 'pending',
         venueDetails.type, seatedCapacity, standingCapacity, venueRoomCount,
-        JSON.stringify(venueDetails), JSON.stringify(venueRules), JSON.stringify(venuePricing), JSON.stringify(venueAvailability)
+        JSON.stringify(venueDetails), JSON.stringify(venueRules), JSON.stringify(venuePricing), JSON.stringify(venueAvailability),
+        listingStatus
       ]
     );
     await connection.execute(
@@ -2719,11 +2967,18 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     await connection.execute(
       `INSERT INTO listing_verification_events
        (listing_id, actor_user_id, actor_label, check_name, previous_status, new_status, reason)
-       VALUES (?, ?, ?, 'listing', NULL, 'submitted', 'Property submitted for independent review')`,
-      [result.insertId, req.session.user.id, `${req.session.user.firstName || ''} ${req.session.user.lastName || ''}`.trim() || 'Makazi Go agent']
+       VALUES (?, ?, ?, 'listing', NULL, 'submitted', ?)`,
+      [
+        result.insertId,
+        req.session.user.id,
+        `${req.session.user.firstName || ''} ${req.session.user.lastName || ''}`.trim() || 'Makazi Go agent',
+        directPublishing ? 'Owner submitted listing documents for post-publication verification' : 'Property submitted for independent review'
+      ]
     );
     savePhase = 'insert_identity_verification';
-    await connection.execute('INSERT INTO identity_verifications (user_id, document_type, document_country, document_last4, document_file_key, encryption_version) VALUES (?, ?, ?, ?, ?, ?)', [agentOwnerId(req), documentType, documentCountry, documentLast4 || null, storedDocument.key, storedDocument.encryptionVersion]);
+    if (!ownerAuthorized) {
+      await connection.execute('INSERT INTO identity_verifications (user_id, document_type, document_country, document_last4, document_file_key, encryption_version) VALUES (?, ?, ?, ?, ?, ?)', [ownerId, documentType, documentCountry, documentLast4 || null, storedDocument.key, storedDocument.encryptionVersion]);
+    }
     for (const [index, { file, stored, isVideo }] of storedMedia.entries()) {
       savePhase = 'insert_listing_media';
       await connection.execute('INSERT INTO listing_media (listing_id, media_type, storage_key, public_url, caption, sort_order, is_cover) VALUES (?, ?, ?, ?, ?, ?, ?)', [result.insertId, isVideo ? 'video' : 'image', stored.key, stored.url, String(req.body[`caption${index}`] || '').slice(0, 255), index, index === 0]);
@@ -2738,13 +2993,23 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     await connection.commit();
     void audit(req, 'agent_listing_created', 'listing', result.insertId)
       .catch(error => console.error('Listing audit failed:', error.message));
-    void notifyAdministrators({
-      type: 'listing_pending_moderation',
-      title: 'New agent listing needs moderation',
-      body: `"${title}" was submitted by ${req.session.user.firstName || 'an agent'} and is pending review.`,
-      data: { listingId: result.insertId, status: 'pending_review' }
-    }).catch(error => console.error('Listing moderation notification failed:', error.message));
-    res.status(201).json({ id: result.insertId, status: 'pending_review' });
+    if (!directPublishing) {
+      void notifyAdministrators({
+        type: 'listing_pending_moderation',
+        title: 'New agent listing needs moderation',
+        body: `"${title}" was submitted by ${req.session.user.firstName || 'an agent'} and is pending review.`,
+        data: { listingId: result.insertId, status: listingStatus }
+      }).catch(error => console.error('Listing moderation notification failed:', error.message));
+    }
+    void notifyUser(ownerId, {
+      type: directPublishing ? 'owner_listing_published' : 'listing_pending_moderation',
+      title: directPublishing ? 'Property published' : 'Property submitted for review',
+      body: directPublishing
+        ? `"${title}" is live. Property ownership and verification checks remain pending until independently confirmed.`
+        : `"${title}" is pending administrator review.`,
+      data: { listingId: Number(result.insertId), status: listingStatus }
+    }).catch(error => console.error('Listing submission notification failed:', error.message));
+    res.status(201).json({ id: result.insertId, status: listingStatus, directPublished: directPublishing });
   } catch (error) {
     error.listingSavePhase = savePhase;
     if (error.code === 'ER_DATA_OUT_OF_RANGE') {
@@ -2949,16 +3214,28 @@ app.post('/api/owner/listings/:id/revoke-agent', requireAuth, requireAgentAccess
   try {
     const listingId = positiveId(req.params.id);
     const [[listing]] = await pool.execute(
-      'SELECT id FROM listings WHERE id=? AND owner_user_id=?',
+      'SELECT id, title FROM listings WHERE id=? AND owner_user_id=?',
       [listingId, agentOwnerId(req)]
     );
     if (!listing) return res.status(404).json({ error: 'Listing not found or you do not own it' });
+    const [[invitation]] = await pool.execute(
+      'SELECT agent_user_id FROM listing_agent_invitations WHERE listing_id=? AND owner_user_id=? AND status="accepted" ORDER BY invited_at DESC LIMIT 1',
+      [listingId, agentOwnerId(req)]
+    );
     await pool.execute(
-      'UPDATE listing_agent_invitations SET status="revoked",responded_at=UTC_TIMESTAMP() WHERE listing_id=? AND status="accepted"',
-      [listingId]
+      'UPDATE listing_agent_invitations SET status="revoked",responded_at=UTC_TIMESTAMP() WHERE listing_id=? AND owner_user_id=? AND status="accepted"',
+      [listingId, agentOwnerId(req)]
     );
     await pool.execute('UPDATE listings SET managing_agent_id=NULL WHERE id=?', [listingId]);
     await audit(req, 'listing_agent_revoked', 'listing', listingId);
+    if (invitation) {
+      void notifyUser(invitation.agent_user_id, {
+        type: 'listing_agent_revoked',
+        title: 'Property assignment ended',
+        body: `Your access to manage "${listing.title}" was removed by its owner.`,
+        data: { listingId, ownerId: agentOwnerId(req) }
+      }).catch(error => console.error('Agent revocation notification failed:', error.message));
+    }
     res.json({ ok: true });
   } catch (error) { next(error); }
 });
@@ -2983,7 +3260,9 @@ app.post('/api/agent/invitations/:id/decision', requireAuth, requireAgentAccess(
     const status = req.body.status === 'accepted' ? 'accepted' : req.body.status === 'declined' ? 'declined' : null;
     if (!status) return res.status(400).json({ error: 'Choose accepted or declined' });
     const [[invitation]] = await pool.execute(
-      'SELECT id,listing_id,owner_user_id FROM listing_agent_invitations WHERE id=? AND agent_user_id=? AND status="pending"',
+      `SELECT lai.id,lai.listing_id,lai.owner_user_id,l.title
+       FROM listing_agent_invitations lai JOIN listings l ON l.id=lai.listing_id
+       WHERE lai.id=? AND lai.agent_user_id=? AND lai.status="pending"`,
       [invitationId, agentOwnerId(req)]
     );
     if (!invitation) return res.status(404).json({ error: 'Invitation not found' });
@@ -2995,6 +3274,12 @@ app.post('/api/agent/invitations/:id/decision', requireAuth, requireAgentAccess(
       await pool.execute('UPDATE listings SET managing_agent_id=? WHERE id=? AND owner_user_id=?', [agentOwnerId(req), invitation.listing_id, invitation.owner_user_id]);
     }
     await audit(req, `listing_agent_invitation_${status}`, 'listing', invitation.listing_id, { invitationId });
+    void notifyUser(invitation.owner_user_id, {
+      type: `listing_agent_invitation_${status}`,
+      title: status === 'accepted' ? 'Agent accepted your invitation' : 'Agent declined your invitation',
+      body: `${req.session.user.firstName || 'Your invited agent'} ${status} the invitation to manage "${invitation.title}".`,
+      data: { listingId: Number(invitation.listing_id), invitationId: Number(invitationId), status }
+    }).catch(error => console.error('Owner agent invitation response notification failed:', error.message));
     res.json({ ok: true, status });
   } catch (error) { next(error); }
 });
@@ -4114,15 +4399,19 @@ app.get('/api/admin/businesses', requireAuth, requireAdminAccess('businesses'), 
   try {
     const status = ['pending', 'verified', 'rejected'].includes(req.query.status) ? req.query.status : null;
     const params = [];
-    const where = ["b.business_type IN ('agency','developer')"];
+    const where = ["b.business_type IN ('owner','agency','developer')"];
     if (status) {
       where.push('b.status=?');
       params.push(status);
     }
-    const [businesses] = await pool.query(`
-      SELECT b.id, b.business_type, b.legal_name, b.registration_number, b.status, b.created_at,
+    const [rows] = await pool.query(`
+      SELECT b.id, b.business_type, b.legal_name, b.registration_number, b.license_number,
+             b.tax_identifier, b.country_code, b.status, b.direct_publish_enabled directPublishEnabled,
+             b.created_at, b.updated_at,
              u.id owner_user_id, u.email,
-             COALESCE(p.display_name, CONCAT(p.first_name, ' ', p.last_name), u.email) owner_name
+             COALESCE(p.display_name, CONCAT(p.first_name, ' ', p.last_name), u.email) owner_name,
+             (SELECT iv.status FROM identity_verifications iv WHERE iv.user_id=u.id ORDER BY iv.created_at DESC,iv.id DESC LIMIT 1) identityStatus,
+             (SELECT iv.expires_at FROM identity_verifications iv WHERE iv.user_id=u.id ORDER BY iv.created_at DESC,iv.id DESC LIMIT 1) identityExpiresAt
       FROM businesses b
       JOIN users u ON u.id=b.owner_user_id
       LEFT JOIN user_profiles p ON p.user_id=u.id
@@ -4130,7 +4419,28 @@ app.get('/api/admin/businesses', requireAuth, requireAdminAccess('businesses'), 
       ORDER BY b.status='pending' DESC, b.created_at DESC
       LIMIT 200
     `, params);
-    res.json({ businesses });
+    const businessIds = rows.map(business => Number(business.id));
+    const documents = businessIds.length
+      ? (await pool.query(
+        `SELECT id, business_id, document_type, original_filename, created_at
+         FROM business_documents WHERE is_current=TRUE
+         AND business_id IN (${businessIds.map(() => '?').join(',')})
+         ORDER BY created_at DESC`,
+        businessIds
+      ))[0]
+      : [];
+    res.json({
+      businesses: rows.map(business => ({
+        ...business,
+        directPublishEnabled: business.directPublishEnabled === true || business.directPublishEnabled === 1,
+        documents: documents.filter(document => Number(document.business_id) === Number(business.id)).map(document => ({
+          id: Number(document.id),
+          documentType: document.document_type,
+          filename: document.original_filename,
+          createdAt: document.created_at
+        }))
+      }))
+    });
   } catch (error) { next(error); }
 });
 
@@ -4146,7 +4456,7 @@ app.post('/api/admin/businesses/:id/decision', requireAuth, requireAdminAccess('
     await connection.beginTransaction();
     transactionStarted = true;
     const [[business]] = await connection.query(
-      "SELECT id FROM businesses WHERE id=? AND business_type IN ('agency','developer') FOR UPDATE",
+      "SELECT id, business_type, owner_user_id, legal_name FROM businesses WHERE id=? AND business_type IN ('owner','agency','developer') FOR UPDATE",
       [businessId]
     );
     if (!business) {
@@ -4154,13 +4464,39 @@ app.post('/api/admin/businesses/:id/decision', requireAuth, requireAdminAccess('
       transactionStarted = false;
       return res.status(404).json({ error: 'Organization application not found' });
     }
+    if (business.business_type === 'owner' && status === 'verified') {
+      const ownerData = await getOwnerOrganizationData(connection, business.owner_user_id, business.id);
+      if (!canEnableOwnerDirectPublishing({
+        businessType: business.business_type,
+        businessStatus: status,
+        identityStatus: ownerData.identity.status,
+        identityExpiresAt: ownerData.identity.expiresAt,
+        documentTypes: ownerData.business?.documents.map(document => document.documentType) || []
+      })) {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(409).json({ error: 'Approve the owner identity and review all required organization documents before verifying this organization.' });
+      }
+    }
     await connection.execute(
-      "UPDATE businesses SET status=? WHERE id=? AND business_type IN ('agency','developer')",
-      [status, businessId]
+      "UPDATE businesses SET status=?, direct_publish_enabled=IF(?='rejected', FALSE, direct_publish_enabled) WHERE id=? AND business_type IN ('owner','agency','developer')",
+      [status, status, businessId]
     );
-    await audit(req, `business_verification_${status}`, 'business', businessId, { reason: reason || null }, connection);
+    await audit(req, `business_verification_${status}`, 'business', businessId, {
+      reason: reason || null,
+      ownerId: Number(business.owner_user_id),
+      businessType: business.business_type
+    }, connection);
     await connection.commit();
     transactionStarted = false;
+    void notifyUser(business.owner_user_id, {
+      type: `owner_business_${status}`,
+      title: status === 'verified' ? 'Organization verified' : 'Organization review update',
+      body: status === 'verified'
+        ? 'Your organization documents are verified. An administrator can now enable direct publishing after confirming your identity.'
+        : `Your organization was not approved. ${reason}`,
+      data: { businessId, status }
+    }).catch(error => console.error('Owner organization decision notification failed:', error.message));
     res.json({ ok: true, status });
   } catch (error) {
     if (transactionStarted) await connection.rollback();
@@ -4168,6 +4504,122 @@ app.post('/api/admin/businesses/:id/decision', requireAuth, requireAdminAccess('
   } finally {
     connection.release();
   }
+});
+
+app.patch('/api/admin/businesses/:id/direct-publishing', requireAuth, requireAdminAccess('businesses'), async (req, res, next) => {
+  const businessId = positiveId(req.params.id);
+  if (!businessId || typeof req.body.enabled !== 'boolean') {
+    return res.status(400).json({ error: 'Choose a valid owner organization and publishing setting.' });
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[business]] = await connection.execute(
+      "SELECT id, owner_user_id, business_type, status FROM businesses WHERE id=? FOR UPDATE",
+      [businessId]
+    );
+    if (!business || business.business_type !== 'owner') {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Owner organization not found.' });
+    }
+    if (req.body.enabled) {
+      const ownerData = await getOwnerOrganizationData(connection, business.owner_user_id, business.id);
+      if (!canEnableOwnerDirectPublishing({
+        businessType: business.business_type,
+        businessStatus: business.status,
+        identityStatus: ownerData.identity.status,
+        identityExpiresAt: ownerData.identity.expiresAt,
+        documentTypes: ownerData.business?.documents.map(document => document.documentType) || []
+      })) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Direct publishing requires verified organization documents and a current approved owner identity.' });
+      }
+    }
+    await connection.execute('UPDATE businesses SET direct_publish_enabled=? WHERE id=?', [req.body.enabled, businessId]);
+    await audit(req, req.body.enabled ? 'owner_direct_publishing_enabled' : 'owner_direct_publishing_disabled', 'business', businessId, {
+      ownerId: Number(business.owner_user_id)
+    }, connection);
+    await connection.commit();
+    void notifyUser(business.owner_user_id, {
+      type: req.body.enabled ? 'owner_direct_publishing_enabled' : 'owner_direct_publishing_disabled',
+      title: req.body.enabled ? 'Direct publishing enabled' : 'Direct publishing disabled',
+      body: req.body.enabled
+        ? 'Your verified owner account can now publish eligible property listings without per-listing admin review.'
+        : 'An administrator disabled direct publishing for your organization.',
+      data: { businessId, enabled: req.body.enabled }
+    }).catch(error => console.error('Owner publishing permission notification failed:', error.message));
+    res.json({ ok: true, enabled: req.body.enabled });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally { connection.release(); }
+});
+
+app.post('/api/admin/business-documents/:id/download-token', requireAuth, requireAdminAccess('businesses'), async (req, res, next) => {
+  try {
+    const documentId = positiveId(req.params.id);
+    if (!documentId) return res.status(400).json({ error: 'Choose a valid organization document.' });
+    const [[document]] = await pool.execute(
+      'SELECT id, business_id FROM business_documents WHERE id=? AND is_current=TRUE',
+      [documentId]
+    );
+    if (!document) return res.status(404).json({ error: 'Organization document not found.' });
+    const token = crypto.randomBytes(32).toString('base64url');
+    const tokenHash = crypto.createHash('sha256').update(token).digest();
+    await pool.execute(
+      'INSERT INTO business_document_download_tokens (token_hash, document_id, expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 5 MINUTE))',
+      [tokenHash, documentId]
+    );
+    await audit(req, 'business_document_access_granted', 'business_document', documentId, { businessId: Number(document.business_id) });
+    res.json({ url: `/api/admin/business-documents/${documentId}/document?token=${encodeURIComponent(token)}` });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/admin/business-documents/:id/document', async (req, res, next) => {
+  const documentId = positiveId(req.params.id);
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  if (!documentId || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    return res.status(404).json({ error: 'Document access link is invalid or expired.' });
+  }
+  const tokenHash = crypto.createHash('sha256').update(token).digest();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[grant]] = await connection.execute(
+      'SELECT document_id FROM business_document_download_tokens WHERE token_hash=? AND document_id=? AND consumed_at IS NULL AND expires_at>UTC_TIMESTAMP() FOR UPDATE',
+      [tokenHash, documentId]
+    );
+    if (!grant) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Document access link is invalid or expired.' });
+    }
+    const [[document]] = await connection.execute(
+      'SELECT storage_key, encryption_version, original_filename, business_id FROM business_documents WHERE id=?',
+      [documentId]
+    );
+    if (!document?.storage_key) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Organization document not found.' });
+    }
+    await connection.execute(
+      'UPDATE business_document_download_tokens SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=? AND consumed_at IS NULL',
+      [tokenHash]
+    );
+    await connection.commit();
+    const { buffer, contentType } = await readPrivateDocument(document.storage_key, document.encryption_version);
+    await audit(req, 'business_document_downloaded', 'business_document', documentId, { businessId: Number(document.business_id) });
+    const extension = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' }[contentType];
+    res.set({
+      'Cache-Control': 'private, no-store, max-age=0',
+      'Content-Disposition': `inline; filename="business-document-${documentId}.${extension}"`,
+      'Content-Type': contentType,
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff'
+    }).send(buffer);
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally { connection.release(); }
 });
 
 app.get('/api/admin/bookings', requireAuth, requireAdminAccess('bookings'), async (req, res, next) => {
@@ -4815,12 +5267,9 @@ app.post('/api/admin/listings/:id/moderation', requireAuth, requireAdminAccess('
   try {
     const status = ['published', 'rejected', 'unpublished'].includes(req.body.status) ? req.body.status : null;
     if (!status) return res.status(400).json({ error: 'Invalid listing moderation status' });
-    const [[listing]] = await pool.query('SELECT id, title, agent_user_id, owner_user_id, ownership_proof_status FROM listings WHERE id=? AND status != "archived"', [req.params.id]);
+    const [[listing]] = await pool.query('SELECT id, title, agent_user_id, owner_user_id FROM listings WHERE id=? AND status != "archived"', [req.params.id]);
     if (!listing) return res.status(404).json({ error: 'Listing not found' });
     if (status === 'published') {
-      if (listing.ownership_proof_status !== 'approved') {
-        return res.status(409).json({ error: 'Approve ownership or advertising proof before publishing this property' });
-      }
       const actorIds = [...new Set([listing.owner_user_id, listing.agent_user_id].filter(Boolean))];
       for (const actorId of actorIds) {
         const [[identity]] = await pool.query(
@@ -4838,8 +5287,7 @@ app.post('/api/admin/listings/:id/moderation', requireAuth, requireAdminAccess('
          WHERE listing_id=?`,
         [listing.id]
       );
-      if (!verification || verification.verification_status !== 'verified'
-        || !verification.is_current) {
+      if (!isPropertyVerificationPublishable(verification)) {
         return res.status(409).json({ error: 'Complete identity, location, authorization, and document checks before publishing this property' });
       }
     }

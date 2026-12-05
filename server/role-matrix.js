@@ -25,7 +25,8 @@ const LISTING_MANAGER_PERMISSIONS = new Set([
   'messages.send',
   'media.manage',
   'identity.manage',
-  'profile.manage'
+  'profile.manage',
+  'team.manage'
 ]);
 
 export function isSupportedRole(role) {
@@ -37,7 +38,8 @@ export function canAssignRole(role, { isFounder = false } = {}) {
 }
 
 export function hasListingRolePermission(user, permission) {
-  return Array.isArray(user?.roles)
+  return !user?.isSubAgent
+    && Array.isArray(user?.roles)
     && user.roles.some(role => LISTING_MANAGER_ROLES.has(role))
     && LISTING_MANAGER_PERMISSIONS.has(permission);
 }

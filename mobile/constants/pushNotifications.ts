@@ -16,13 +16,17 @@ function easProjectId(): string | null {
   return typeof projectId === 'string' && projectId.trim() ? projectId.trim() : null;
 }
 
-export async function enablePushNotifications(): Promise<void> {
+async function registerPushDevice(requestPermission: boolean): Promise<boolean> {
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
-    throw new Error('Push notifications are available in the iOS and Android app, not the web app.');
+    if (requestPermission) throw new Error('Push notifications are available in the iOS and Android app, not the web app.');
+    return false;
   }
   const projectId = easProjectId();
   if (!projectId) {
-    throw new Error('Push setup is incomplete. Configure EXPO_PUBLIC_EAS_PROJECT_ID with the EAS project UUID, then rebuild the app.');
+    if (requestPermission) {
+      throw new Error('Push setup is incomplete. Configure EXPO_PUBLIC_EAS_PROJECT_ID with the EAS project UUID, then rebuild the app.');
+    }
+    return false;
   }
 
   if (Platform.OS === 'android') {
@@ -34,7 +38,10 @@ export async function enablePushNotifications(): Promise<void> {
     });
   }
   let permission = await Notifications.getPermissionsAsync();
-  if (!permission.granted) permission = await Notifications.requestPermissionsAsync();
+  if (!permission.granted && (requestPermission || permission.status === 'undetermined')) {
+    permission = await Notifications.requestPermissionsAsync();
+  }
+  if (!permission.granted && !requestPermission) return false;
   if (!permission.granted) {
     throw new Error('Notification permission was not granted. Enable notifications in your device settings to receive booking updates.');
   }
@@ -42,6 +49,15 @@ export async function enablePushNotifications(): Promise<void> {
   const token = await Notifications.getExpoPushTokenAsync({ projectId });
   await registerNotificationDevice(token.data, Platform.OS);
   registeredToken = token.data;
+  return true;
+}
+
+export async function enablePushNotifications(): Promise<void> {
+  await registerPushDevice(true);
+}
+
+export async function registerPushNotificationsIfPermitted(): Promise<boolean> {
+  return registerPushDevice(false);
 }
 
 export async function disablePushNotifications(): Promise<void> {

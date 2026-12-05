@@ -67,6 +67,7 @@ function activeNavigationKey(pathname: string): NavigationKey {
     || pathname.startsWith('/notifications')
     || pathname.startsWith('/agent-team')
     || pathname.startsWith('/agent-post')
+    || pathname.startsWith('/owner-workspace')
     || pathname.startsWith('/admin')
     || pathname.startsWith('/signup')
     || pathname === '/agent'

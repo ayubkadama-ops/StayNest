@@ -2380,6 +2380,48 @@ body.agent-marketplace-view .topbar .header-actions .profile-chip {
   padding: 22px;
 }
 
+.owner-workspace-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  margin: 0;
+}
+
+.owner-workspace-actions > button {
+  flex: 1 1 180px;
+}
+
+.owner-listing,
+.owner-team-card {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.owner-document-status {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+
+.owner-workspace input[type="file"] {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.owner-workspace form > label {
+  display: block;
+  margin: 12px 0;
+}
+
+.owner-team-list {
+  display: grid;
+  gap: 12px;
+}
+
 .professional-workspace-section > h3,
 .professional-section-heading h3,
 .professional-plan-card h4 {

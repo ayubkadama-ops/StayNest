@@ -8,7 +8,7 @@ import {
   Switch,
   TextInput,
 } from 'react-native';
-import { Link, useLocalSearchParams, useRouter } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
@@ -251,6 +251,13 @@ export default function AccountScreen() {
                   <Text style={styles.primaryButtonText}>
                     {user.roles.includes('agent') ? 'Open agent workspace' : 'Open property workspace'}
                   </Text>
+                </Pressable>
+              </Link>
+            ) : null}
+            {user.roles.includes('property_owner') ? (
+              <Link href={'/owner-workspace' as Href} asChild>
+                <Pressable accessibilityRole="button" style={styles.primaryButton}>
+                  <Text style={styles.primaryButtonText}>Open owner workspace</Text>
                 </Pressable>
               </Link>
             ) : null}

@@ -25,6 +25,7 @@ import {
   decideAdminIdentityVerification,
   getAdminAgentBadges,
   getAdminAuditLogs,
+  getAdminBusinessDocumentUrl,
   getAdminBusinesses,
   getAdminBookings,
   getAdminIdentityDocumentUrl,
@@ -37,6 +38,7 @@ import {
   issueAdminTemporaryPassword,
   moderateAdminReview,
   removeAdminAgentBadge,
+  setAdminOwnerDirectPublishing,
   updateAdminBookingStatus,
   updateAdminReportStatus,
   unlockAdminUser,
@@ -294,11 +296,45 @@ function OrganizationsPanel() {
       },
     ]);
   };
+  const setDirectPublishing = (business: AdminBusiness) => {
+    const enabled = !business.directPublishEnabled;
+    Alert.alert(
+      enabled ? 'Enable direct publishing?' : 'Disable direct publishing?',
+      enabled
+        ? 'This gives the verified owner permission to publish eligible listings without per-listing administrator review.'
+        : 'The owner will need administrator review for new listings.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: enabled ? 'Enable' : 'Disable',
+          style: enabled ? 'default' : 'destructive',
+          onPress: () => {
+            setBusyId(business.id);
+            setError(null);
+            void setAdminOwnerDirectPublishing(business.id, enabled)
+              .then(refresh)
+              .catch((requestError: unknown) => setError(requestError instanceof Error ? requestError.message : 'Direct-publishing access could not be updated.'))
+              .finally(() => setBusyId(null));
+          },
+        },
+      ],
+    );
+  };
+  const openDocument = async (documentId: number) => {
+    setError(null);
+    try {
+      const url = await getAdminBusinessDocumentUrl(documentId);
+      if (!await Linking.canOpenURL(url)) throw new Error('This device cannot open the secure organization document link.');
+      await Linking.openURL(url);
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The organization document could not be opened.');
+    }
+  };
 
   return (
     <View>
-      <Text style={styles.sectionTitle}>Agency and developer verification</Text>
-      <Text style={styles.bodyText}>Review organization registration details. A rejection requires a reason and each decision is audited by the server.</Text>
+      <Text style={styles.sectionTitle}>Owner, agency, and developer verification</Text>
+      <Text style={styles.bodyText}>Review owner identity and organization documents before granting direct publishing. Every document link is short-lived, single-use, and audited.</Text>
       <ActionButton label="Refresh organizations" onPress={refresh} />
       <FilterRow items={statuses} selected={status} onSelect={setStatus} />
       {error ? <ErrorCard message={error} onRetry={refresh} /> : null}
@@ -311,6 +347,24 @@ function OrganizationsPanel() {
           <Text style={styles.bodyText}>Owner: {business.ownerName} · account #{business.ownerUserId}</Text>
           <Text style={styles.bodyText}>{business.email}</Text>
           {business.registrationNumber ? <Text style={styles.bodyText}>Registration: {business.registrationNumber}</Text> : null}
+          {business.type === 'owner' ? (
+            <Text style={styles.bodyText}>
+              Identity: {business.identityStatus || 'not submitted'} · Direct publishing: {business.directPublishEnabled ? 'enabled' : 'disabled'}
+            </Text>
+          ) : null}
+          {business.documents.length ? (
+            <View style={styles.actionRow}>
+              {business.documents.map((document) => (
+                <ActionButton
+                  key={document.id}
+                  label={`View ${document.documentType.replaceAll('_', ' ')}`}
+                  onPress={() => void openDocument(document.id)}
+                />
+              ))}
+            </View>
+          ) : business.type === 'owner' ? (
+            <Text style={styles.bodyText}>No current organization documents were submitted.</Text>
+          ) : null}
           {business.createdAt ? <Text style={styles.bodyText}>{business.createdAt}</Text> : null}
           <TextInput
             accessibilityLabel={`Decision reason for organization ${business.id}`}
@@ -323,10 +377,21 @@ function OrganizationsPanel() {
             value={reasons[business.id] || ''}
           />
           {busyId === business.id ? <ActivityIndicator color="#087f5b" style={styles.loader} /> : (
-            <View style={styles.actionRow}>
-              <ActionButton label="Verify" onPress={() => decide(business, 'verified')} />
-              <ActionButton label="Reject" destructive onPress={() => decide(business, 'rejected')} />
-            </View>
+            <>
+              {business.status !== 'verified' ? (
+                <View style={styles.actionRow}>
+                  <ActionButton label="Verify" onPress={() => decide(business, 'verified')} />
+                  <ActionButton label="Reject" destructive onPress={() => decide(business, 'rejected')} />
+                </View>
+              ) : null}
+              {business.type === 'owner' && business.status === 'verified' ? (
+                <ActionButton
+                  label={business.directPublishEnabled ? 'Disable direct publishing' : 'Enable direct publishing'}
+                  destructive={business.directPublishEnabled}
+                  onPress={() => setDirectPublishing(business)}
+                />
+              ) : null}
+            </>
           )}
         </View>
       ))}

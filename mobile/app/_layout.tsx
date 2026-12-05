@@ -1,5 +1,5 @@
 import { useFonts } from 'expo-font';
-import { DefaultTheme, Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider, usePathname, useRouter, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
 import { useEffect, useRef } from 'react';
@@ -77,6 +77,7 @@ function RootLayoutNav() {
           <Stack.Screen name="admin-settings" options={{ headerShown: false }} />
           <Stack.Screen name="admin-user-detail" options={{ headerShown: false }} />
           <Stack.Screen name="admin-users" options={{ headerShown: false }} />
+          <Stack.Screen name="owner-workspace" options={{ headerShown: false }} />
         </Stack>
         <PersistentNavigation />
       </View>
@@ -99,6 +100,7 @@ function AdministratorRouteRedirect() {
 
 function NotificationResponseRouter() {
   const router = useRouter();
+  const { user } = useAuth();
   const lastResponse = useRef<string | null>(null);
 
   useEffect(() => {
@@ -111,10 +113,13 @@ function NotificationResponseRouter() {
       const data = request.content.data || {};
       const bookingId = Number(data.bookingId);
       const listingId = Number(data.listingId);
+      const businessId = Number(data.businessId);
       if (Number.isSafeInteger(bookingId) && bookingId > 0) {
         router.push({ pathname: '/bookings', params: { bookingId: String(bookingId) } });
       } else if (Number.isSafeInteger(listingId) && listingId > 0) {
         router.push({ pathname: '/listing', params: { id: String(listingId) } });
+      } else if (Number.isSafeInteger(businessId) && businessId > 0) {
+        router.push((user?.roles.includes('administrator') ? '/admin-operations?section=businesses' : '/owner-workspace') as Href);
       } else {
         router.push('/notifications');
       }
@@ -125,7 +130,7 @@ function NotificationResponseRouter() {
       if (response) openNotification(response);
     });
     return () => subscription.remove();
-  }, [router]);
+  }, [router, user?.roles]);
 
   return null;
 }
