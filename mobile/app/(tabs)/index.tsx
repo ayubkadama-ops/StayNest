@@ -701,7 +701,7 @@ export default function ExploreScreen() {
             Makazi <Text style={styles.brandAccent}>Go</Text>
           </Text>
         </Pressable>
-        <Link href="./settings" asChild>
+        <Link href="/account-settings" asChild>
           <Pressable accessibilityRole="button" accessibilityLabel="Settings" style={styles.headerNavButton}>
             <SymbolView
               name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}

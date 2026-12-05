@@ -31,6 +31,9 @@ const initialForm: ListingForm = {
   title: '',
   description: '',
   propertyType: 'house',
+  structureType: 'house',
+  privacyType: 'entire_place',
+  bookingMode: 'request',
   transactionType: 'stay',
   rentalMode: 'short_term',
   city: '',
@@ -54,6 +57,7 @@ const initialForm: ListingForm = {
   titleStatus: '',
   floorArea: '',
   commercialUse: '',
+  categoryDetails: {},
   amenities: [],
   advertisingAuthorization: '',
   authorizationNotes: '',
@@ -68,6 +72,7 @@ const categories = [
   ['hotel', 'Hotel'],
   ['land', 'Land'],
   ['commercial', 'Commercial'],
+  ['venue', 'Venue'],
 ] as const;
 
 function assetFile(asset: UploadAsset): Blob {
@@ -81,6 +86,23 @@ function getUploadAsset(asset: ImagePicker.ImagePickerAsset): UploadAsset {
     uri: asset.uri,
     name: asset.fileName || uriParts[uriParts.length - 1] || `upload.${extension}`,
     mimeType: asset.mimeType || `image/${extension}`,
+  };
+}
+
+function withTransaction(
+  form: ListingForm,
+  transactionType: ListingForm['transactionType'],
+): ListingForm {
+  return {
+    ...form,
+    transactionType,
+    rentalMode: transactionType === 'sale' || transactionType === 'rent'
+      ? 'long_term'
+      : transactionType === 'both' ? 'both' : 'short_term',
+    salePrice: transactionType === 'sale' ? form.salePrice : '',
+    nightlyPrice: ['stay', 'both'].includes(transactionType) ? form.nightlyPrice : '',
+    monthlyPrice: ['rent', 'both'].includes(transactionType) ? form.monthlyPrice : '',
+    yearlyPrice: ['rent', 'both'].includes(transactionType) ? form.yearlyPrice : '',
   };
 }
 
@@ -124,6 +146,10 @@ export default function AgentListingScreen() {
             title: listing.title,
             description: listing.description || '',
             propertyType: listing.propertyType || 'house',
+            structureType: listing.structureType || listing.propertyType || 'house',
+            privacyType: listing.privacyType || 'entire_place',
+            bookingMode: listing.bookingMode === 'instant' ? 'instant' : 'request',
+            categoryDetails: listing.categoryDetails || {},
             transactionType: transaction,
             rentalMode: transaction === 'sale' || transaction === 'rent'
               ? 'long_term'
@@ -161,6 +187,13 @@ export default function AgentListingScreen() {
 
   const setField = <K extends keyof ListingForm>(key: K, value: ListingForm[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
+    setError(null);
+  };
+  const setCategoryDetail = (key: string, value: string) => {
+    setForm((current) => ({
+      ...current,
+      categoryDetails: { ...current.categoryDetails, [key]: value },
+    }));
     setError(null);
   };
 
@@ -207,6 +240,42 @@ export default function AgentListingScreen() {
       setError('Confirm that you own or are authorized to advertise this property.');
       return;
     }
+    if (form.propertyType === 'venue') {
+      const details = form.categoryDetails;
+      const capacity = Number(details.seatedCapacity || 0) + Number(details.standingCapacity || 0);
+      const basePrice = Number(details.basePrice || 0);
+      if (!String(details.venueType || '').trim() || capacity <= 0 || !Number.isFinite(capacity)) {
+        setError('Enter the venue type and at least one seating or standing capacity.');
+        return;
+      }
+      if (!Number.isFinite(basePrice) || basePrice <= 0 || !['hourly', 'daily'].includes(String(details.pricingModel || 'hourly'))) {
+        setError('Enter a positive venue base price and choose an hourly or daily pricing model.');
+        return;
+      }
+      if (!/^\d+$/.test(form.maxGuests) || Number(form.maxGuests) < 1 || Number(form.maxGuests) > 100) {
+        setError('Set a maximum attendee count between 1 and 100.');
+        return;
+      }
+      if (details.openingHours) {
+        try {
+          const hours: unknown = JSON.parse(String(details.openingHours));
+          if (!hours || typeof hours !== 'object' || Array.isArray(hours)) throw new Error();
+        } catch {
+          setError('Opening hours must be valid JSON with weekday keys.');
+          return;
+        }
+      }
+      for (const key of ['seatedCapacity', 'standingCapacity', 'venueRoomCount', 'minimumHours', 'bufferHours']) {
+        const value = details[key];
+        if (value !== undefined && String(value).trim() !== '') {
+          const number = Number(value);
+          if (!Number.isFinite(number) || number < 0 || (key !== 'bufferHours' && number === 0)) {
+            setError(`Enter a valid ${key.replace(/([A-Z])/g, ' $1').toLowerCase()}.`);
+            return;
+          }
+        }
+      }
+    }
     setSaving(true);
     try {
       if (isEditing && listingId) {
@@ -234,10 +303,7 @@ export default function AgentListingScreen() {
   };
 
   const transactionChange = (transactionType: ListingForm['transactionType']) => {
-    const rentalMode = transactionType === 'sale' || transactionType === 'rent'
-      ? 'long_term'
-      : transactionType === 'both' ? 'both' : 'short_term';
-    setForm((current) => ({ ...current, transactionType, rentalMode }));
+    setForm((current) => withTransaction(current, transactionType));
   };
 
   if (loading) {
@@ -266,16 +332,39 @@ export default function AgentListingScreen() {
             const nextType = value;
             const nextTransaction = ['land', 'commercial'].includes(nextType)
               && ['stay', 'both'].includes(form.transactionType) ? 'rent' : form.transactionType;
-            setForm((current) => ({
-              ...current,
-              propertyType: nextType,
-              transactionType: nextTransaction,
-              rentalMode: nextTransaction === 'sale' || nextTransaction === 'rent'
-                ? 'long_term' : nextTransaction === 'both' ? 'both' : 'short_term',
-            }));
+            setForm((current) => {
+              const next = {
+                ...current,
+                propertyType: nextType,
+                structureType: nextType === 'land' ? 'land_plot' : nextType,
+                bookingMode: ['stay', 'both'].includes(nextTransaction) ? current.bookingMode : 'request',
+                bedrooms: nextType === 'venue' ? '0' : current.bedrooms,
+                beds: nextType === 'venue' ? '0' : current.beds,
+                maxGuests: nextType === 'venue' && current.propertyType !== 'venue' ? '100' : current.maxGuests,
+              };
+              return nextTransaction === current.transactionType
+                ? next
+                : withTransaction(next, nextTransaction);
+            });
           }} />
           <Text style={styles.label}>Offer</Text>
           <ChoiceRow values={allowedTransactions} selected={form.transactionType} onSelect={transactionChange} />
+          {['stay', 'both'].includes(form.transactionType) ? (
+            <>
+              <Text style={styles.label}>Booking mode</Text>
+              <ChoiceRow values={ [['request', 'Request approval'], ['instant', 'Instant booking']] } selected={form.bookingMode} onSelect={(value) => setField('bookingMode', value)} />
+            </>
+          ) : null}
+          {!['land', 'commercial'].includes(form.propertyType) ? (
+            <>
+              <Text style={styles.label}>Space offered</Text>
+              <ChoiceRow
+                values={[['entire_place', 'Entire place'], ['private_room', 'Private room'], ['shared_room', 'Shared room']]}
+                selected={form.privacyType}
+                onSelect={(value) => setField('privacyType', value)}
+              />
+            </>
+          ) : null}
         </Section>
 
         <Section title="2. Description and location">
@@ -290,7 +379,14 @@ export default function AgentListingScreen() {
 
         <Section title="3. Price and property details">
           {form.transactionType === 'sale' ? <Field label="Sale price (TZS)" value={form.salePrice} onChangeText={(value) => setField('salePrice', value)} numeric /> : null}
-          {['stay', 'both'].includes(form.transactionType) ? <Field label="Nightly price (TZS)" value={form.nightlyPrice} onChangeText={(value) => setField('nightlyPrice', value)} numeric /> : null}
+          {['stay', 'both'].includes(form.transactionType) ? (
+            <Field
+              label={form.propertyType === 'venue' ? 'Nightly reference price (TZS)' : 'Nightly price (TZS)'}
+              value={form.nightlyPrice}
+              onChangeText={(value) => setField('nightlyPrice', value)}
+              numeric
+            />
+          ) : null}
           {['rent', 'both'].includes(form.transactionType) ? (
             <>
               <Field label="Monthly price (TZS)" value={form.monthlyPrice} onChangeText={(value) => setField('monthlyPrice', value)} numeric />
@@ -314,7 +410,28 @@ export default function AgentListingScreen() {
               <ChoiceRow values={ [['office', 'Office'], ['retail', 'Retail'], ['hospitality', 'Hospitality'], ['warehouse', 'Warehouse'], ['mixed_use', 'Mixed use'], ['other', 'Other']] } selected={form.commercialUse} onSelect={(value) => setField('commercialUse', value)} />
             </>
           ) : null}
-          {!['land', 'commercial'].includes(form.propertyType) ? (
+          {form.propertyType === 'venue' ? (
+            <>
+              <Field label="Venue type" value={String(form.categoryDetails.venueType || '')} onChangeText={(value) => setCategoryDetail('venueType', value)} />
+              <Field label="Seated capacity" value={String(form.categoryDetails.seatedCapacity || '')} onChangeText={(value) => setCategoryDetail('seatedCapacity', value)} numeric />
+              <Field label="Standing capacity" value={String(form.categoryDetails.standingCapacity || '')} onChangeText={(value) => setCategoryDetail('standingCapacity', value)} numeric />
+              <Field label="Venue room count" value={String(form.categoryDetails.venueRoomCount || '')} onChangeText={(value) => setCategoryDetail('venueRoomCount', value)} numeric />
+              <Field label="Maximum attendees" value={form.maxGuests} onChangeText={(value) => setField('maxGuests', value)} numeric />
+              <Field label="Venue amenities (comma separated)" value={String(form.categoryDetails.venueAmenities || '')} onChangeText={(value) => setCategoryDetail('venueAmenities', value)} />
+              <Field label="Allowed event types (comma separated)" value={String(form.categoryDetails.allowedEventTypes || '')} onChangeText={(value) => setCategoryDetail('allowedEventTypes', value)} />
+              <Field label="Pricing model (hourly or daily)" value={String(form.categoryDetails.pricingModel || 'hourly')} onChangeText={(value) => setCategoryDetail('pricingModel', value)} />
+              <Field label="Base venue price (TZS)" value={String(form.categoryDetails.basePrice || '')} onChangeText={(value) => setCategoryDetail('basePrice', value)} numeric />
+              <Field label="Minimum booking hours" value={String(form.categoryDetails.minimumHours || '')} onChangeText={(value) => setCategoryDetail('minimumHours', value)} numeric />
+              <Field label="Buffer hours between events" value={String(form.categoryDetails.bufferHours || '')} onChangeText={(value) => setCategoryDetail('bufferHours', value)} numeric />
+              <Field label="Noise cutoff or restrictions" value={String(form.categoryDetails.noiseCutoff || '')} onChangeText={(value) => setCategoryDetail('noiseCutoff', value)} />
+              <Text style={styles.label}>Alcohol allowed</Text>
+              <ChoiceRow values={[['', 'Not specified'], ['yes', 'Allowed'], ['no', 'Not allowed']]} selected={String(form.categoryDetails.alcoholAllowed || '')} onSelect={(value) => setCategoryDetail('alcoholAllowed', value)} />
+              <Text style={styles.label}>Outside catering allowed</Text>
+              <ChoiceRow values={[['', 'Not specified'], ['yes', 'Allowed'], ['no', 'Not allowed']]} selected={String(form.categoryDetails.outsideCateringAllowed || '')} onSelect={(value) => setCategoryDetail('outsideCateringAllowed', value)} />
+              <Field label="Opening hours (JSON by weekday, optional)" value={String(form.categoryDetails.openingHours || '')} onChangeText={(value) => setCategoryDetail('openingHours', value)} multiline />
+            </>
+          ) : null}
+          {!['land', 'commercial', 'venue'].includes(form.propertyType) ? (
             <>
               <Field label="Property area (m²)" value={form.propertySize} onChangeText={(value) => setField('propertySize', value)} numeric />
               <Text style={styles.label}>Furnishing</Text>

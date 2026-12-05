@@ -448,7 +448,15 @@ function AgentBookingCard({
   onDecision: (booking: AgentBooking, status: AgentBookingDecision) => void;
 }) {
   const customerName = [booking.firstName, booking.lastName].filter(Boolean).join(' ') || 'Customer';
-  const dates = booking.appointmentAt
+  const venueSchedule = [
+    booking.checkIn ? formatDate(booking.checkIn) : null,
+    booking.startTime && booking.endTime
+      ? `${booking.startTime.slice(0, 5)} to ${booking.endTime.slice(0, 5)}`
+      : null,
+  ].filter(Boolean).join(' · ');
+  const dates = booking.bookingKind === 'venue'
+    ? `Venue · ${venueSchedule || 'Schedule not provided'}`
+    : booking.appointmentAt
     ? `Viewing · ${formatDate(booking.appointmentAt)}`
     : booking.checkIn && booking.checkOut
       ? `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)}`
@@ -464,7 +472,12 @@ function AgentBookingCard({
       <Text style={styles.itemMeta}>{[booking.city, dates].filter(Boolean).join(' · ')}</Text>
       <View style={styles.bookingDetails}>
         {booking.bookingCode ? <Text style={styles.itemMeta}>Request {booking.bookingCode}</Text> : null}
-        {booking.guests !== null ? <Text style={styles.itemMeta}>{booking.guests} guests</Text> : null}
+        {booking.eventType ? <Text style={styles.itemMeta}>Event: {booking.eventType}</Text> : null}
+        {booking.guests !== null ? (
+          <Text style={styles.itemMeta}>
+            {booking.guests} {booking.bookingKind === 'venue' ? 'attendees' : 'guests'}
+          </Text>
+        ) : null}
         {booking.totalAmount !== null ? (
           <Text style={styles.bookingAmount}>
             {booking.currency || 'TZS'} {booking.totalAmount.toLocaleString()}

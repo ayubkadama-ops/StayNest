@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 
 export type RentalMode = '' | 'short_term' | 'long_term';
 export type ListingTransaction = '' | 'sale' | 'rent' | 'stay';
@@ -64,6 +65,11 @@ export type ListingSummary = {
   titleStatus: string | null;
   floorArea: number | null;
   commercialUse: string | null;
+  categoryDetails: Record<string, string | number> | null;
+  venueType: string | null;
+  seatedCapacity: number | null;
+  standingCapacity: number | null;
+  venueRoomCount: number | null;
   beds: number | null;
   bedrooms: number | null;
   bathrooms: number | null;
@@ -202,6 +208,7 @@ export type AgentDirectoryItem = {
   firstName: string;
   lastName: string;
   city: string | null;
+  agencyName: string | null;
   profileImageUrl: string | null;
   bio: string | null;
   online: boolean;
@@ -210,6 +217,11 @@ export type AgentDirectoryItem = {
   listings: number;
   rating: number;
   reviewCount: number;
+};
+
+export type MarketplaceSearchResults = {
+  listings: ListingSummary[];
+  agents: AgentDirectoryItem[];
 };
 
 export type LiveMarketplaceListing = {
@@ -266,22 +278,36 @@ export type BookingRequestInput =
     bookingKind: 'viewing';
     appointmentAt: string;
     idempotencyKey: string;
+  }
+  | {
+    listingId: number;
+    bookingKind: 'venue';
+    date: string;
+    startTime: string;
+    endTime: string;
+    guests: number;
+    eventType: string;
+    addons: string[];
+    idempotencyKey: string;
   };
 
 export type BookingRequestReceipt = {
   bookingId: number;
   bookingCode: string;
   amount: number;
-  bookingKind: 'stay' | 'viewing';
+  bookingKind: 'stay' | 'viewing' | 'venue';
 };
 
 export type AccountBooking = {
   id: number;
   bookingCode: string;
-  bookingKind: 'stay' | 'viewing';
+  bookingKind: 'stay' | 'viewing' | 'venue';
   appointmentAt: string | null;
   checkIn: string | null;
   checkOut: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  eventType: string | null;
   totalAmount: number;
   currency: string;
   status: string;
@@ -297,10 +323,13 @@ export type AccountBooking = {
 export type BookingDetail = {
   id: number;
   bookingCode: string;
-  bookingKind: 'stay' | 'viewing';
+  bookingKind: 'stay' | 'viewing' | 'venue';
   appointmentAt: string | null;
   checkIn: string | null;
   checkOut: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  eventType: string | null;
   guests: number;
   totalAmount: number;
   currency: string;
@@ -332,6 +361,8 @@ export type SessionUser = {
   roles: string[];
   isSubAgent: boolean;
   permissions: string[];
+  avatarUrl: string | null;
+  profileImageUrl: string | null;
 };
 
 export type NotificationPreferences = {
@@ -439,10 +470,14 @@ export type AgentListing = {
   floorArea?: number | null;
   commercialUse?: string | null;
   propertyType?: string | null;
+  structureType?: string | null;
+  privacyType?: string | null;
+  bookingMode?: string | null;
   bedrooms?: number | null;
   beds?: number | null;
   bathrooms?: number | null;
   maxGuests?: number | null;
+  categoryDetails?: Record<string, string | number> | null;
 };
 
 export type AgentListingInput = {
@@ -472,6 +507,10 @@ export type AgentListingInput = {
   titleStatus: string;
   floorArea: string;
   commercialUse: string;
+  structureType: string;
+  privacyType: string;
+  bookingMode: 'request' | 'instant';
+  categoryDetails: Record<string, string | number>;
   amenities: string[];
   advertisingAuthorization: string;
   authorizationNotes: string;
@@ -486,6 +525,9 @@ export type AgentBooking = {
   appointmentAt: string | null;
   checkIn: string | null;
   checkOut: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  eventType: string | null;
   guests: number | null;
   totalAmount: number | null;
   currency: string | null;
@@ -794,6 +836,11 @@ function parseListing(value: unknown): ListingSummary {
     titleStatus: nullableString(value.titleStatus, 'title status'),
     floorArea: nullableNumber(value.floorArea, 'floor area'),
     commercialUse: nullableString(value.commercialUse, 'commercial use'),
+    categoryDetails: parseCategoryDetails(value.categoryDetails),
+    venueType: nullableString(value.venueType, 'venue type'),
+    seatedCapacity: nullableNumber(value.seatedCapacity, 'seated capacity'),
+    standingCapacity: nullableNumber(value.standingCapacity, 'standing capacity'),
+    venueRoomCount: nullableNumber(value.venueRoomCount, 'venue room count'),
     beds: nullableNumber(value.beds, 'beds'),
     bedrooms: nullableNumber(value.bedrooms, 'bedrooms'),
     bathrooms: nullableNumber(value.bathrooms, 'bathrooms'),
@@ -810,6 +857,27 @@ function parseListing(value: unknown): ListingSummary {
     saved: nullableBoolean(value.saved, 'saved state'),
     liked: nullableBoolean(value.liked, 'liked state'),
   };
+}
+
+function parseCategoryDetails(value: unknown): Record<string, string | number> | null {
+  if (value === undefined || value === null || value === '') return null;
+  let details: unknown = value;
+  if (typeof value === 'string') {
+    try {
+      details = JSON.parse(value);
+    } catch {
+      throw new Error('The listings response contains invalid category details.');
+    }
+  }
+  if (!isRecord(details)) throw new Error('The listings response contains invalid category details.');
+  const result: Record<string, string | number> = {};
+  Object.entries(details).forEach(([key, detail]) => {
+    if (typeof detail !== 'string' && (typeof detail !== 'number' || !Number.isFinite(detail))) {
+      throw new Error('The listings response contains invalid category details.');
+    }
+    result[key] = detail;
+  });
+  return result;
 }
 
 function requiredAgentCount(value: unknown, field: string): number {
@@ -859,6 +927,10 @@ function parseAgentListing(value: unknown): AgentListing {
     floorArea: nullableNumber(value.floor_area, 'floor area'),
     commercialUse: nullableString(value.commercial_use, 'commercial use'),
     propertyType: nullableString(value.property_type, 'listing property type'),
+    structureType: nullableString(value.structure_type, 'listing structure type'),
+    privacyType: nullableString(value.privacy_type, 'listing privacy type'),
+    bookingMode: nullableString(value.booking_mode, 'listing booking mode'),
+    categoryDetails: parseCategoryDetails(value.category_details ?? value.categoryDetails),
     bedrooms: nullableNumber(value.bedrooms, 'bedrooms'),
     beds: nullableNumber(value.beds, 'beds'),
     bathrooms: nullableNumber(value.bathrooms, 'bathrooms'),
@@ -884,6 +956,9 @@ function parseAgentBooking(value: unknown): AgentBooking {
     appointmentAt: nullableString(value.appointmentAt, 'appointment time'),
     checkIn: nullableString(value.checkIn, 'check-in date'),
     checkOut: nullableString(value.checkOut, 'check-out date'),
+    startTime: nullableString(value.startTime, 'booking start time'),
+    endTime: nullableString(value.endTime, 'booking end time'),
+    eventType: nullableString(value.eventType, 'booking event type'),
     guests: nullableNumber(value.guests, 'guest count'),
     totalAmount: nullableNumber(value.totalAmount, 'booking total'),
     currency: nullableString(value.currency, 'booking currency'),
@@ -899,15 +974,33 @@ function parseAgentBooking(value: unknown): AgentBooking {
 function getApiOrigin(): string {
   const expoOrigin = Constants.expoConfig?.extra?.apiOrigin;
   const originValue = expoOrigin === undefined ? process.env.EXPO_PUBLIC_API_URL : expoOrigin;
-  if (typeof originValue !== 'string') {
+  const configuredOrigin = typeof originValue === 'string' ? originValue.trim() : '';
+  if (originValue !== undefined && typeof originValue !== 'string') {
     throw new Error('The app configuration contains an invalid API origin.');
   }
-  if (!originValue.trim()) {
+
+  const isLoopback = (hostname: string) => (
+    ['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0'].includes(hostname.toLowerCase())
+  );
+  const expoHostUri = Constants.expoConfig?.hostUri;
+  let developmentHost: string | null = null;
+  if (expoHostUri) {
+    try {
+      const hostUrl = new URL(expoHostUri.includes('://') ? expoHostUri : `http://${expoHostUri}`);
+      if (!isLoopback(hostUrl.hostname)) developmentHost = hostUrl.hostname;
+    } catch {
+      developmentHost = null;
+    }
+  }
+
+  if (!configuredOrigin) {
+    if (__DEV__ && developmentHost) return `http://${developmentHost}:3000`;
+    if (__DEV__ && Platform.OS === 'android') return 'http://10.0.2.2:3000';
+    if (__DEV__ && Platform.OS === 'ios') return 'http://localhost:3000';
     throw new Error(
-      'Set EXPO_PUBLIC_API_URL before starting Expo. Android emulator: http://10.0.2.2:3000; physical device: http://<computer-LAN-IP>:3000.',
+      'Set EXPO_PUBLIC_API_URL to the shared backend HTTP(S) origin before starting the app.',
     );
   }
-  const configuredOrigin = originValue.trim();
 
   let parsed: URL;
   try {
@@ -931,6 +1024,12 @@ function getApiOrigin(): string {
     throw new Error(
       'EXPO_PUBLIC_API_URL must be an HTTP(S) origin. Use http://10.0.2.2:3000 for an Android emulator or http://<computer-LAN-IP>:3000 for a physical device.',
     );
+  }
+
+  if (__DEV__ && Platform.OS !== 'web' && isLoopback(parsed.hostname)) {
+    const port = parsed.port || '3000';
+    if (developmentHost) return `${parsed.protocol}//${developmentHost}:${port}`;
+    if (Platform.OS === 'android') return `http://10.0.2.2:${port}`;
   }
 
   return parsed.origin;
@@ -1014,6 +1113,8 @@ function parseSessionUser(value: unknown): SessionUser {
     roles,
     isSubAgent: value.isSubAgent === true,
     permissions,
+    avatarUrl: nullableString(value.avatarUrl, 'account avatar'),
+    profileImageUrl: nullableString(value.profileImageUrl, 'account profile photo'),
   };
 }
 
@@ -1493,6 +1594,7 @@ export async function getAgentDirectory(page = 1): Promise<{
       firstName: nullableString(value.firstName, 'agent first name') ?? 'Makazi',
       lastName: nullableString(value.lastName, 'agent last name') ?? 'Go',
       city: nullableString(value.city, 'agent city'),
+      agencyName: nullableString(value.agencyName, 'agent agency'),
       profileImageUrl: nullableString(value.profileImageUrl, 'agent photo'),
       bio: nullableString(value.bio, 'agent biography'),
       online: value.online === true || value.online === 1,
@@ -1509,6 +1611,41 @@ export async function getAgentDirectory(page = 1): Promise<{
     hasMore: agents.length === limit,
     agents,
   };
+}
+
+export async function searchMarketplace(query: string, type: 'estate' | 'agent'): Promise<MarketplaceSearchResults> {
+  const cleanQuery = query.trim();
+  if (cleanQuery.length < 2) return { listings: [], agents: [] };
+  const payload = await getJson(`/api/search?type=${type}&q=${encodeURIComponent(cleanQuery)}`);
+  if (!isRecord(payload) || payload.type !== type) {
+    throw new Error('The server returned an invalid marketplace search response.');
+  }
+  if (type === 'agent') {
+    if (!Array.isArray(payload.agents)) throw new Error('The server returned invalid agent search results.');
+    return {
+      listings: [],
+      agents: payload.agents.map((value): AgentDirectoryItem => {
+        if (!isRecord(value)) throw new Error('The server returned an invalid agent search result.');
+        return {
+          id: requiredId(value.id),
+          firstName: nullableString(value.firstName, 'agent first name') ?? 'Makazi',
+          lastName: nullableString(value.lastName, 'agent last name') ?? 'Go',
+          city: nullableString(value.city, 'agent city'),
+          agencyName: nullableString(value.agencyName, 'agent agency'),
+          profileImageUrl: nullableString(value.profileImageUrl, 'agent photo'),
+          bio: nullableString(value.bio, 'agent biography'),
+          online: false,
+          badgeLabel: nullableString(value.badgeLabel, 'agent badge'),
+          followers: nullableNumber(value.followers, 'agent followers') ?? 0,
+          listings: 0,
+          rating: 0,
+          reviewCount: 0,
+        };
+      }),
+    };
+  }
+  if (!Array.isArray(payload.listings)) throw new Error('The server returned invalid property search results.');
+  return { listings: payload.listings.map(parseListing), agents: [] };
 }
 
 export async function getLiveMarketplaceListings(): Promise<LiveMarketplaceListing[]> {
@@ -1762,6 +1899,7 @@ export async function createAgentListing(
   for (const [key, value] of Object.entries(input)) {
     if (Array.isArray(value)) form.append(key, value.join(','));
     else if (typeof value === 'boolean') form.append(key, value ? 'true' : 'false');
+    else if (key === 'categoryDetails') form.append(key, JSON.stringify(value));
     else form.append(key, String(value));
   }
   form.append('document', document, documentFilename);
@@ -1815,6 +1953,10 @@ export async function updateAgentListing(id: number, input: AgentListingInput): 
     titleStatus: input.titleStatus || null,
     floorArea: input.floorArea || null,
     commercialUse: input.commercialUse || null,
+    structureType: input.structureType || null,
+    privacyType: input.privacyType || null,
+    bookingMode: input.bookingMode,
+    categoryDetails: input.categoryDetails,
     amenities: input.amenities.join(','),
   });
   if (!isRecord(payload) || payload.ok !== true || typeof payload.status !== 'string') {
@@ -2492,6 +2634,35 @@ export async function createBookingRequest(input: BookingRequestInput): Promise<
       checkOut: input.checkOut,
       guests: input.guests,
     };
+  } else if (input.bookingKind === 'venue') {
+    const date = new Date(`${input.date}T00:00:00Z`);
+    const isCalendarDate = /^\d{4}-\d{2}-\d{2}$/.test(input.date)
+      && Number.isFinite(date.getTime())
+      && date.toISOString().slice(0, 10) === input.date;
+    if (!isCalendarDate
+      || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(input.startTime)
+      || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(input.endTime)
+      || input.endTime <= input.startTime) {
+      throw new Error('Choose a valid venue date and a finish time after the start time.');
+    }
+    if (!Number.isSafeInteger(input.guests) || input.guests < 1 || input.guests > 100) {
+      throw new Error('Choose a valid attendee count.');
+    }
+    const eventType = input.eventType.trim();
+    if (!eventType || eventType.length > 80) throw new Error('Enter an event type of 1 to 80 characters.');
+    if (input.addons.length > 20 || input.addons.some((addon) => typeof addon !== 'string' || addon.length > 80)) {
+      throw new Error('Choose valid venue add-ons.');
+    }
+    body = {
+      listingId: input.listingId,
+      bookingKind: input.bookingKind,
+      checkIn: input.date,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      guests: input.guests,
+      eventType,
+      addons: input.addons,
+    };
   } else {
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(input.appointmentAt)
       || !Number.isFinite(Date.parse(input.appointmentAt))) {
@@ -2537,7 +2708,7 @@ export async function getAccountBookings(): Promise<AccountBooking[]> {
     const bookingCode = nullableString(value.booking_code, 'booking code');
     const totalAmount = nullableNumber(value.total_amount, 'booking total');
     if (!title || !currency || !status || !paymentStatus || !bookingCode || totalAmount === null
-      || (bookingKind !== 'stay' && bookingKind !== 'viewing')) {
+      || (bookingKind !== 'stay' && bookingKind !== 'viewing' && bookingKind !== 'venue')) {
       throw new Error('The server returned incomplete booking history details.');
     }
     return {
@@ -2547,6 +2718,9 @@ export async function getAccountBookings(): Promise<AccountBooking[]> {
       appointmentAt: nullableString(value.appointment_at, 'appointment time'),
       checkIn: nullableString(value.check_in, 'check-in date'),
       checkOut: nullableString(value.check_out, 'check-out date'),
+      startTime: nullableString(value.start_time, 'booking start time'),
+      endTime: nullableString(value.end_time, 'booking end time'),
+      eventType: nullableString(value.event_type, 'booking event type'),
       totalAmount,
       currency,
       status,
@@ -2577,7 +2751,7 @@ export async function getBookingDetails(id: number): Promise<BookingDetail> {
   const guests = nullableNumber(value.guests, 'booking guest count');
   const totalAmount = nullableNumber(value.totalAmount, 'booking total');
   if (!title || !bookingCode || !currency || !status || !paymentStatus || guests === null || totalAmount === null
-    || (bookingKind !== 'stay' && bookingKind !== 'viewing')) {
+    || (bookingKind !== 'stay' && bookingKind !== 'viewing' && bookingKind !== 'venue')) {
     throw new Error('The server returned incomplete booking details.');
   }
   return {
@@ -2587,6 +2761,9 @@ export async function getBookingDetails(id: number): Promise<BookingDetail> {
     appointmentAt: nullableString(value.appointmentAt, 'appointment time'),
     checkIn: nullableString(value.checkIn, 'check-in date'),
     checkOut: nullableString(value.checkOut, 'check-out date'),
+    startTime: nullableString(value.startTime, 'booking start time'),
+    endTime: nullableString(value.endTime, 'booking end time'),
+    eventType: nullableString(value.eventType, 'booking event type'),
     guests,
     totalAmount,
     currency,

@@ -5,12 +5,12 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TextInput,
 } from 'react-native';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import CalendarDateField from '@/components/CalendarDateField';
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import {
@@ -29,6 +29,10 @@ function displayStatus(status: string): string {
 function displayDateRange(booking: AccountBooking): string {
   if (booking.bookingKind === 'viewing') {
     return booking.appointmentAt ? `Viewing · ${booking.appointmentAt}` : 'Viewing request';
+  }
+  if (booking.bookingKind === 'venue') {
+    const time = [booking.startTime, booking.endTime].filter(Boolean).map((value) => value?.slice(0, 5)).join('–');
+    return `Venue · ${booking.checkIn || 'Date pending'}${time ? ` · ${time}` : ''}${booking.eventType ? ` · ${booking.eventType}` : ''}`;
   }
   if (booking.checkIn && booking.checkOut) return `${booking.checkIn} to ${booking.checkOut}`;
   return 'Stay dates not available';
@@ -159,8 +163,8 @@ export default function BookingsScreen() {
     }
   };
 
-  const canChangeBooking = (booking: AccountBooking) =>
-    booking.bookingKind === 'stay'
+  const canManageBooking = (booking: AccountBooking) =>
+    (booking.bookingKind === 'stay' || booking.bookingKind === 'venue')
       && booking.paymentStatus === 'unpaid'
       && ['pending', 'confirmed'].includes(booking.status);
 
@@ -173,7 +177,7 @@ export default function BookingsScreen() {
         refreshControl={<RefreshControl onRefresh={() => void loadBookings(true)} refreshing={refreshing} tintColor="#087f5b" />}
         keyboardShouldPersistTaps="handled">
         <Text accessibilityRole="header" style={styles.title}>Your bookings</Text>
-        <Text style={styles.intro}>Track stay and viewing requests, review their status, and manage eligible stays.</Text>
+        <Text style={styles.intro}>Track stay, viewing, and venue requests, review their status, and manage eligible bookings.</Text>
 
         {error ? (
           <View accessibilityRole="alert" style={styles.errorCard}>
@@ -198,12 +202,12 @@ export default function BookingsScreen() {
         ) : bookings.length === 0 ? (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>No booking requests yet</Text>
-            <Text style={styles.intro}>Stay and viewing requests you make from a property will appear here.</Text>
+            <Text style={styles.intro}>Stay, viewing, and venue requests you make from a property will appear here.</Text>
           </View>
         ) : bookings.map((booking) => {
           const expanded = selectedBookingId === booking.id;
           const detailReady = bookingDetail?.id === booking.id;
-          const canManage = canChangeBooking(booking);
+          const canManage = canManageBooking(booking);
           const busy = workingId === booking.id;
           return (
             <View key={booking.id} style={styles.card}>
@@ -213,7 +217,7 @@ export default function BookingsScreen() {
                 <Text style={styles.meta}>Request {booking.bookingCode}</Text>
                 <Text style={styles.status}>{displayStatus(booking.status)}</Text>
               </View>
-              {booking.bookingKind === 'stay' ? (
+              {booking.bookingKind !== 'viewing' ? (
                 <Text style={styles.meta}>
                   {booking.currency} {booking.totalAmount.toLocaleString()}
                 </Text>
@@ -244,6 +248,16 @@ export default function BookingsScreen() {
                       {bookingDetail.appointmentAt ? (
                         <Text style={styles.meta}>Requested viewing: {bookingDetail.appointmentAt}</Text>
                       ) : null}
+                      {bookingDetail.bookingKind === 'venue' ? (
+                        <>
+                          {bookingDetail.startTime || bookingDetail.endTime ? (
+                            <Text style={styles.meta}>
+                              Event time: {bookingDetail.startTime?.slice(0, 5) || '—'}–{bookingDetail.endTime?.slice(0, 5) || '—'}
+                            </Text>
+                          ) : null}
+                          {bookingDetail.eventType ? <Text style={styles.meta}>Event type: {bookingDetail.eventType}</Text> : null}
+                        </>
+                      ) : null}
                       <Text style={styles.meta}>
                         Current total: {bookingDetail.currency} {bookingDetail.totalAmount.toLocaleString()}
                       </Text>
@@ -256,23 +270,15 @@ export default function BookingsScreen() {
                       {canManage && booking.bookingKind === 'stay' ? (
                         <View style={styles.reschedulePanel}>
                           <Text style={styles.label}>Change stay dates</Text>
-                          <TextInput
-                            accessibilityLabel="New check-in date"
-                            autoCapitalize="none"
-                            onChangeText={setCheckIn}
-                            placeholder="Check-in · YYYY-MM-DD"
-                            placeholderTextColor="#68796f"
-                            style={styles.input}
-                            value={checkIn}
-                          />
-                          <TextInput
-                            accessibilityLabel="New check-out date"
-                            autoCapitalize="none"
-                            onChangeText={setCheckOut}
-                            placeholder="Check-out · YYYY-MM-DD"
-                            placeholderTextColor="#68796f"
-                            style={styles.input}
+                          <CalendarDateField label="New check-in" value={checkIn} onChange={(value) => {
+                            setCheckIn(value);
+                            if (checkOut && checkOut <= value) setCheckOut('');
+                          }} />
+                          <CalendarDateField
+                            label="New check-out"
                             value={checkOut}
+                            minimumDate={checkIn ? nextCalendarDate(checkIn) : todayCalendarDate()}
+                            onChange={setCheckOut}
                           />
                           <Pressable
                             accessibilityRole="button"
@@ -327,6 +333,17 @@ export default function BookingsScreen() {
       </ScrollView>
     </SafeAreaView>
   );
+}
+
+function todayCalendarDate(): string {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function nextCalendarDate(value: string): string {
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(year, month - 1, day + 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 const styles = StyleSheet.create({

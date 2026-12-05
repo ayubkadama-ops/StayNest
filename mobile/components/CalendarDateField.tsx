@@ -1,0 +1,160 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet } from 'react-native';
+
+import { Text, View } from '@/components/Themed';
+
+type CalendarDateFieldProps = {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  minimumDate?: string;
+};
+
+function localDateValue(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function parseDate(value: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+    ? date
+    : null;
+}
+
+export default function CalendarDateField({
+  label,
+  value,
+  onChange,
+  minimumDate = localDateValue(new Date()),
+}: CalendarDateFieldProps) {
+  const selectedDate = parseDate(value);
+  const [open, setOpen] = useState(false);
+  const [visibleMonth, setVisibleMonth] = useState(() => {
+    const selected = selectedDate ?? new Date();
+    return new Date(selected.getFullYear(), selected.getMonth(), 1);
+  });
+  const minimum = parseDate(minimumDate) ?? new Date();
+  const monthLabel = visibleMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const daysInMonth = new Date(
+    visibleMonth.getFullYear(),
+    visibleMonth.getMonth() + 1,
+    0,
+  ).getDate();
+  const firstWeekday = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1).getDay();
+  const days = useMemo(
+    () => Array.from({ length: daysInMonth }, (_, index) => index + 1),
+    [daysInMonth],
+  );
+  const minimumMonth = new Date(minimum.getFullYear(), minimum.getMonth(), 1);
+  const canGoBack = visibleMonth.getTime() > minimumMonth.getTime();
+
+  useEffect(() => {
+    if (!open) return;
+    const selected = parseDate(value);
+    if (selected) setVisibleMonth(new Date(selected.getFullYear(), selected.getMonth(), 1));
+  }, [open, value]);
+
+  const moveMonth = (amount: number) => {
+    setVisibleMonth((current) => new Date(current.getFullYear(), current.getMonth() + amount, 1));
+  };
+
+  return (
+    <View style={styles.wrapper}>
+      <Text style={styles.label}>{label}</Text>
+      <Pressable
+        accessibilityLabel={`${label}: ${value || 'Choose a date'}`}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen((current) => !current)}
+        style={styles.dateButton}>
+        <Text style={value ? styles.dateText : styles.placeholder}>
+          {value || 'Choose a date'}
+        </Text>
+        <Text style={styles.calendarIcon}>▦</Text>
+      </Pressable>
+      {open ? (
+        <View style={styles.calendar}>
+          <View style={styles.monthHeader}>
+            <Pressable
+              accessibilityLabel="Previous month"
+              accessibilityRole="button"
+              disabled={!canGoBack}
+              onPress={() => moveMonth(-1)}
+              style={[styles.monthButton, !canGoBack && styles.disabledButton]}>
+              <Text style={styles.monthButtonText}>‹</Text>
+            </Pressable>
+            <Text accessibilityRole="header" style={styles.monthLabel}>{monthLabel}</Text>
+            <Pressable
+              accessibilityLabel="Next month"
+              accessibilityRole="button"
+              onPress={() => moveMonth(1)}
+              style={styles.monthButton}>
+              <Text style={styles.monthButtonText}>›</Text>
+            </Pressable>
+          </View>
+          <View style={styles.grid}>
+            {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, index) => (
+              <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>
+            ))}
+            {Array.from({ length: firstWeekday }, (_, index) => (
+              <View key={`empty-${index}`} style={styles.dayCell} />
+            ))}
+            {days.map((day) => {
+              const date = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), day);
+              const dateValue = localDateValue(date);
+              const disabled = dateValue < minimumDate;
+              const selected = dateValue === value;
+              return (
+                <Pressable
+                  accessibilityLabel={date.toLocaleDateString()}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected, disabled }}
+                  disabled={disabled}
+                  key={dateValue}
+                  onPress={() => {
+                    onChange(dateValue);
+                    setOpen(false);
+                  }}
+                  style={[styles.dayCell, selected && styles.selectedDay, disabled && styles.disabledDay]}>
+                  <Text style={[styles.dayText, selected && styles.selectedDayText, disabled && styles.disabledDayText]}>
+                    {day}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>Dates before {minimumDate} are unavailable.</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrapper: { gap: 6 },
+  label: { color: '#40584e', fontSize: 12, fontWeight: '700' },
+  dateButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, borderWidth: 1, borderColor: '#dce6e0', borderRadius: 12, backgroundColor: '#fff' },
+  dateText: { color: '#102b24', fontSize: 14 },
+  placeholder: { color: '#718176', fontSize: 14 },
+  calendarIcon: { color: '#087f5b', fontSize: 17, fontWeight: '800' },
+  calendar: { marginTop: 4, padding: 12, borderWidth: 1, borderColor: '#dce6e0', borderRadius: 14, backgroundColor: '#fff' },
+  monthHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  monthButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#edf5ef' },
+  disabledButton: { opacity: 0.4 },
+  monthButtonText: { color: '#087f5b', fontSize: 24, lineHeight: 26, fontWeight: '700' },
+  monthLabel: { color: '#173222', fontSize: 14, fontWeight: '800' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  weekday: { width: '14.2857%', paddingVertical: 7, color: '#718176', fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  dayCell: { width: '14.2857%', height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19 },
+  dayText: { color: '#173222', fontSize: 13, fontWeight: '600' },
+  selectedDay: { backgroundColor: '#087f5b' },
+  selectedDayText: { color: '#fff', fontWeight: '800' },
+  disabledDay: { opacity: 0.45 },
+  disabledDayText: { color: '#9aa8a0' },
+  hint: { marginTop: 6, color: '#718176', fontSize: 11 },
+});

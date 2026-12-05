@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -56,6 +56,10 @@ export default function TenantProfileScreen() {
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const isTenant = Boolean(user?.roles.includes('tenant'));
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [profile?.avatarUrl]);
 
   const loadProfile = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);

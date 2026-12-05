@@ -361,6 +361,7 @@ function openBookingRequest(listing){
   }
   if(!currentUser&&!requireAccount('request a booking'))return;
   if(!currentUser?.roles?.includes('tenant'))return;
+  if(listing.propertyType==='venue'||listing.structureType==='venue')return openVenueBookingRequest(listing);
   const canStay=['stay','both'].includes(listing.transactionType);
   const initialKind=canStay?'stay':'viewing';
   const nightlyRate=Number(listing.nightlyPrice||0);
@@ -416,6 +417,36 @@ function openBookingRequest(listing){
       const result=await apiJson('/api/bookings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...(requestId?{'Idempotency-Key':requestId}:{})},body:JSON.stringify(body)});
       closeModal();
       showToast(`${viewing?'Viewing':'Stay'} request ${result.bookingCode} sent to the host.`);
+    }catch(error){errorBox.textContent=error.message;submit.disabled=false}
+  });
+}
+function openVenueBookingRequest(listing){
+  const capacity=Math.min(100,Math.max(1,Number(listing.maxGuests||listing.seatedCapacity||listing.standingCapacity||100)));
+  const today=new Date();
+  const todayValue=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+  openModal(`<p class="eyebrow">Venue booking</p><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml([listing.neighborhood,listing.city].filter(Boolean).join(', '))} · ${escapeHtml(moneyLabel(listing))}</p><p class="search-note">Choose your event date and hours. The agent will review venue availability and confirm the final price.</p><form id="venueBookingForm"><label>Event date<input name="date" type="date" min="${todayValue}" required></label><div class="form-grid"><label>Start time<input name="startTime" type="time" required></label><label>End time<input name="endTime" type="time" required></label></div><label>Attendees<input name="guests" type="number" min="1" max="${capacity}" value="1" required></label><label>Event type<input name="eventType" maxlength="80" placeholder="Wedding, meeting, celebration" required></label><label>Optional add-ons<input name="addons" maxlength="500" placeholder="Catering, sound equipment"></label><p class="form-error" role="alert"></p><button class="primary" type="submit">Send venue request <span>→</span></button></form>`);
+  const form=content.querySelector('#venueBookingForm');
+  const submit=form.querySelector('button[type="submit"]');
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const errorBox=form.querySelector('.form-error');
+    submit.disabled=true;
+    errorBox.textContent='';
+    try{
+      const eventDate=form.elements.date.value;
+      const startTime=form.elements.startTime.value;
+      const endTime=form.elements.endTime.value;
+      const guests=Number(form.elements.guests.value);
+      if(!eventDate||eventDate<todayValue)throw new Error('Choose today or a future event date.');
+      if(!startTime||!endTime||endTime<=startTime)throw new Error('Choose an end time after the start time.');
+      if(!Number.isSafeInteger(guests)||guests<1||guests>capacity)throw new Error(`Enter between 1 and ${capacity} attendees.`);
+      const eventType=form.elements.eventType.value.trim();
+      if(!eventType||eventType.length>80)throw new Error('Enter an event type of 1 to 80 characters.');
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      const requestId=crypto.randomUUID?.();
+      const result=await apiJson('/api/bookings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...(requestId?{'Idempotency-Key':requestId}:{})},body:JSON.stringify({listingId:listing.id,bookingKind:'venue',checkIn:eventDate,startTime,endTime,guests,eventType,addons:form.elements.addons.value.split(',').map(value=>value.trim()).filter(Boolean)})});
+      closeModal();
+      showToast(`Venue request ${result.bookingCode} sent to the host.`);
     }catch(error){errorBox.textContent=error.message;submit.disabled=false}
   });
 }
@@ -609,6 +640,172 @@ function openAgentProfileEditor(profile){openModal(`<p class="eyebrow">Agent pro
 async function openAgentListings(){try{const result=await apiJson('/api/host/listings');openModal(`<p class="eyebrow">Agent workspace</p><h2>Your listings</h2><p class="search-note">Location or category changes return a published property to review. Archive removes a listing from discovery without deleting its records.</p><div class="listing-manager">${result.listings.length?result.listings.map(listing=>`<div class="listing-manager-row"><span><strong>${escapeHtml(listing.title)}</strong><small>${escapeHtml(listing.status.replaceAll('_',' '))} · ${escapeHtml(listing.property_verification_status||'unverified')} property checks · Updated ${new Date(listing.updated_at).toLocaleString()}</small></span><span class="listing-manager-actions"><span class="status-pill">${escapeHtml(listing.status)}</span><button type="button" class="outline-btn" data-edit-listing="${escapeHtml(listing.id)}">Edit</button><button type="button" class="outline-btn" data-archive-listing="${escapeHtml(listing.id)}">Archive</button></span></div>`).join(''):'<p class="empty-copy">You have not submitted a listing yet.</p>'}</div><button class="primary" id="newListingFromManager">List another place <span>→</span></button>`);content.querySelector('#newListingFromManager').onclick=openAgentListingForm;content.querySelectorAll('[data-edit-listing]').forEach(button=>button.addEventListener('click',()=>{const listing=result.listings.find(item=>String(item.id)===button.dataset.editListing);if(listing)openAgentListingEdit(listing)}));content.querySelectorAll('[data-archive-listing]').forEach(button=>button.addEventListener('click',async()=>{if(!window.confirm('Archive this property? It will no longer appear in discovery.'))return;button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/agent/listings/${encodeURIComponent(button.dataset.archiveListing)}`,{method:'DELETE',headers:{'X-CSRF-Token':csrf}});showToast('Property archived.');await openAgentListings()}catch(error){showToast(error.message);button.disabled=false}}))}catch(error){showToast(error.message)}}
 function openAgentListingEdit(listing){const fields=[['title','Title',listing.title],['description','Description',listing.description,'textarea'],['propertyType','Property category',listing.property_type,'select'],['transactionType','Journey',listing.transaction_type,'journey'],['rentalMode','Rental term',listing.rental_mode,'rental'],['salePrice','Sale price (TZS)',listing.sale_price,'number'],['nightlyPrice','Nightly price (TZS)',listing.nightly_price,'number'],['monthlyPrice','Monthly price (TZS)',listing.monthly_price,'number'],['yearlyPrice','Yearly price (TZS)',listing.yearly_price,'number'],['city','City',listing.city],['region','Region',listing.region],['district','District',listing.district],['ward','Ward',listing.ward],['neighborhood','Neighborhood',listing.neighborhood],['addressLine1','Street or plot address',listing.address_line1],['bedrooms','Bedrooms',listing.bedrooms,'number'],['beds','Beds',listing.beds,'number'],['bathrooms','Bathrooms',listing.bathrooms,'number'],['maxGuests','Maximum guests',listing.max_guests,'number'],['propertySize','Property size (m²)',listing.property_size,'number'],['furnished','Furnishing',listing.furnished,'furnishing'],['plotSize','Plot size',listing.plot_size,'number'],['plotSizeUnit','Plot size unit',listing.plot_size_unit,'plot-unit'],['landUse','Land use',listing.land_use],['titleStatus','Advertiser-reported title status',listing.title_status,'title-status'],['floorArea','Commercial floor area (m²)',listing.floor_area,'number'],['commercialUse','Commercial use',listing.commercial_use,'commercial-use'],['privacyType','Privacy type',listing.privacy_type,'privacy']];const options={propertyType:[['house','House'],['apartment','Apartment'],['room','Room'],['land','Land'],['commercial','Commercial'],['hotel','Hotel'],['short_stay','Short-stay accommodation']],journey:[['sale','Buy'],['rent','Rent'],['stay','Stay'],['both','Rent and stay']],rental:[['short_term','Short stay'],['long_term','Long term'],['both','Both']],furnishing:[['furnished','Furnished'],['unfurnished','Unfurnished'],['partially_furnished','Partially furnished']], 'plot-unit':[['sqm','Square metres'],['acres','Acres'],['hectares','Hectares']],'title-status':[['unknown','Unknown'],['title_deed','Title deed reported'],['offer','Offer reported'],['customary','Customary reported'],['other','Other']], 'commercial-use':[['office','Office'],['retail','Retail'],['hospitality','Hospitality'],['warehouse','Warehouse'],['mixed_use','Mixed use'],['other','Other']],privacy:[['entire_place','Entire place'],['private_room','Private room'],['shared_room','Shared room']]};const html=fields.map(([name,label,value,type])=>{const safe=escapeHtml(value??'');if(type==='textarea')return `<label>${label}<textarea name="${name}" maxlength="8000" required>${safe}</textarea></label>`;if(type==='select'||options[type])return `<label>${label}<select name="${name}"><option value="">Not specified</option>${(options[type]||[]).map(([v,text])=>`<option value="${v}" ${String(value)===v?'selected':''}>${text}</option>`).join('')}</select></label>`;return `<label>${label}<input name="${name}" ${type==='number'?'type="number" step="any"':''} value="${safe}" ${name==='title'?'maxlength="180" required':''}></label>`}).join('');openModal(`<p class="eyebrow">Agent workspace</p><h2>Edit property</h2><p>Category-specific land and commercial details are reviewed separately. Changing its category or location restarts property checks.</p><form id="editAgentListingForm" class="listing-edit-form">${html}<p class="form-error" role="alert"></p><button class="primary" type="submit">Save changes <span>→</span></button></form>`);const form=content.querySelector('#editAgentListingForm'),category=form.elements.propertyType;category.addEventListener('change',()=>{if(category.value!=='land')for(const name of ['plotSize','plotSizeUnit','landUse','titleStatus'])if(form.elements[name])form.elements[name].value='';if(category.value!=='commercial')for(const name of ['floorArea','commercialUse'])if(form.elements[name])form.elements[name].value='';if(['land','commercial'].includes(category.value))for(const name of ['propertySize','furnished'])if(form.elements[name])form.elements[name].value=''});form.addEventListener('submit',async event=>{event.preventDefault();const button=form.querySelector('button[type="submit"]'),errorBox=form.querySelector('.form-error');button.disabled=true;errorBox.textContent='';try{const csrf=(await apiJson('/api/auth/csrf')).token,body=Object.fromEntries(new FormData(form).entries());await apiJson(`/api/agent/listings/${encodeURIComponent(listing.id)}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});showToast('Property updated and queued for review.');await openAgentListings()}catch(error){errorBox.textContent=error.message;button.disabled=false}})}
 function openAgentListingForm(){openModal(`<p class="eyebrow">Agent workspace</p><h2>Create a listing</h2><p>Your registration document and at least one estate image or video are required. Search the address with OpenStreetMap so guests can find the property accurately.</p><form id="agentListingForm" enctype="multipart/form-data"><label>Title</label><input name="title" required><label>Description / caption</label><textarea name="description" required></textarea><label>Address</label><div class="location-search-row"><input name="addressLine1" id="listingAddress" required placeholder="Street address"><button class="outline-btn" type="button" id="findListingLocation">Find on map</button></div><label>City</label><input name="city" required><input type="hidden" name="latitude"><input type="hidden" name="longitude"><div class="listing-map-wrap"><div id="listingMap" aria-label="OpenStreetMap listing location"></div><p id="listingMapStatus" class="map-status">Search for the exact property address to place it on the map.</p></div><label>Bedrooms</label><input name="bedrooms" type="number" min="0" max="99" value="1"><label>Bathrooms</label><input name="bathrooms" type="number" min="0.5" max="99" step="0.5" value="1"><label>Maximum guests</label><input name="maxGuests" type="number" min="1" max="999" value="2"><label>Amenities</label><input name="amenities" maxlength="500" placeholder="Wi-Fi, Parking, Garden"><label>Rental duration</label><select name="rentalMode"><option value="short_term">Nightly</option><option value="long_term">Monthly</option><option value="both">Nightly, monthly, or yearly</option></select><label>Nightly price</label><input name="nightlyPrice" type="number" min="1" step="0.01"><label>Monthly price</label><input name="monthlyPrice" type="number" min="1" step="0.01"><label>Yearly price</label><input name="yearlyPrice" type="number" min="1" step="0.01"><label>Registration document</label><input name="document" type="file" accept=".pdf,image/jpeg,image/png" required><label>Estate image or video</label><input name="media" type="file" accept="image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm" multiple required><label>Media caption</label><input name="caption0" maxlength="255" placeholder="Describe the first image or video"><p class="form-error" role="alert"></p><button class="primary" type="submit">Submit for review <span>→</span></button></form>`);const form=content.querySelector('#agentListingForm'),mapHost=content.querySelector('#listingMap'),status=content.querySelector('#listingMapStatus'),errorBox=form.querySelector('.form-error');const map=L.map(mapHost).setView([-6.8,39.25],12);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(map);let marker=null;const setLocation=(latitude,longitude,label='Exact estate location selected')=>{form.elements.latitude.value=latitude;form.elements.longitude.value=longitude;if(marker)marker.setLatLng([latitude,longitude]);else{marker=L.marker([latitude,longitude],{draggable:true}).addTo(map);marker.on('dragend',()=>{const point=marker.getLatLng();setLocation(point.lat,point.lng)})}status.textContent=`${label} (${Number(latitude).toFixed(6)}, ${Number(longitude).toFixed(6)})`;status.classList.add('map-status-success')};map.on('click',event=>setLocation(event.latlng.lat,event.latlng.lng));setTimeout(()=>map.invalidateSize(),0);content.querySelector('#findListingLocation').onclick=async()=>{const address=[form.elements.addressLine1.value,form.elements.city.value].filter(Boolean).join(', '),button=content.querySelector('#findListingLocation');if(address.length<4){status.textContent='Enter an address and city first.';return}button.disabled=true;status.textContent='Searching OpenStreetMap…';try{const result=await apiJson(`/api/agent/geocode?address=${encodeURIComponent(address)}`),location=result.location;map.setView([location.latitude,location.longitude],17);setLocation(location.latitude,location.longitude,'Search result - click the map or drag the marker to pinpoint the estate')}catch(error){status.textContent=error.message;status.classList.remove('map-status-success')}finally{button.disabled=false}};form.addEventListener('submit',async e=>{e.preventDefault();try{if(!form.elements.latitude.value)throw new Error('Search and confirm the listing location on the map first.');const csrf=await apiJson('/api/auth/csrf');await apiJson('/api/agent/listings',{method:'POST',headers:{'X-CSRF-Token':csrf.token},body:new FormData(form)});closeModal();showToast('Listing submitted for moderation.');await openOwnAgentProfile()}catch(error){errorBox.textContent=error.message}})}
+openAgentListingForm = function openAgentListingFormV2(){
+  openModal(`<p class="eyebrow">Agent workspace</p><h2>Create a listing</h2><p>Your registration document and at least five property photos or videos are required. Listing categories, booking options, and category-specific details are shared with the mobile app.</p><form id="agentListingForm" enctype="multipart/form-data">
+    <label>Property category<select name="propertyType" required><option value="house">House</option><option value="apartment">Apartment</option><option value="room">Room</option><option value="hotel">Hotel</option><option value="land">Land</option><option value="commercial">Commercial</option><option value="venue">Venue</option></select></label>
+    <input name="structureType" type="hidden" value="house">
+    <label>Offer<select name="transactionType"><option value="stay">Stay</option><option value="rent">Rent</option><option value="sale">Buy</option><option value="both">Stay and rent</option></select></label>
+    <input name="rentalMode" type="hidden" value="short_term">
+    <label data-booking-mode>Booking mode<select name="bookingMode"><option value="request">Request approval</option><option value="instant">Instant booking</option></select></label>
+    <label data-privacy>Space offered<select name="privacyType"><option value="entire_place">Entire place</option><option value="private_room">Private room</option><option value="shared_room">Shared room</option></select></label>
+    <label>Title<input name="title" maxlength="180" required></label>
+    <label>Description<textarea name="description" maxlength="8000" required></textarea></label>
+    <label>Address<input name="addressLine1" id="listingAddress" required placeholder="Street address"></label>
+    <label>City<input name="city" maxlength="100" required></label>
+    <div class="form-grid"><label>Region<input name="region" maxlength="100"></label><label>District<input name="district" maxlength="100"></label></div>
+    <label>Neighborhood<input name="neighborhood" maxlength="120"></label>
+    <div class="location-search-row"><button class="outline-btn" type="button" id="findListingLocation">Find on map</button></div>
+    <input type="hidden" name="latitude"><input type="hidden" name="longitude">
+    <div class="listing-map-wrap"><div id="listingMap" aria-label="OpenStreetMap listing location"></div><p id="listingMapStatus" class="map-status">Search for the exact property address to place it on the map.</p></div>
+    <div data-price="sale" hidden><label>Sale price (TZS)<input name="salePrice" type="number" min="1" step="any"></label></div>
+    <div data-price="nightly"><label>Nightly price (TZS)<input name="nightlyPrice" type="number" min="1" step="any"></label></div>
+    <div data-price="monthly" hidden><label>Monthly price (TZS)<input name="monthlyPrice" type="number" min="1" step="any"></label></div>
+    <div data-price="yearly" hidden><label>Yearly price (TZS)<input name="yearlyPrice" type="number" min="1" step="any"></label></div>
+    <div data-category-fields="standard">
+      <div class="form-grid"><label>Bedrooms<input name="bedrooms" type="number" min="0" max="99" value="1"></label><label>Beds<input name="beds" type="number" min="0" max="99" value="1"></label></div>
+      <label>Bathrooms<input name="bathrooms" type="number" min="0.5" max="99" step="0.5" value="1"></label>
+      <label>Property size (m²)<input name="propertySize" type="number" min="0" step="any"></label>
+      <label>Furnishing<select name="furnished"><option value="">Not specified</option><option value="furnished">Furnished</option><option value="partially_furnished">Partly furnished</option><option value="unfurnished">Unfurnished</option></select></label>
+    </div>
+    <label>Maximum guests / attendees<input name="maxGuests" type="number" min="1" max="999" value="2" required></label>
+    <div data-category-fields="land" hidden>
+      <label>Plot size<input name="plotSize" type="number" min="1" step="any"></label>
+      <label>Plot size unit<select name="plotSizeUnit"><option value="sqm">Square metres</option><option value="acres">Acres</option><option value="hectares">Hectares</option></select></label>
+      <label>Land use<input name="landUse" maxlength="120"></label>
+      <label>Advertiser-reported title status<select name="titleStatus"><option value="unknown">Unknown</option><option value="title_deed">Title deed reported</option><option value="offer">Offer reported</option><option value="customary">Customary reported</option><option value="other">Other</option></select></label>
+    </div>
+    <div data-category-fields="commercial" hidden>
+      <label>Floor area (m²)<input name="floorArea" type="number" min="1" step="any"></label>
+      <label>Commercial use<select name="commercialUse"><option value="">Choose use</option><option value="office">Office</option><option value="retail">Retail</option><option value="hospitality">Hospitality</option><option value="warehouse">Warehouse</option><option value="mixed_use">Mixed use</option><option value="other">Other</option></select></label>
+    </div>
+    <div data-category-fields="venue" hidden>
+      <label>Venue type<input name="venueType" maxlength="120"></label>
+      <div class="form-grid"><label>Seated capacity<input name="seatedCapacity" type="number" min="1" step="1"></label><label>Standing capacity<input name="standingCapacity" type="number" min="1" step="1"></label></div>
+      <label>Venue room count<input name="venueRoomCount" type="number" min="1" step="1"></label>
+      <label>Venue amenities<input name="venueAmenities" maxlength="500" placeholder="Parking, sound system, garden"></label>
+      <label>Allowed event types<input name="allowedEventTypes" maxlength="500" placeholder="Wedding, meeting, celebration"></label>
+      <label>Pricing model<select name="pricingModel"><option value="hourly">Hourly</option><option value="daily">Daily</option></select></label>
+      <label>Venue base price (TZS)<input name="basePrice" type="number" min="1" step="any"></label>
+      <div class="form-grid"><label>Minimum hours<input name="minimumHours" type="number" min="1" step="any"></label><label>Buffer hours<input name="bufferHours" type="number" min="0" step="any"></label></div>
+      <label>Noise cutoff / rules<input name="noiseCutoff" maxlength="500"></label>
+      <label>Alcohol allowed<select name="alcoholAllowed"><option value="">Not specified</option><option value="yes">Allowed</option><option value="no">Not allowed</option></select></label>
+      <label>Outside catering<select name="outsideCateringAllowed"><option value="">Not specified</option><option value="yes">Allowed</option><option value="no">Not allowed</option></select></label>
+      <label>Opening hours as weekday JSON (optional)<textarea name="openingHours" placeholder='{"mon":{"open":"08:00","close":"22:00"}}'></textarea></label>
+    </div>
+    <label>Amenities<input name="amenities" maxlength="500" placeholder="Wi-Fi, Parking, Garden"></label>
+    <label>Your authority to advertise<select name="advertisingAuthorization" required><option value="">Choose authority</option><option value="owner">Owner</option><option value="authorized_agent">Authorized agent</option><option value="agency">Agency</option><option value="other">Other</option></select></label>
+    <label>Authority notes<textarea name="authorizationNotes" maxlength="500"></textarea></label>
+    <label class="check-row"><input name="authorizationAttested" type="checkbox" value="true" required> I confirm I own or am authorized to advertise this property.</label>
+    <label>Registration document<input name="document" type="file" accept=".pdf,image/jpeg,image/png" required></label>
+    <label>Property photos/videos (5–10)<input name="media" type="file" accept="image/jpeg,image/png,image/webp,image/avif,video/mp4,video/webm" multiple required></label>
+    <p class="form-error" role="alert"></p><button class="primary" type="submit">Submit for review <span>→</span></button>
+  </form>`);
+  const form=content.querySelector('#agentListingForm');
+  const mapHost=content.querySelector('#listingMap');
+  const status=content.querySelector('#listingMapStatus');
+  const errorBox=form.querySelector('.form-error');
+  const propertyType=form.elements.propertyType;
+  const transactionType=form.elements.transactionType;
+  const setCategory=()=>{
+    const category=propertyType.value;
+    form.elements.structureType.value=category==='land'?'land_plot':category;
+    if(['land','commercial'].includes(category)&&['stay','both'].includes(transactionType.value)){
+      transactionType.value='rent';
+      form.elements.nightlyPrice.value='';
+    }
+    if(category==='venue'&&form.elements.maxGuests.value==='2')form.elements.maxGuests.value='100';
+    form.querySelectorAll('[data-category-fields]').forEach(group=>{
+      group.hidden=group.dataset.categoryFields!==category
+        && !(group.dataset.categoryFields==='standard'&&!['land','commercial','venue'].includes(category));
+    });
+    const showPrivacy=!['land','commercial'].includes(category);
+    form.querySelector('[data-privacy]').hidden=!showPrivacy;
+    updateJourney();
+  };
+  const updateJourney=()=>{
+    const kind=transactionType.value;
+    form.elements.rentalMode.value=kind==='sale'||kind==='rent'?'long_term':kind==='both'?'both':'short_term';
+    const priceVisibility={sale:kind==='sale',nightly:['stay','both'].includes(kind),monthly:['rent','both'].includes(kind),yearly:['rent','both'].includes(kind)};
+    Object.entries(priceVisibility).forEach(([name,visible])=>{
+      const wrapper=form.querySelector(`[data-price="${name}"]`);
+      wrapper.hidden=!visible;
+      wrapper.querySelector('input').required=name==='sale'||name==='nightly'&&visible;
+      if(!visible)wrapper.querySelector('input').value='';
+    });
+    const shortStay=['stay','both'].includes(kind);
+    form.elements.bookingMode.closest('[data-booking-mode]').hidden=!shortStay;
+    if(!shortStay)form.elements.bookingMode.value='request';
+  };
+  propertyType.addEventListener('change',setCategory);
+  transactionType.addEventListener('change',updateJourney);
+  setCategory();
+  const map=L.map(mapHost).setView([-6.8,39.25],12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(map);
+  let marker=null;
+  const setLocation=(latitude,longitude,label='Exact estate location selected')=>{
+    form.elements.latitude.value=latitude;
+    form.elements.longitude.value=longitude;
+    if(marker)marker.setLatLng([latitude,longitude]);
+    else{
+      marker=L.marker([latitude,longitude],{draggable:true}).addTo(map);
+      marker.on('dragend',()=>{const point=marker.getLatLng();setLocation(point.lat,point.lng)});
+    }
+    status.textContent=`${label} (${Number(latitude).toFixed(6)}, ${Number(longitude).toFixed(6)})`;
+    status.classList.add('map-status-success');
+  };
+  map.on('click',event=>setLocation(event.latlng.lat,event.latlng.lng));
+  setTimeout(()=>map.invalidateSize(),0);
+  content.querySelector('#findListingLocation').onclick=async()=>{
+    const address=[form.elements.addressLine1.value,form.elements.city.value].filter(Boolean).join(', ');
+    const button=content.querySelector('#findListingLocation');
+    if(address.length<4){status.textContent='Enter an address and city first.';return}
+    button.disabled=true;
+    status.textContent='Searching OpenStreetMap…';
+    try{
+      const result=await apiJson(`/api/agent/geocode?address=${encodeURIComponent(address)}`);
+      map.setView([result.location.latitude,result.location.longitude],17);
+      setLocation(result.location.latitude,result.location.longitude,'Search result - click the map or drag the marker to pinpoint the estate');
+    }catch(error){status.textContent=error.message;status.classList.remove('map-status-success')}
+    finally{button.disabled=false}
+  };
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const button=form.querySelector('button[type="submit"]');
+    button.disabled=true;
+    errorBox.textContent='';
+    try{
+      const media=Array.from(form.elements.media.files||[]);
+      if(media.length<5||media.length>10)throw new Error('Choose between five and ten property photos or videos.');
+      if(!form.elements.latitude.value)throw new Error('Search and confirm the listing location on the map first.');
+      if(transactionType.value==='rent'&&!form.elements.monthlyPrice.value&&!form.elements.yearlyPrice.value)throw new Error('Enter a monthly or yearly rental price.');
+      if(transactionType.value==='both'&&!form.elements.monthlyPrice.value&&!form.elements.yearlyPrice.value)throw new Error('Enter a monthly or yearly rental price for the long-term option.');
+      const details={};
+      const detailNames=['venueType','seatedCapacity','standingCapacity','venueRoomCount','venueAmenities','allowedEventTypes','noiseCutoff','alcoholAllowed','outsideCateringAllowed','bufferHours','pricingModel','basePrice','minimumHours','openingHours'];
+      const numericDetails=new Set(['seatedCapacity','standingCapacity','venueRoomCount','bufferHours','basePrice','minimumHours']);
+      detailNames.forEach(name=>{
+        const value=String(form.elements[name]?.value||'').trim();
+        if(value)details[name]=numericDetails.has(name)?Number(value):value;
+      });
+      if(propertyType.value==='venue'){
+        const capacity=Math.max(Number(details.seatedCapacity||0),Number(details.standingCapacity||0));
+        if(!details.venueType||capacity<1||!Number.isFinite(capacity)||Number(form.elements.maxGuests.value)<capacity)throw new Error('Enter a venue type and capacities no greater than the maximum attendee count.');
+        if(!Number.isFinite(Number(details.basePrice))||Number(details.basePrice)<=0)throw new Error('Enter a positive venue base price.');
+        if(form.elements.openingHours.value.trim()){
+          const hours=JSON.parse(form.elements.openingHours.value);
+          if(!hours||typeof hours!=='object'||Array.isArray(hours))throw new Error('Opening hours must be valid weekday JSON.');
+        }
+      }
+      const body=new FormData(form);
+      body.set('categoryDetails',JSON.stringify(details));
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      await apiJson('/api/agent/listings',{method:'POST',headers:{'X-CSRF-Token':csrf},body});
+      closeModal();
+      showToast('Listing submitted for moderation.');
+      await openOwnAgentProfile();
+    }catch(error){errorBox.textContent=error instanceof Error?error.message:'The listing could not be submitted.';button.disabled=false}
+  });
+};
+
 async function loadTenantBookings(){
   const result=await apiJson('/api/account/bookings');
   const statusLabel={pending:'Request sent - awaiting agent review',payment_pending:'Payment pending',confirmed:'Confirmed',declined:'Declined',cancelled:'Cancelled',completed:'Completed'};
@@ -619,9 +816,12 @@ async function loadTenantBookings(){
   };
   openModal(`<p class="eyebrow">Tenant workspace</p><h2>My bookings</h2><p class="search-note">Your booking requests and their latest status are loaded directly from Makazi Go. Agents review pending requests and you will be notified when they decide.</p>${result.bookings.length?result.bookings.map(booking=>{
     const isViewing=booking.booking_kind==='viewing';
-    const schedule=isViewing?`Viewing requested · ${formatAppointment(booking.appointment_at)}`:`Stay · ${booking.check_in} to ${booking.check_out}`;
+    const isVenue=booking.booking_kind==='venue';
+    const venueTime=[booking.start_time,booking.end_time].filter(Boolean).map(value=>String(value).slice(0,5)).join('–');
+    const schedule=isViewing?`Viewing requested · ${formatAppointment(booking.appointment_at)}`:isVenue?`Venue · ${booking.check_in}${venueTime?` · ${venueTime}`:''}${booking.event_type?` · ${booking.event_type}`:''}`:`Stay · ${booking.check_in} to ${booking.check_out}`;
     const amount=isViewing?'No accommodation charge':`${booking.currency} ${booking.total_amount}`;
-    const reviewActions=!isViewing&&booking.status==='completed'?`${booking.listing_review_id?`<small>Property review · ${escapeHtml(booking.listing_review_status||'submitted')}</small>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="property">Review property</button>`}${booking.agent_review_id?`<small>Agent review · ${escapeHtml(booking.agent_review_status||'submitted')}</small>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="agent">Review agent</button>`}`:'';return `<div class="feature-list booking-card"><div><b class="booking-status ${escapeHtml(booking.status)}">${escapeHtml(statusLabel[booking.status]||booking.status.replaceAll('_',' '))}</b><span><strong>${escapeHtml(booking.title)}</strong><small>${escapeHtml(schedule)} · ${escapeHtml(amount)} · ${escapeHtml(booking.booking_code||'Booking request')}</small></span>${!isViewing&&['pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-reschedule-booking="${Number(booking.id)}">Reschedule</button>`:''}${reviewActions}${['pending','payment_pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-cancel-booking="${Number(booking.id)}">Cancel request</button>`:''}</div></div>`;
+    const reviewActions=booking.booking_kind==='stay'&&booking.status==='completed'?`${booking.listing_review_id?`<small>Property review · ${escapeHtml(booking.listing_review_status||'submitted')}</small>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="property">Review property</button>`}${booking.agent_review_id?`<small>Agent review · ${escapeHtml(booking.agent_review_status||'submitted')}</small>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="agent">Review agent</button>`}`:'';
+    return `<div class="feature-list booking-card"><div><b class="booking-status ${escapeHtml(booking.status)}">${escapeHtml(statusLabel[booking.status]||booking.status.replaceAll('_',' '))}</b><span><strong>${escapeHtml(booking.title)}</strong><small>${escapeHtml(schedule)} · ${escapeHtml(amount)} · ${escapeHtml(booking.booking_code||'Booking request')}</small></span>${booking.booking_kind==='stay'&&['pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-reschedule-booking="${Number(booking.id)}">Reschedule</button>`:''}${reviewActions}${['pending','payment_pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-cancel-booking="${Number(booking.id)}">Cancel request</button>`:''}</div></div>`;return `<div class="feature-list booking-card"><div><b class="booking-status ${escapeHtml(booking.status)}">${escapeHtml(statusLabel[booking.status]||booking.status.replaceAll('_',' '))}</b><span><strong>${escapeHtml(booking.title)}</strong><small>${escapeHtml(schedule)} · ${escapeHtml(amount)} · ${escapeHtml(booking.booking_code||'Booking request')}</small></span>${!isViewing&&['pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-reschedule-booking="${Number(booking.id)}">Reschedule</button>`:''}${reviewActions}${['pending','payment_pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-cancel-booking="${Number(booking.id)}">Cancel request</button>`:''}</div></div>`;
   }).join(''):'<p class="empty-copy">You have no bookings yet. Search for a published home to send a request.</p>'}`);
   content.querySelectorAll('[data-cancel-booking]').forEach(button=>button.onclick=async()=>{
     if(!window.confirm('Cancel this booking request?'))return;
@@ -646,7 +846,9 @@ async function loadAgentBookings(){
   };
   openModal(`<p class="eyebrow">Agent workspace</p><h2>Booking requests</h2>${result.bookings.length?result.bookings.map(booking=>{
     const isViewing=booking.bookingKind==='viewing';
-    const schedule=isViewing?`Viewing requested · ${timeLabel(booking.appointmentAt)}`:`Stay · ${booking.checkIn} to ${booking.checkOut} · ${booking.guests} guest(s)`;
+    const isVenue=booking.bookingKind==='venue';
+    const venueTime=[booking.startTime,booking.endTime].filter(Boolean).map(value=>String(value).slice(0,5)).join('–');
+    const schedule=isViewing?`Viewing requested · ${timeLabel(booking.appointmentAt)}`:isVenue?`Venue · ${booking.checkIn}${venueTime?` · ${venueTime}`:''}${booking.eventType?` · ${booking.eventType}`:''} · ${booking.guests} guest(s)`:`Stay · ${booking.checkIn} to ${booking.checkOut} · ${booking.guests} guest(s)`;
     const total=isViewing?'No accommodation charge':`${booking.currency} ${booking.totalAmount}`;
     const guestName=`${booking.firstName||''} ${booking.lastName||''}`.trim()||'Makazi Go member';
     return `<div class="booking-request"><div><strong>${escapeHtml(booking.title)}</strong><small>${escapeHtml(guestName)} · ${escapeHtml(booking.email||booking.phone||'Contact available in profile')}<br>${escapeHtml(schedule)} · ${escapeHtml(total)} · ${escapeHtml(booking.status)}</small></div>${booking.status==='pending'?`<div class="booking-actions"><button class="primary" data-booking-decision="${Number(booking.id)}" data-status="confirmed">Approve</button><button class="outline-btn" data-booking-decision="${Number(booking.id)}" data-status="declined">Decline</button><button class="icon-btn" data-booking-message="${Number(booking.tenantId)}" data-name="${escapeHtml(guestName)}" aria-label="Message ${escapeHtml(guestName)}">✉</button></div>`:`<span class="booking-status">${escapeHtml(booking.status)}</span>`}</div>`;
@@ -691,7 +893,7 @@ async function openConversation(id,name='',recipientId=''){
     });
   }catch(error){showToast(`Conversation could not be loaded: ${error.message}`,'error')}
 }
-async function openBookingDetails(id){try{const result=await apiJson(`/api/bookings/${encodeURIComponent(id)}`),booking=result.booking;const appointment=String(booking.appointmentAt||'').replace(' ','T');const appointmentDate=appointment?new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(appointment)?appointment:`${appointment}Z`):null;const appointmentLabel=appointmentDate&&Number.isFinite(appointmentDate.getTime())?appointmentDate.toLocaleString():'time not provided';const schedule=booking.bookingKind==='viewing'?`Viewing requested for ${appointmentLabel}`:`Stay ${booking.checkIn} to ${booking.checkOut} · ${booking.guests} guest(s)`;openModal(`<p class="eyebrow">${booking.bookingKind==='viewing'?'Property viewing':'Stay booking'}</p><h2>${escapeHtml(booking.title)}</h2><div class="feature-list"><div><b>${escapeHtml(booking.status)}</b><span><strong>${escapeHtml(booking.bookingCode)}</strong><small>${escapeHtml(schedule)}<br>${escapeHtml(booking.city||'')} · ${escapeHtml(booking.addressLine1||'')}</small></span></div><div><b>Guest</b><span><strong>${escapeHtml(`${booking.firstName||''} ${booking.lastName||''}`.trim()||'Makazi Go member')}</strong><small>${escapeHtml(booking.email||booking.phone||'Contact through messages')}</small></span></div></div>${currentUser?.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role))&&booking.status==='pending'?'<div class="booking-actions"><button class="primary" id="approveBooking">Approve</button><button class="outline-btn" id="declineBooking">Decline</button></div>':''}`);content.querySelector('#approveBooking')?.addEventListener('click',()=>decideBooking(booking.id,'confirmed'));content.querySelector('#declineBooking')?.addEventListener('click',()=>decideBooking(booking.id,'declined'))}catch(error){showToast(error.message)}}
+async function openBookingDetails(id){try{const result=await apiJson(`/api/bookings/${encodeURIComponent(id)}`),booking=result.booking;const appointment=String(booking.appointmentAt||'').replace(' ','T');const appointmentDate=appointment?new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(appointment)?appointment:`${appointment}Z`):null;const appointmentLabel=appointmentDate&&Number.isFinite(appointmentDate.getTime())?appointmentDate.toLocaleString():'time not provided';const venueTime=[booking.startTime,booking.endTime].filter(Boolean).map(value=>String(value).slice(0,5)).join('–');const schedule=booking.bookingKind==='viewing'?`Viewing requested for ${appointmentLabel}`:booking.bookingKind==='venue'?`Venue ${booking.checkIn}${venueTime?` · ${venueTime}`:''}${booking.eventType?` · ${booking.eventType}`:''} · ${booking.guests} guest(s)`:`Stay ${booking.checkIn} to ${booking.checkOut} · ${booking.guests} guest(s)`;const kindLabel=booking.bookingKind==='viewing'?'Property viewing':booking.bookingKind==='venue'?'Venue booking':'Stay booking';openModal(`<p class="eyebrow">${kindLabel}</p><h2>${escapeHtml(booking.title)}</h2><div class="feature-list"><div><b>${escapeHtml(booking.status)}</b><span><strong>${escapeHtml(booking.bookingCode)}</strong><small>${escapeHtml(schedule)}<br>${escapeHtml(booking.city||'')} · ${escapeHtml(booking.addressLine1||'')}</small></span></div><div><b>Guest</b><span><strong>${escapeHtml(`${booking.firstName||''} ${booking.lastName||''}`.trim()||'Makazi Go member')}</strong><small>${escapeHtml(booking.email||booking.phone||'Contact through messages')}</small></span></div></div>${currentUser?.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role))&&booking.status==='pending'?'<div class="booking-actions"><button class="primary" id="approveBooking">Approve</button><button class="outline-btn" id="declineBooking">Decline</button></div>':''}`);content.querySelector('#approveBooking')?.addEventListener('click',()=>decideBooking(booking.id,'confirmed'));content.querySelector('#declineBooking')?.addEventListener('click',()=>decideBooking(booking.id,'declined'))}catch(error){showToast(error.message)}}
 async function decideBooking(id,status){try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/agent/bookings/${id}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status})});closeModal();showToast(status==='confirmed'?'Booking approved and tenant notified':'Booking declined and tenant notified');await loadAgentBookings()}catch(error){showToast(error.message)}}
 async function openNotifications(){
   try{

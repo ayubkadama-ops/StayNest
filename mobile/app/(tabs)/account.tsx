@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,7 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
-import { requestPasswordReset } from '@/constants/marketplaceApi';
+import { requestPasswordReset, resolveMediaUrl } from '@/constants/marketplaceApi';
 
 export default function AccountScreen() {
   const { user, loading, error: sessionError, signIn, signInAdminGate, signOut } = useAuth();
@@ -30,6 +31,17 @@ export default function AccountScreen() {
   const [busy, setBusy] = useState(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 128);
+  const initials = [user?.firstName, user?.lastName]
+    .map((name) => name?.trim().charAt(0))
+    .filter(Boolean)
+    .join('')
+    .toUpperCase() || 'MG';
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatarUrl, user?.profileImageUrl]);
 
   const submit = async () => {
     if (adminMode && !username.trim()) {
@@ -134,10 +146,26 @@ export default function AccountScreen() {
           </View>
         ) : user ? (
           <View style={styles.card}>
-            <Text style={styles.name}>
-              {[user.firstName, user.lastName].filter(Boolean).join(' ') || 'Makazi Go account'}
-            </Text>
-            <Text style={styles.bodyText}>Signed in as {user.roles.join(', ') || 'account'}</Text>
+            <View style={styles.identityRow}>
+              {avatarUrl && !avatarFailed ? (
+                <Image
+                  accessibilityLabel="Account profile photo"
+                  onError={() => setAvatarFailed(true)}
+                  source={{ uri: avatarUrl }}
+                  style={styles.accountAvatar}
+                />
+              ) : (
+                <View accessibilityLabel="Account avatar fallback" style={styles.avatarFallback}>
+                  <Text style={styles.avatarInitials}>{initials}</Text>
+                </View>
+              )}
+              <View style={styles.identityCopy}>
+                <Text style={styles.name}>
+                  {[user.firstName, user.lastName].filter(Boolean).join(' ') || 'Makazi Go account'}
+                </Text>
+                <Text style={styles.bodyText}>Signed in as {user.roles.join(', ') || 'account'}</Text>
+              </View>
+            </View>
             {user.isSubAgent ? (
               <Text style={styles.bodyText}>Sub-agent access follows your assigned permissions.</Text>
             ) : null}
@@ -233,6 +261,9 @@ export default function AccountScreen() {
               <>
                 <Text style={styles.bodyText}>
                   Use the protected founder-console credentials configured for this StayNest environment.
+                </Text>
+                <Text style={styles.adminAccessNotice}>
+                  Founder-console access also requires an approved network address. This app uses the same server check and cannot bypass it.
                 </Text>
                 <TextInput
                   accessibilityLabel="Administrator username"
@@ -469,6 +500,12 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '800',
   },
+  identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
+  accountAvatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: '#e5eee8' },
+  avatarFallback: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center', borderRadius: 29, backgroundColor: '#e5eee8' },
+  avatarInitials: { color: '#087f5b', fontSize: 16, fontWeight: '800' },
+  identityCopy: { flex: 1 },
+  adminAccessNotice: { marginTop: 8, color: '#705714', fontSize: 12, lineHeight: 18 },
   bodyText: {
     marginTop: 8,
     color: '#53665b',

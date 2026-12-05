@@ -1440,11 +1440,8 @@ app.get('/api/listings/discover', async (req, res, next) => {
         l.rental_mode rentalMode, pt.name propertyType, l.structure_type structureType, l.privacy_type privacyType,
         l.plot_size plotSize, l.plot_size_unit plotSizeUnit, l.land_use landUse, l.title_status titleStatus,
         l.floor_area floorArea, l.commercial_use commercialUse, l.category_details categoryDetails,
-        l.venue_type venueType,l.seated_capacity seatedCapacity,l.standing_capacity standingCapacity,
-        l.venue_room_count venueRoomCount,l.venue_details venueDetails,l.venue_rules venueRules,
-        l.venue_pricing venuePricing,l.venue_availability venueAvailability,
-        l.venue_type venueType,l.seated_capacity seatedCapacity,l.standing_capacity standingCapacity,
-        l.venue_room_count venueRoomCount,l.venue_details venueDetails,l.venue_rules venueRules,
+        l.venue_type venueType, l.seated_capacity seatedCapacity, l.standing_capacity standingCapacity,
+        l.venue_room_count venueRoomCount, l.venue_details venueDetails, l.venue_rules venueRules,
         l.venue_pricing venuePricing,l.venue_availability venueAvailability,
         l.beds, l.bedrooms, l.bathrooms, l.max_guests maxGuests,
         (SELECT GROUP_CONCAT(la.name ORDER BY la.name SEPARATOR ',') FROM listing_amenity_map lam JOIN listing_amenities la ON la.id=lam.amenity_id WHERE lam.listing_id=l.id) amenities,
@@ -1513,7 +1510,7 @@ app.get('/api/search', async (req, res, next) => {
     const like = `%${query}%`;
     if (type === 'agent') {
       const [agents] = await pool.execute(
-        `SELECT u.id, p.first_name firstName, p.last_name lastName,
+        `SELECT u.id, p.first_name firstName, p.last_name lastName, p.city,
           ap.profile_image_url profileImageUrl, ap.bio, ap.agency_name agencyName,
           ap.followers_count followers, MAX(ab.badge_label) badgeLabel, MAX(sa.label) subagentLabel
          FROM users u
@@ -1525,7 +1522,7 @@ app.get('/api/search', async (req, res, next) => {
          LEFT JOIN agent_subaccounts sa ON sa.subagent_user_id=u.id AND sa.status="active"
          WHERE u.status="active" AND r.name="agent"
            AND (CONCAT(p.first_name, " ", p.last_name) LIKE ? OR ap.agency_name LIKE ? OR ap.bio LIKE ? OR sa.label LIKE ?)
-         GROUP BY u.id, p.first_name, p.last_name, ap.profile_image_url, ap.bio, ap.agency_name, ap.followers_count
+         GROUP BY u.id, p.first_name, p.last_name, p.city, ap.profile_image_url, ap.bio, ap.agency_name, ap.followers_count
          ORDER BY p.first_name, p.last_name LIMIT 30`,
         [like, like, like, like]
       );
@@ -1543,7 +1540,11 @@ app.get('/api/search', async (req, res, next) => {
       params.splice(0, params.length, price, price, price);
     }
     const [listings] = await pool.execute(
-      `SELECT l.id, l.title, l.city, l.neighborhood, l.region, l.currency, l.nightly_price nightlyPrice, l.monthly_price monthlyPrice, l.yearly_price yearlyPrice, l.average_rating rating, l.review_count reviewCount, l.updated_at updatedAt,
+      `SELECT l.id, l.title, l.city, l.neighborhood, l.region, l.currency,
+        l.sale_price salePrice, l.nightly_price nightlyPrice, l.monthly_price monthlyPrice,
+        l.yearly_price yearlyPrice, l.transaction_type transactionType, pt.name propertyType,
+        l.beds, l.bedrooms, l.bathrooms, l.max_guests maxGuests,
+        l.average_rating rating, l.review_count reviewCount, l.updated_at updatedAt,
         up.first_name agentFirstName, up.last_name agentLastName,
         (SELECT lm.public_url FROM listing_media lm WHERE lm.listing_id=l.id ORDER BY lm.is_cover DESC, lm.sort_order ASC LIMIT 1) coverUrl,
         ROUND((CASE WHEN l.title LIKE ? THEN 10 ELSE 0 END) + (CASE WHEN l.city LIKE ? THEN 8 ELSE 0 END) + (CASE WHEN pt.name LIKE ? THEN 5 ELSE 0 END) +
@@ -1928,6 +1929,7 @@ app.get('/api/account/bookings', requireAuth, async (req, res, next) => {
     await pool.execute('UPDATE bookings SET status="completed" WHERE guest_user_id=? AND status="confirmed" AND check_out < UTC_DATE()', [req.session.user.id]);
     const [rows] = await pool.execute(
       `SELECT b.id, b.booking_code, b.booking_kind, b.appointment_at, b.check_in, b.check_out,
+        b.start_time, b.end_time, b.event_type,
         b.total_amount, b.currency, b.status, b.payment_status, b.created_at, l.id listing_id, l.title, l.slug,
         b.host_user_id agent_id,
         lr.id listing_review_id,lr.status listing_review_status,
@@ -1946,7 +1948,8 @@ app.get('/api/bookings/:id', requireAuth, async (req, res, next) => {
   try {
     const [[booking]] = await pool.query(
       `SELECT b.id, b.booking_code bookingCode, b.booking_kind bookingKind, b.appointment_at appointmentAt,
-        b.check_in checkIn, b.check_out checkOut, b.guests, b.total_amount totalAmount, b.currency, b.status,
+        b.check_in checkIn, b.check_out checkOut, b.start_time startTime, b.end_time endTime,
+        b.event_type eventType, b.guests, b.total_amount totalAmount, b.currency, b.status,
         b.payment_status paymentStatus,
         b.created_at createdAt, l.id listingId, l.title, l.city,
         IF(b.guest_user_id=? AND b.status NOT IN ("confirmed","completed"), NULL, l.address_line1) addressLine1,
@@ -1985,7 +1988,7 @@ app.get('/api/host/listings', requireAuth, requireAgentAccess('listings.manage')
               l.plot_size, l.plot_size_unit, l.land_use, l.title_status, l.floor_area,
               l.commercial_use, l.category_details, l.advertising_authorization,
               l.authorization_notes, l.authorization_attested_at, l.bedrooms, l.beds, l.bathrooms, l.max_guests,
-              l.structure_type, l.privacy_type, pt.name property_type,
+              l.structure_type, l.privacy_type, l.booking_mode, pt.name property_type,
               CASE WHEN v.verification_status='verified' AND v.expires_at<CURRENT_DATE() THEN 'expired'
                    ELSE COALESCE(v.verification_status, 'unverified') END property_verification_status
        FROM listings l
@@ -2064,6 +2067,46 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
       ? input.categoryDetails
       : categoryChanged ? {} : listing.category_details;
     const categoryDetails = normalizeListingCategoryDetails(categoryDetailsInput);
+    const isVenue = journey.propertyType === 'venue';
+    const venueType = isVenue
+      ? String(categoryDetails.value?.venueType || '').trim().slice(0, 100) || null
+      : null;
+    const seatedCapacity = isVenue
+      ? Number(categoryDetails.value?.seatedCapacity || 0) || null
+      : null;
+    const standingCapacity = isVenue
+      ? Number(categoryDetails.value?.standingCapacity || 0) || null
+      : null;
+    const venueRoomCount = isVenue
+      ? Number(categoryDetails.value?.venueRoomCount || 0) || null
+      : null;
+    const venueDetails = isVenue ? { type: venueType, rooms: venueRoomCount } : null;
+    const venueRules = isVenue ? {
+      minimumHours: Number(categoryDetails.value?.minimumHours || 0),
+      bufferMinutes: Math.round(Number(categoryDetails.value?.bufferHours || 0) * 60),
+      allowedEventTypes: categoryDetails.value?.allowedEventTypes || '',
+      noiseCutoff: categoryDetails.value?.noiseCutoff || '',
+      alcoholAllowed: categoryDetails.value?.alcoholAllowed || '',
+      outsideCateringAllowed: categoryDetails.value?.outsideCateringAllowed || ''
+    } : null;
+    const venuePricing = isVenue ? {
+      model: categoryDetails.value?.pricingModel || 'hourly',
+      basePrice: Number(categoryDetails.value?.basePrice || 0),
+      addons: []
+    } : null;
+    const bookingMode = value('bookingMode', listing.booking_mode || 'request');
+    let venueAvailability = null;
+    if (isVenue && categoryDetails.value?.openingHours) {
+      try {
+        venueAvailability = JSON.parse(categoryDetails.value.openingHours);
+        if (!venueAvailability || typeof venueAvailability !== 'object' || Array.isArray(venueAvailability)) {
+          throw new Error('Opening hours must be an object');
+        }
+      } catch {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Provide opening hours as valid JSON keyed by weekday.' });
+      }
+    }
     const hasAuthorizationInput = ['advertisingAuthorization', 'authorizationNotes', 'authorizationAttested']
       .some(key => Object.hasOwn(input, key));
     const authorization = hasAuthorizationInput
@@ -2088,6 +2131,29 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
     if (categoryDetails.error || authorization.error) {
       await connection.rollback();
       return res.status(400).json({ error: categoryDetails.error || authorization.error });
+    }
+    if (!['request', 'instant'].includes(bookingMode)
+      || (journey.transactionType !== 'stay' && journey.transactionType !== 'both' && bookingMode !== 'request')) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'Choose a valid booking mode for this listing journey' });
+    }
+    if (isVenue) {
+      const { maxGuests: guestCapacity } = occupancy.value;
+      if (!venueType || (!seatedCapacity && !standingCapacity)) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Venue listings require a venue type and seated or standing capacity' });
+      }
+      if (!Number.isSafeInteger(seatedCapacity || 0) || !Number.isSafeInteger(standingCapacity || 0)
+        || Math.max(seatedCapacity || 0, standingCapacity || 0) > guestCapacity) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Set valid venue capacities and a maximum guest count at least as large as the venue capacity' });
+      }
+      if (!Number.isFinite(venuePricing.basePrice) || venuePricing.basePrice <= 0
+        || !['hourly', 'daily', 'half_day', 'full_day'].includes(venuePricing.model)) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'Venue listings require a positive base price and a supported pricing model' });
+      }
+      if (venuePricing.model === 'daily') venuePricing.model = 'full_day';
     }
     const neighborhood = String(value('neighborhood', listing.neighborhood) || '').trim().slice(0, 120) || null;
     const district = String(value('district', listing.district) || '').trim().slice(0, 100) || null;
@@ -2145,7 +2211,9 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
       `UPDATE listings SET property_type_id=?, structure_type=?, privacy_type=?, title=?, description=?,
        transaction_type=?, rental_mode=?, sale_price=?, nightly_price=?, monthly_price=?, yearly_price=?,
        plot_size=?, plot_size_unit=?, land_use=?, title_status=?, floor_area=?, commercial_use=?,
-       category_details=?, advertising_authorization=?, authorization_notes=?,
+       category_details=?, booking_mode=?, venue_type=?, seated_capacity=?, standing_capacity=?,
+       venue_room_count=?, venue_details=?, venue_rules=?, venue_pricing=?, venue_availability=?,
+       advertising_authorization=?, authorization_notes=?,
        authorization_attested_at=IF(?, UTC_TIMESTAMP(), authorization_attested_at),
        bedrooms=?, beds=?, bathrooms=?, max_guests=?, address_line1=?, neighborhood=?, district=?, ward=?,
        city=?, region=?, property_size=?, furnished=?, latitude=?, longitude=?,
@@ -2157,7 +2225,12 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
         journey.transactionType, journey.rentalMode, journey.prices.salePrice, journey.prices.nightlyPrice,
         journey.prices.monthlyPrice, journey.prices.yearlyPrice, journey.plotSize, journey.plotSizeUnit,
         journey.landUse, journey.titleStatus, journey.floorArea, journey.commercialUse,
-        JSON.stringify(categoryDetails.value), authorization.value.authorization, authorization.value.notes,
+        JSON.stringify(categoryDetails.value), bookingMode, venueType, seatedCapacity, standingCapacity,
+        venueRoomCount, venueDetails ? JSON.stringify(venueDetails) : null,
+        venueRules ? JSON.stringify(venueRules) : null,
+        venuePricing ? JSON.stringify(venuePricing) : null,
+        venueAvailability ? JSON.stringify(venueAvailability) : null,
+        authorization.value.authorization, authorization.value.notes,
         hasAuthorizationInput,
         bedrooms, beds, bathrooms, maxGuests,
         addressLine1, neighborhood, district, ward, city, region, propertySize, furnished, latitude, longitude,
@@ -2471,9 +2544,17 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
       basePrice: Number(categoryDetails.value?.basePrice || req.body.basePrice || 0),
       addons: []
     };
-    const venueAvailability = categoryDetails.value?.openingHours
-      ? (() => { try { return JSON.parse(categoryDetails.value.openingHours); } catch { return {}; } })()
-      : {};
+    let venueAvailability = {};
+    if (categoryDetails.value?.openingHours) {
+      try {
+        venueAvailability = JSON.parse(categoryDetails.value.openingHours);
+        if (!venueAvailability || typeof venueAvailability !== 'object' || Array.isArray(venueAvailability)) {
+          throw new Error('Opening hours must be an object');
+        }
+      } catch {
+        return res.status(400).json({ error: 'Provide opening hours as valid JSON keyed by weekday.' });
+      }
+    }
     const authorization = validateAdvertisingAuthorization({
       authorization: req.body.advertisingAuthorization,
       notes: req.body.authorizationNotes,
@@ -2497,6 +2578,20 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     if (occupancy.error) return res.status(400).json({ error: occupancy.error });
     if (categoryDetails.error) return res.status(400).json({ error: categoryDetails.error });
     if (authorization.error) return res.status(400).json({ error: authorization.error });
+    if (journey.propertyType === 'venue') {
+      if (!venueDetails.type || (!seatedCapacity && !standingCapacity)) {
+        return res.status(400).json({ error: 'Venue listings require a venue type and seated or standing capacity' });
+      }
+      if (!Number.isSafeInteger(seatedCapacity || 0) || !Number.isSafeInteger(standingCapacity || 0)
+        || Math.max(seatedCapacity || 0, standingCapacity || 0) > maxGuests) {
+        return res.status(400).json({ error: 'Set valid venue capacities and a maximum guest count at least as large as the venue capacity' });
+      }
+      if (!Number.isFinite(venuePricing.basePrice) || venuePricing.basePrice <= 0
+        || !['hourly', 'daily', 'half_day', 'full_day'].includes(venuePricing.model)) {
+        return res.status(400).json({ error: 'Venue listings require a positive base price and a supported pricing model' });
+      }
+      if (venuePricing.model === 'daily') venuePricing.model = 'full_day';
+    }
     if (propertySize !== null && (!Number.isFinite(propertySize) || propertySize <= 0)) return res.status(400).json({ error: 'Enter a valid property size in square metres' });
     if (furnished && !['furnished', 'unfurnished', 'partially_furnished'].includes(furnished)) return res.status(400).json({ error: 'Choose a valid furnishing option' });
     if (['land', 'commercial'].includes(journey.propertyType) && (propertySize !== null || furnished)) return res.status(400).json({ error: 'Use the category-specific land or commercial area fields for this property' });
@@ -2635,7 +2730,9 @@ app.get('/api/host/bookings', requireAuth, requireAgentAccess('bookings.view'), 
 app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'), async (req, res, next) => {
   try {
     const [bookings] = await pool.execute(
-      `SELECT b.id, b.booking_code bookingCode, b.booking_kind bookingKind, b.appointment_at appointmentAt, b.check_in checkIn, b.check_out checkOut, b.guests,
+      `SELECT b.id, b.booking_code bookingCode, b.booking_kind bookingKind, b.appointment_at appointmentAt,
+        b.check_in checkIn, b.check_out checkOut, b.start_time startTime, b.end_time endTime,
+        b.event_type eventType, b.guests,
         b.total_amount totalAmount, b.currency, b.status, b.created_at createdAt,
         l.id listingId, l.title, l.city, l.address_line1 addressLine1,
         u.id tenantId, COALESCE(NULLIF(p.first_name,''), u.email, 'Guest') firstName,
@@ -2874,15 +2971,18 @@ app.post('/api/host/bookings/:id/decision', requireAuth, requireAgentAccess('boo
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Pending booking not found' });
     const [[booking]] = await pool.query(
-      'SELECT b.guest_user_id guestId, l.title, b.check_in checkIn, b.check_out checkOut FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?',
+      'SELECT b.guest_user_id guestId, b.booking_kind bookingKind, b.start_time startTime, b.end_time endTime, b.event_type eventType, l.title, b.check_in checkIn, b.check_out checkOut FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?',
       [req.params.id]
     );
     if (status === 'declined') await pool.execute('DELETE FROM booking_date_locks WHERE booking_id=?', [req.params.id]);
     if (booking) {
+      const schedule = booking.bookingKind === 'venue'
+        ? [booking.checkIn, booking.startTime && booking.endTime ? `${booking.startTime}-${booking.endTime}` : null, booking.eventType].filter(Boolean).join(' · ')
+        : `${booking.checkIn} to ${booking.checkOut}`;
       void notifyUser(booking.guestId, {
         type: `booking_${status}`,
         title: status === 'confirmed' ? 'Booking approved' : 'Booking declined',
-        body: `${booking.title} · ${booking.checkIn} to ${booking.checkOut}`,
+        body: `${booking.title} · ${schedule}`,
         data: { bookingId: Number(req.params.id), status }
       }).catch(error => console.error('Tenant booking notification failed:', error.message));
     }
@@ -2901,14 +3001,17 @@ app.post('/api/agent/bookings/:id/decision', requireAuth, requireAgentAccess('bo
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Pending booking request not found' });
     const [[booking]] = await pool.query(
-      'SELECT b.guest_user_id guestId, b.booking_code bookingCode, l.title, b.check_in checkIn, b.check_out checkOut FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?',
+      'SELECT b.guest_user_id guestId, b.booking_code bookingCode, b.booking_kind bookingKind, b.start_time startTime, b.end_time endTime, b.event_type eventType, l.title, b.check_in checkIn, b.check_out checkOut FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?',
       [req.params.id]
     );
     if (status === 'declined') await pool.execute('DELETE FROM booking_date_locks WHERE booking_id=?', [req.params.id]);
+    const schedule = booking.bookingKind === 'venue'
+      ? [booking.checkIn, booking.startTime && booking.endTime ? `${booking.startTime}-${booking.endTime}` : null, booking.eventType].filter(Boolean).join(' · ')
+      : `${booking.checkIn} to ${booking.checkOut}`;
     void notifyUser(booking.guestId, {
       type: `booking_${status}`,
       title: status === 'confirmed' ? 'Booking approved' : 'Booking declined',
-      body: `${booking.title} · ${booking.checkIn} to ${booking.checkOut}`,
+      body: `${booking.title} · ${schedule}`,
       data: { bookingId: Number(req.params.id), status }
     }).catch(error => console.error('Tenant booking notification failed:', error.message));
     await audit(req, `agent_booking_${status}`, 'booking', req.params.id);
@@ -2979,6 +3082,8 @@ app.get('/api/listings/:id/details', async (req, res, next) => {
         l.average_rating rating, l.review_count reviewCount, l.structure_type structureType, l.privacy_type privacyType,
         l.plot_size plotSize, l.plot_size_unit plotSizeUnit, l.land_use landUse, l.title_status titleStatus,
         l.floor_area floorArea, l.commercial_use commercialUse, l.category_details categoryDetails,
+        l.venue_type venueType, l.seated_capacity seatedCapacity,
+        l.standing_capacity standingCapacity, l.venue_room_count venueRoomCount,
         l.beds, l.bedrooms, l.bathrooms, l.max_guests maxGuests,
         l.rental_mode rentalMode, pt.name propertyType,
         l.owner_user_id ownerId, l.agent_user_id agentId, ap.agency_name agencyName, p.first_name firstName, p.last_name lastName,
@@ -4533,7 +4638,8 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
       `INSERT INTO bookings
        (booking_code,listing_id,guest_user_id,host_user_id,booking_kind,appointment_at,check_in,check_out,guests,currency,
         nightly_rate,nights,subtotal,cleaning_fee,total_amount,start_time,end_time,event_type,venue_addons,venue_buffer_minutes,status)
-       VALUES (       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "pending")`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "pending")`,
       [
         bookingCode, validListingId, req.session.user.id, bookingHost, bookingKind, normalizedAppointment,
         checkIn, checkOut, guests, listing.currency, isViewing ? 0 : listing.nightly_price || 0,
@@ -4554,6 +4660,7 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
     if (idempotencyKey) await connection.execute('INSERT INTO request_idempotency (user_id, idempotency_key, response_json) VALUES (?, ?, ?)', [req.session.user.id, idempotencyKey, JSON.stringify(response)]);
     await connection.commit();
     await audit(req, 'booking_created', 'booking', result.insertId, { listingId: validListingId });
+    const venueSchedule = [checkIn, startTime && endTime ? `${startTime}-${endTime}` : null, eventType].filter(Boolean).join(' · ');
     const bookingRecipients = [...new Set([
       listing.owner_user_id,
       listing.agent_user_id,
@@ -4562,19 +4669,23 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
     for (const recipientId of bookingRecipients) {
       void notifyUser(recipientId, {
         type: 'booking_request',
-        title: isViewing ? 'New viewing request' : 'New stay request',
+        title: isViewing ? 'New viewing request' : bookingKind === 'venue' ? 'New venue booking request' : 'New stay request',
         body: isViewing
           ? `Viewing requested for ${listing.title || 'your listing'} at ${normalizedAppointment} UTC.`
-          : `Stay requested for ${listing.title || 'your listing'} from ${checkIn} to ${checkOut}.`,
+          : bookingKind === 'venue'
+            ? `Venue request for ${listing.title || 'your listing'} · ${venueSchedule}.`
+            : `Stay requested for ${listing.title || 'your listing'} from ${checkIn} to ${checkOut}.`,
         data: { bookingId: result.insertId, listingId }
       }).catch(error => console.error('Owner/agent booking notification failed:', error.message));
     }
     void notifyUser(req.session.user.id, {
       type: 'booking_created',
-      title: isViewing ? 'Viewing request sent' : 'Stay request sent',
+      title: isViewing ? 'Viewing request sent' : bookingKind === 'venue' ? 'Venue request sent' : 'Stay request sent',
       body: isViewing
         ? `${listing.title || 'Your selected property'} · viewing requested for ${normalizedAppointment} UTC.`
-        : `${listing.title || 'Your selected home'} · awaiting agent review.`,
+        : bookingKind === 'venue'
+          ? `${listing.title || 'Your selected venue'} · ${venueSchedule} · awaiting agent review.`
+          : `${listing.title || 'Your selected home'} · awaiting agent review.`,
       data: { bookingId: result.insertId, listingId, status: 'pending' }
     }).catch(error => console.error('Tenant booking notification failed:', error.message));
     res.status(201).json(response);

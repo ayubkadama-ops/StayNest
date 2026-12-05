@@ -14,6 +14,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import CalendarDateField from '@/components/CalendarDateField';
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
 import {
@@ -39,11 +40,16 @@ export default function ListingScreen() {
   const [selectedMedia, setSelectedMedia] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [mapError, setMapError] = useState<string | null>(null);
-  const [bookingKind, setBookingKind] = useState<'stay' | 'viewing'>('stay');
+  const [bookingKind, setBookingKind] = useState<'stay' | 'viewing' | 'venue'>('stay');
   const [checkIn, setCheckIn] = useState('');
   const [checkOut, setCheckOut] = useState('');
   const [appointmentDate, setAppointmentDate] = useState('');
   const [appointmentTime, setAppointmentTime] = useState('');
+  const [venueDate, setVenueDate] = useState('');
+  const [venueStartTime, setVenueStartTime] = useState('');
+  const [venueEndTime, setVenueEndTime] = useState('');
+  const [venueEventType, setVenueEventType] = useState('');
+  const [venueAddons, setVenueAddons] = useState('');
   const [guestCount, setGuestCount] = useState('1');
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
@@ -63,6 +69,11 @@ export default function ListingScreen() {
     setCheckOut('');
     setAppointmentDate('');
     setAppointmentTime('');
+    setVenueDate('');
+    setVenueStartTime('');
+    setVenueEndTime('');
+    setVenueEventType('');
+    setVenueAddons('');
     setGuestCount('1');
     setBookingError(null);
     setBookingReceipt(null);
@@ -119,10 +130,12 @@ export default function ListingScreen() {
   const amenities = listing?.amenities?.split(',').map((amenity) => amenity.trim()).filter(Boolean) ?? [];
   const agentName = [listing?.agentFirstName, listing?.agentLastName].filter(Boolean).join(' ');
   const canRequestStay = ['stay', 'both'].includes(listing?.transactionType || '');
-  const activeBookingKind = canRequestStay ? bookingKind : 'viewing';
+  const isVenue = listing?.propertyType === 'venue';
+  const activeBookingKind = isVenue ? 'venue' : canRequestStay ? bookingKind : 'viewing';
   const stayQuote = getStayQuote(checkIn, checkOut, listing?.nightlyPrice, listing?.cleaningFee, listing?.minStayNights);
   const guestCountNumber = Number(guestCount);
-  const guestCountLimit = Math.min(100, listing?.maxGuests ?? 0);
+  const venueCapacity = Math.max(listing?.seatedCapacity ?? 0, listing?.standingCapacity ?? 0);
+  const guestCountLimit = Math.min(100, listing?.maxGuests ?? venueCapacity);
   const guestCountValid = /^\d+$/.test(guestCount)
     && Number.isSafeInteger(guestCountNumber)
     && guestCountNumber >= 1
@@ -168,7 +181,19 @@ export default function ListingScreen() {
           guests: Number(guestCount),
           idempotencyKey: requestKey,
         })
-        : await createBookingRequest({
+        : activeBookingKind === 'venue'
+          ? await createBookingRequest({
+            listingId: listing.id,
+            bookingKind: 'venue',
+            date: venueDate,
+            startTime: venueStartTime,
+            endTime: venueEndTime,
+            guests: Number(guestCount),
+            eventType: venueEventType,
+            addons: venueAddons.split(',').map((addon) => addon.trim()).filter(Boolean),
+            idempotencyKey: requestKey,
+          })
+          : await createBookingRequest({
           listingId: listing.id,
           bookingKind: 'viewing',
           appointmentAt: createLocalAppointmentIso(appointmentDate, appointmentTime),
@@ -400,53 +425,49 @@ export default function ListingScreen() {
               {listing.rentalMode ? <Fact label="Stay" value={listing.rentalMode.replace('_', ' ')} /> : null}
             </View>
 
-            <Section title="Request a stay or viewing">
+            <Section title={isVenue ? 'Request this venue' : 'Request a stay or viewing'}>
               <Text style={styles.bodyText}>
                 Requests go to the responsible agent for review. A booking is not confirmed until the agent accepts it.
               </Text>
-              <View style={styles.bookingModeRow}>
-                {canRequestStay ? (
+              {!isVenue ? (
+                <View style={styles.bookingModeRow}>
+                  {canRequestStay ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: activeBookingKind === 'stay' }}
+                      onPress={() => changeBookingField(() => setBookingKind('stay'))}
+                      style={[styles.bookingModeButton, activeBookingKind === 'stay' && styles.bookingModeSelected]}>
+                      <Text style={[styles.bookingModeText, activeBookingKind === 'stay' && styles.bookingModeSelectedText]}>Request a stay</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityState={{ selected: activeBookingKind === 'stay' }}
-                    onPress={() => changeBookingField(() => setBookingKind('stay'))}
-                    style={[styles.bookingModeButton, activeBookingKind === 'stay' && styles.bookingModeSelected]}>
-                    <Text style={[styles.bookingModeText, activeBookingKind === 'stay' && styles.bookingModeSelectedText]}>Request a stay</Text>
+                    accessibilityState={{ selected: activeBookingKind === 'viewing' }}
+                    onPress={() => changeBookingField(() => setBookingKind('viewing'))}
+                    style={[styles.bookingModeButton, activeBookingKind === 'viewing' && styles.bookingModeSelected]}>
+                    <Text style={[styles.bookingModeText, activeBookingKind === 'viewing' && styles.bookingModeSelectedText]}>Request a viewing</Text>
                   </Pressable>
-                ) : null}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: activeBookingKind === 'viewing' }}
-                  onPress={() => changeBookingField(() => setBookingKind('viewing'))}
-                  style={[styles.bookingModeButton, activeBookingKind === 'viewing' && styles.bookingModeSelected]}>
-                  <Text style={[styles.bookingModeText, activeBookingKind === 'viewing' && styles.bookingModeSelectedText]}>Request a viewing</Text>
-                </Pressable>
-              </View>
+                </View>
+              ) : null}
               {activeBookingKind === 'stay' ? (
                 <>
                   <View style={styles.bookingFieldRow}>
                     <View style={styles.bookingField}>
-                      <Text style={styles.bookingLabel}>Check-in</Text>
-                      <TextInput
-                        accessibilityLabel="Check-in date"
-                        autoCorrect={false}
-                        onChangeText={(value) => changeBookingField(() => setCheckIn(value))}
-                        placeholder="YYYY-MM-DD"
-                        placeholderTextColor="#718176"
-                        style={styles.bookingInput}
+                      <CalendarDateField
+                        label="Check-in"
                         value={checkIn}
+                        onChange={(value) => changeBookingField(() => {
+                          setCheckIn(value);
+                          if (checkOut && checkOut <= value) setCheckOut('');
+                        })}
                       />
                     </View>
                     <View style={styles.bookingField}>
-                      <Text style={styles.bookingLabel}>Check-out</Text>
-                      <TextInput
-                        accessibilityLabel="Check-out date"
-                        autoCorrect={false}
-                        onChangeText={(value) => changeBookingField(() => setCheckOut(value))}
-                        placeholder="YYYY-MM-DD"
-                        placeholderTextColor="#718176"
-                        style={styles.bookingInput}
+                      <CalendarDateField
+                        label="Check-out"
                         value={checkOut}
+                        minimumDate={checkIn ? nextCalendarDate(checkIn) : todayCalendarDate()}
+                        onChange={(value) => changeBookingField(() => setCheckOut(value))}
                       />
                     </View>
                   </View>
@@ -488,18 +509,78 @@ export default function ListingScreen() {
                     </Text>
                   ) : null}
                 </>
+              ) : activeBookingKind === 'venue' ? (
+                <>
+                  <CalendarDateField
+                    label="Event date"
+                    value={venueDate}
+                    onChange={(value) => changeBookingField(() => setVenueDate(value))}
+                  />
+                  <View style={styles.bookingFieldRow}>
+                    <View style={styles.bookingField}>
+                      <Text style={styles.bookingLabel}>Start time (24-hour)</Text>
+                      <TextInput
+                        accessibilityLabel="Venue event start time"
+                        onChangeText={(value) => changeBookingField(() => setVenueStartTime(value))}
+                        placeholder="HH:MM"
+                        placeholderTextColor="#718176"
+                        style={styles.bookingInput}
+                        value={venueStartTime}
+                      />
+                    </View>
+                    <View style={styles.bookingField}>
+                      <Text style={styles.bookingLabel}>End time (24-hour)</Text>
+                      <TextInput
+                        accessibilityLabel="Venue event end time"
+                        onChangeText={(value) => changeBookingField(() => setVenueEndTime(value))}
+                        placeholder="HH:MM"
+                        placeholderTextColor="#718176"
+                        style={styles.bookingInput}
+                        value={venueEndTime}
+                      />
+                    </View>
+                  </View>
+                  <View style={styles.bookingField}>
+                    <Text style={styles.bookingLabel}>Attendees (maximum {guestCountLimit || 'not specified'})</Text>
+                    <TextInput
+                      accessibilityLabel="Number of attendees"
+                      keyboardType="number-pad"
+                      onChangeText={(value) => changeBookingField(() => setGuestCount(value))}
+                      style={styles.bookingInput}
+                      value={guestCount}
+                    />
+                  </View>
+                  <TextInput
+                    accessibilityLabel="Event type"
+                    onChangeText={(value) => changeBookingField(() => setVenueEventType(value))}
+                    placeholder="Event type (for example, wedding)"
+                    placeholderTextColor="#718176"
+                    style={styles.bookingInput}
+                    value={venueEventType}
+                  />
+                  <TextInput
+                    accessibilityLabel="Optional venue add-ons"
+                    onChangeText={(value) => changeBookingField(() => setVenueAddons(value))}
+                    placeholder="Optional add-ons, comma separated"
+                    placeholderTextColor="#718176"
+                    style={styles.bookingInput}
+                    value={venueAddons}
+                  />
+                  {!guestCountValid ? (
+                    <Text style={styles.bookingHint} accessibilityRole="alert">
+                      {guestCountLimit > 0
+                        ? `Enter between 1 and ${guestCountLimit} attendees.`
+                        : 'Venue capacity is unavailable. Contact the agent.'}
+                    </Text>
+                  ) : null}
+                </>
               ) : (
                 <View style={styles.bookingFieldRow}>
                   <View style={styles.bookingField}>
-                    <Text style={styles.bookingLabel}>Viewing date</Text>
-                    <TextInput
-                      accessibilityLabel="Viewing date"
-                      autoCorrect={false}
-                      onChangeText={(value) => changeBookingField(() => setAppointmentDate(value))}
-                      placeholder="YYYY-MM-DD"
-                      placeholderTextColor="#718176"
-                      style={styles.bookingInput}
+                    <CalendarDateField
+                      label="Viewing date"
                       value={appointmentDate}
+                      onChange={(value) => changeBookingField(() => setAppointmentDate(value))}
                     />
                   </View>
                   <View style={styles.bookingField}>
@@ -522,19 +603,30 @@ export default function ListingScreen() {
                   <Text style={styles.bodyText}>
                     {bookingReceipt.bookingKind === 'stay'
                       ? `Estimated total ${listing.currency || 'TZS'} ${bookingReceipt.amount.toLocaleString()}. The agent will review your request.`
-                      : 'The agent will review your viewing request.'}
+                      : bookingReceipt.bookingKind === 'venue'
+                        ? `Estimated venue total ${listing.currency || 'TZS'} ${bookingReceipt.amount.toLocaleString()}. The agent will review your request.`
+                        : 'The agent will review your viewing request.'}
                   </Text>
                 </View>
               ) : (
                 <Pressable
                   accessibilityRole="button"
-                  disabled={bookingSubmitting || (activeBookingKind === 'stay' && (!stayQuote || !guestCountValid))}
+                  disabled={bookingSubmitting
+                    || (activeBookingKind === 'stay' && (!stayQuote || !guestCountValid))
+                    || (activeBookingKind === 'venue' && (
+                      !guestCountValid || !venueDate || !venueStartTime || !venueEndTime || !venueEventType.trim()
+                    ))}
                   onPress={() => void submitBookingRequest()}
-                  style={[styles.submitBookingButton, (bookingSubmitting || (activeBookingKind === 'stay' && (!stayQuote || !guestCountValid))) && styles.disabledBookingButton]}>
+                  style={[styles.submitBookingButton, (bookingSubmitting
+                    || (activeBookingKind === 'stay' && (!stayQuote || !guestCountValid))
+                    || (activeBookingKind === 'venue' && (
+                      !guestCountValid || !venueDate || !venueStartTime || !venueEndTime || !venueEventType.trim()
+                    ))) && styles.disabledBookingButton]}>
                   <Text style={styles.submitBookingText}>
                     {bookingSubmitting
                       ? 'Sending request…'
-                      : activeBookingKind === 'stay' ? 'Send stay request' : 'Send viewing request'}
+                      : activeBookingKind === 'stay' ? 'Send stay request'
+                        : activeBookingKind === 'venue' ? 'Send venue request' : 'Send viewing request'}
                   </Text>
                 </Pressable>
               )}
@@ -726,6 +818,17 @@ function createLocalAppointmentIso(dateValue: string, timeValue: string): string
     throw new Error('Viewing requests must be scheduled for a future local date and time.');
   }
   return date.toISOString();
+}
+
+function todayCalendarDate(): string {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function nextCalendarDate(value: string): string {
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(year, month - 1, day + 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
