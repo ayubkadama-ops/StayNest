@@ -35,6 +35,7 @@ const propertyCategories = [
   { value: 'land', label: 'Land', title: 'Land', caption: 'Room to build what is next', image: require('../../assets/web/makazi-category-land.webp') },
   { value: 'hotel', label: 'Hotels', title: 'Hotels', caption: 'Comfort for every stay', image: require('../../assets/web/makazi-category-hotel.webp') },
   { value: 'commercial', label: 'Commercial', title: 'Commercial', caption: 'Space for your business', image: require('../../assets/web/makazi-category-commercial.webp') },
+  { value: 'venue', label: 'Venues', title: 'Venues', caption: 'Spaces for gatherings and events', image: require('../../assets/web/makazi-category-hotel.webp') },
 ] as const;
 
 const initialFilters: DiscoveryFilters = {
@@ -282,7 +283,7 @@ export default function ExploreScreen() {
           <Text style={styles.heroAccent}>It’s a lifestyle.</Text>
         </Text>
         <Text style={styles.heroDescription}>
-          Find homes, apartments, land, hotels, and commercial spaces across Tanzania,
+          Find homes, apartments, land, hotels, commercial spaces, and venues across Tanzania,
           with local agents to help you take the next step.
         </Text>
 
@@ -533,7 +534,7 @@ export default function ExploreScreen() {
               </View>
               <Text style={[styles.fieldLabel, styles.sortLabel]}>Amenities (all selected)</Text>
               <View style={styles.chipRow}>
-                {['Parking', 'Wi-Fi', 'Swimming pool', 'Security'].map((amenity) => (
+                {['Parking', 'Wi-Fi', 'Swimming pool', 'Air conditioning', 'Security', 'Garden', 'Water connection', 'Electricity nearby'].map((amenity) => (
                   <FilterChip
                     key={amenity}
                     label={amenity}
@@ -834,6 +835,15 @@ function CategorySymbol({ propertyType }: { propertyType: string }) {
     return (
       <SymbolView
         name={{ ios: 'storefront.fill', android: 'store', web: 'store' }}
+        tintColor="#ffffff"
+        size={19}
+      />
+    );
+  }
+  if (propertyType === 'venue') {
+    return (
+      <SymbolView
+        name={{ ios: 'calendar', android: 'event', web: 'event' }}
         tintColor="#ffffff"
         size={19}
       />

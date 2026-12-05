@@ -212,6 +212,23 @@ export type AgentDirectoryItem = {
   reviewCount: number;
 };
 
+export type LiveMarketplaceListing = {
+  id: number;
+  title: string;
+  city: string | null;
+  currency: string | null;
+  nightlyPrice: number | null;
+  monthlyPrice: number | null;
+  rating: number | null;
+  reviewCount: number | null;
+  updatedAt: string | null;
+  firstName: string;
+  lastName: string;
+  profileImageUrl: string | null;
+  online: boolean;
+  coverUrl: string | null;
+};
+
 export type PropertyVerification = {
   status: string;
   identity: string;
@@ -1450,32 +1467,76 @@ export async function reportListing(listingId: number, reason: string, details =
   }, true);
 }
 
-export async function getAgentDirectory(page = 1): Promise<{ agents: AgentDirectoryItem[]; page: number }> {
+export async function getAgentDirectory(page = 1): Promise<{
+  agents: AgentDirectoryItem[];
+  page: number;
+  limit: number;
+  hasMore: boolean;
+}> {
   if (!Number.isInteger(page) || page < 1) throw new Error('Choose a valid results page.');
-  const payload = await getJson(`/api/agents?page=${page}&limit=100`);
+  const payload = await getJson(`/api/agents?page=${page}`);
   if (!isRecord(payload) || !Array.isArray(payload.agents)) {
     throw new Error('The server returned an invalid agent directory response.');
   }
+  const responsePage = nullableNumber(payload.page, 'agent results page');
+  const limit = nullableNumber(payload.limit, 'agent results page size');
+  if (
+    responsePage !== page || limit === null || !Number.isInteger(limit)
+    || limit < 1 || limit > 100
+  ) {
+    throw new Error('The server returned invalid agent directory pagination.');
+  }
+  const agents = payload.agents.map((value): AgentDirectoryItem => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid agent.');
+    return {
+      id: requiredId(value.id),
+      firstName: nullableString(value.firstName, 'agent first name') ?? 'Makazi',
+      lastName: nullableString(value.lastName, 'agent last name') ?? 'Go',
+      city: nullableString(value.city, 'agent city'),
+      profileImageUrl: nullableString(value.profileImageUrl, 'agent photo'),
+      bio: nullableString(value.bio, 'agent biography'),
+      online: value.online === true || value.online === 1,
+      badgeLabel: nullableString(value.badgeLabel, 'agent badge'),
+      followers: nullableNumber(value.followers, 'agent followers') ?? 0,
+      listings: nullableNumber(value.listings, 'agent listings') ?? 0,
+      rating: nullableNumber(value.rating, 'agent rating') ?? 0,
+      reviewCount: nullableNumber(value.reviewCount, 'agent review count') ?? 0,
+    };
+  });
   return {
-    page: Number(payload.page) === page ? page : 1,
-    agents: payload.agents.map((value): AgentDirectoryItem => {
-      if (!isRecord(value)) throw new Error('The server returned an invalid agent.');
-      return {
-        id: requiredId(value.id),
-        firstName: nullableString(value.firstName, 'agent first name') ?? 'Makazi',
-        lastName: nullableString(value.lastName, 'agent last name') ?? 'Go',
-        city: nullableString(value.city, 'agent city'),
-        profileImageUrl: nullableString(value.profileImageUrl, 'agent photo'),
-        bio: nullableString(value.bio, 'agent biography'),
-        online: value.online === true || value.online === 1,
-        badgeLabel: nullableString(value.badgeLabel, 'agent badge'),
-        followers: nullableNumber(value.followers, 'agent followers') ?? 0,
-        listings: nullableNumber(value.listings, 'agent listings') ?? 0,
-        rating: nullableNumber(value.rating, 'agent rating') ?? 0,
-        reviewCount: nullableNumber(value.reviewCount, 'agent review count') ?? 0,
-      };
-    }),
+    page: responsePage,
+    limit,
+    hasMore: agents.length === limit,
+    agents,
   };
+}
+
+export async function getLiveMarketplaceListings(): Promise<LiveMarketplaceListing[]> {
+  const payload = await getJson('/api/marketplace/live');
+  if (!isRecord(payload) || !Array.isArray(payload.listings)) {
+    throw new Error('The server returned an invalid marketplace activity response.');
+  }
+  return payload.listings.map((value): LiveMarketplaceListing => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid trending property.');
+    const title = nullableString(value.title, 'trending property title');
+    if (!title) throw new Error('The server returned a trending property without a title.');
+    return {
+      id: requiredId(value.id),
+      title,
+      city: nullableString(value.city, 'trending property city'),
+      currency: nullableString(value.currency, 'trending property currency'),
+      nightlyPrice: nullableNumber(value.nightlyPrice, 'trending property nightly price'),
+      monthlyPrice: nullableNumber(value.monthlyPrice, 'trending property monthly price'),
+      rating: nullableNumber(value.rating, 'trending property rating'),
+      reviewCount: nullableNumber(value.reviewCount, 'trending property review count'),
+      updatedAt: nullableString(value.updatedAt, 'trending property update time'),
+      firstName: nullableString(value.firstName, 'trending agent first name') ?? '',
+      lastName: nullableString(value.lastName, 'trending agent last name') ?? '',
+      profileImageUrl: nullableString(value.profileImageUrl, 'trending agent photo'),
+      online: value.online === true || value.online === 1,
+      coverUrl: nullableString(value.coverUrl, 'trending property cover image'),
+    };
+  });
 }
 
 export async function setAgentFollowed(agentId: number, followed: boolean): Promise<void> {

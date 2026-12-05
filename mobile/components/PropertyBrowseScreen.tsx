@@ -7,7 +7,7 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link } from 'expo-router';
+import { Link, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
@@ -15,10 +15,12 @@ import { Text, View } from '@/components/Themed';
 import {
   discoverListings,
   resolveMediaUrl,
+  setListingSaved,
   type DiscoveryFilters,
   type DiscoveryResult,
   type ListingSummary,
 } from '@/constants/marketplaceApi';
+import { useAuth } from '@/components/AuthProvider';
 
 const categories = [
   { value: 'house', label: 'Homes' },
@@ -26,6 +28,7 @@ const categories = [
   { value: 'land', label: 'Land' },
   { value: 'hotel', label: 'Hotels' },
   { value: 'commercial', label: 'Commercial' },
+  { value: 'venue', label: 'Venues' },
 ] as const;
 
 const transactionOptions = [
@@ -37,12 +40,22 @@ const transactionOptions = [
 
 const sortOptions = [
   { value: 'new', label: 'Newest' },
+  { value: 'relevance', label: 'Most relevant' },
   { value: 'price_low', label: 'Price: low to high' },
   { value: 'price_high', label: 'Price: high to low' },
-  { value: 'popular', label: 'Most popular' },
+  { value: 'popular', label: 'Most reviewed' },
 ] as const;
 
-const amenityOptions = ['Wi-Fi', 'Parking', 'Air conditioning', 'Pool', 'Security'];
+const amenityOptions = [
+  'Parking',
+  'Wi-Fi',
+  'Swimming pool',
+  'Air conditioning',
+  'Security',
+  'Garden',
+  'Water connection',
+  'Electricity nearby',
+];
 
 function createFilters(propertyType = ''): DiscoveryFilters {
   return {
@@ -94,12 +107,17 @@ type Props = {
 };
 
 export default function PropertyBrowseScreen({ category, mode }: Props) {
+  const { user } = useAuth();
+  const router = useRouter();
   const selectedCategory = categories.find((item) => item.value === category);
   const initial = createFilters(selectedCategory?.value ?? '');
   const [draft, setDraft] = useState(initial);
   const [filters, setFilters] = useState(initial);
+  const [filtersVisible, setFiltersVisible] = useState(false);
   const [results, setResults] = useState<DiscoveryResult | null>(null);
   const [listings, setListings] = useState<ListingSummary[]>([]);
+  const [savingListingIds, setSavingListingIds] = useState<Record<number, boolean>>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -150,15 +168,34 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
         : draft.transactionType === 'stay'
           ? 'nightly'
           : draft.transactionType === 'rent'
-            ? draft.rentalMode === 'long_term' ? 'monthly' : 'nightly'
-            : '',
-      sort: mode === 'listings' ? 'new' : draft.sort,
+            ? draft.pricePeriod === 'yearly' ? 'yearly' : 'monthly'
+            : draft.pricePeriod,
     });
+    setFiltersVisible(false);
   };
   const clearFilters = () => {
     const reset = createFilters(selectedCategory?.value ?? '');
     setDraft(reset);
     setFilters(reset);
+  };
+  const toggleSaved = async (item: ListingSummary) => {
+    if (!user) {
+      router.push('/(tabs)/account');
+      return;
+    }
+    if (savingListingIds[item.id]) return;
+    setSavingListingIds((current) => ({ ...current, [item.id]: true }));
+    setSaveError(null);
+    try {
+      await setListingSaved(item.id, !item.saved);
+      setListings((current) => current.map((listing) => (
+        listing.id === item.id ? { ...listing, saved: !item.saved } : listing
+      )));
+    } catch (requestError: unknown) {
+      setSaveError(requestError instanceof Error ? requestError.message : 'The property could not be saved.');
+    } finally {
+      setSavingListingIds((current) => ({ ...current, [item.id]: false }));
+    }
   };
   const loadMore = async () => {
     if (!results?.pagination.hasNext || loadingMore) return;
@@ -189,7 +226,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
     ? `Browse ${selectedCategory.label.toLowerCase()} across Tanzania. Refine the results by location, price, bedrooms, and more.`
     : mode === 'listings'
       ? 'Explore available properties and use the filters to find the right listing.'
-      : 'Search homes, apartments, land, hotels, and commercial spaces using detailed filters.';
+      : 'Search homes, apartments, land, hotels, commercial spaces, and venues using detailed filters.';
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -212,13 +249,28 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
               </Link>
             ))}
           </View>
-        ) : (
+        )         : (
           <View style={styles.selectedPill}>
             <Text style={styles.selectedPillText}>{selectedCategory.label}</Text>
           </View>
         )}
 
-        <View style={styles.filterCard}>
+        <View style={styles.filterToggleRow}>
+          <View style={styles.filterToggleCopy}>
+            <Text style={styles.filterToggleTitle}>Refine results</Text>
+            <Text style={styles.filterToggleSubtitle}>
+              {results ? `${results.pagination.total} properties · ` : ''}{filtersVisible ? 'Filters are open' : 'Filters are hidden'}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: filtersVisible }}
+            onPress={() => setFiltersVisible((current) => !current)}
+            style={styles.filterToggleButton}>
+            <Text style={styles.filterToggleButtonText}>{filtersVisible ? 'Hide filters' : 'Show filters'}</Text>
+          </Pressable>
+        </View>
+        {filtersVisible ? <View style={styles.filterCard}>
           <Text style={styles.cardTitle}>Search filters</Text>
           <Text style={styles.label}>Keywords</Text>
           <TextInput
@@ -344,6 +396,32 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
               </Pressable>
             ))}
           </View>
+          <Text style={styles.label}>Price period</Text>
+          <View style={styles.pillRow}>
+            {([
+              ['', 'Any'],
+              ['sale', 'Sale price'],
+              ['nightly', 'Per night'],
+              ['monthly', 'Per month'],
+              ['yearly', 'Per year'],
+            ] as const).map(([value, label]) => {
+              const incompatible = (draft.transactionType === 'sale' && value !== '' && value !== 'sale')
+                || (draft.transactionType === 'rent' && ['sale', 'nightly'].includes(value))
+                || (draft.transactionType === 'stay' && value !== '' && value !== 'nightly');
+              return (
+                <Pressable
+                  accessibilityState={{ disabled: incompatible }}
+                  disabled={incompatible}
+                  key={value || 'any-period'}
+                  onPress={() => patchFilter('pricePeriod', value)}
+                  style={[styles.pill, draft.pricePeriod === value && styles.pillActive, incompatible && styles.pillDisabled]}>
+                  <Text style={[styles.pillText, draft.pricePeriod === value && styles.pillTextActive, incompatible && styles.pillTextDisabled]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <View style={styles.inputRow}>
             <View style={styles.inputColumn}>
               <Text style={styles.label}>Minimum price (TZS)</Text>
@@ -415,6 +493,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
                 {([
                   ['', 'Any'],
                   ['furnished', 'Furnished'],
+                  ['partially_furnished', 'Partly furnished'],
                   ['unfurnished', 'Unfurnished'],
                 ] as const).map(([value, label]) => (
                   <Pressable
@@ -536,7 +615,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
               <Text style={styles.secondaryButtonText}>Clear</Text>
             </Pressable>
           </View>
-        </View>
+        </View> : null}
 
         <View style={styles.resultsHeading}>
           <View>
@@ -549,6 +628,11 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
             <Text style={styles.secondaryButtonText}>Refresh</Text>
           </Pressable>
         </View>
+        {saveError ? (
+          <View accessibilityRole="alert" style={styles.saveErrorCard}>
+            <Text style={styles.errorText}>{saveError}</Text>
+          </View>
+        ) : null}
         {loading ? (
           <View style={styles.stateCard}>
             <ActivityIndicator color="#087f5b" size="large" />
@@ -563,34 +647,72 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
           </View>
         ) : listings.length ? (
           <View style={styles.listingList}>
-            {listings.map((item) => (
-              <Link href={{ pathname: '/listing', params: { id: String(item.id) } }} key={item.id} asChild>
-                <Pressable accessibilityRole="link" style={styles.listingCard}>
-                  {item.coverUrl ? (
-                    <Image
-                      accessibilityLabel={`${item.title} property`}
-                      source={{ uri: resolveMediaUrl(item.coverUrl, 600) ?? undefined }}
-                      style={styles.listingImage}
-                    />
-                  ) : (
-                    <View style={[styles.listingImage, styles.imageFallback]}>
-                      <Text style={styles.imageFallbackText}>Makazi Go</Text>
+            {listings.map((item) => {
+              const listingHref = { pathname: '/listing' as const, params: { id: String(item.id) } };
+              const agentName = [item.agentFirstName, item.agentLastName].filter(Boolean).join(' ')
+                || item.agencyName
+                || 'Makazi Go agent';
+              const facts = [
+                item.propertyType || 'Property',
+                item.bedrooms !== null ? `${item.bedrooms} bedrooms` : null,
+                item.bathrooms !== null ? `${item.bathrooms} bathrooms` : null,
+                item.maxGuests ? `Up to ${item.maxGuests} guests` : null,
+              ].filter(Boolean).join(' · ');
+              return (
+                <View key={item.id} style={styles.listingCard}>
+                  <View style={styles.listingPhotoWrap}>
+                    <Link href={listingHref} asChild>
+                      <Pressable accessibilityRole="link">
+                        {item.coverUrl ? (
+                          <Image
+                            accessibilityLabel={`${item.title} property`}
+                            source={{ uri: resolveMediaUrl(item.coverUrl, 600) ?? undefined }}
+                            style={styles.listingImage}
+                          />
+                        ) : (
+                          <View style={[styles.listingImage, styles.imageFallback]}>
+                            <Text style={styles.imageFallbackText}>Makazi Go</Text>
+                          </View>
+                        )}
+                      </Pressable>
+                    </Link>
+                    <View style={styles.listingTypeBadge}>
+                      <Text style={styles.listingTypeText}>{item.propertyType || 'Property'}</Text>
                     </View>
-                  )}
-                  <View style={styles.listingCopy}>
-                    <Text numberOfLines={1} style={styles.listingTitle}>{item.title}</Text>
-                    <Text numberOfLines={1} style={styles.listingLocation}>
-                      {[item.neighborhood, item.city, item.region].filter(Boolean).join(', ') || 'Tanzania'}
-                    </Text>
-                    <Text style={styles.listingPrice}>{priceLabel(item)}</Text>
-                    <Text style={styles.listingMeta}>
-                      {[item.propertyType, item.bedrooms ? `${item.bedrooms} bedrooms` : null, item.verifiedAgent ? 'Verified agent' : null]
-                        .filter(Boolean).join(' · ')}
-                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={item.saved ? `Remove ${item.title} from saved properties` : `Save ${item.title}`}
+                      accessibilityState={{ disabled: Boolean(savingListingIds[item.id]), selected: Boolean(item.saved) }}
+                      disabled={Boolean(savingListingIds[item.id])}
+                      onPress={() => void toggleSaved(item)}
+                      style={styles.saveButton}>
+                      <Text style={[styles.saveButtonText, item.saved && styles.saveButtonActive]}>
+                        {savingListingIds[item.id] ? '…' : item.saved ? '♥' : '♡'}
+                      </Text>
+                    </Pressable>
                   </View>
-                </Pressable>
-              </Link>
-            ))}
+                  <Link href={listingHref} asChild>
+                    <Pressable accessibilityRole="link" style={styles.listingCopy}>
+                      <Text numberOfLines={1} style={styles.listingTitle}>{item.title}</Text>
+                      <Text numberOfLines={1} style={styles.listingLocation}>
+                        {[item.neighborhood, item.city].filter(Boolean).join(', ') || 'Tanzania'}
+                      </Text>
+                      <Text style={styles.listingPrice}>{priceLabel(item)}</Text>
+                      <Text style={styles.listingMeta}>{facts}</Text>
+                      <Text style={styles.listingMeta}>
+                        {item.rating && item.rating > 0
+                          ? `★ ${item.rating.toFixed(1)} (${item.reviewCount ?? 0} reviews)`
+                          : 'No guest reviews yet'}
+                      </Text>
+                      {item.propertyVerificationStatus === 'verified' ? (
+                        <Text style={styles.verificationLabel}>Makazi Go property checks complete</Text>
+                      ) : null}
+                      <Text numberOfLines={1} style={styles.postedBy}>Posted by {agentName}</Text>
+                    </Pressable>
+                  </Link>
+                </View>
+              );
+            })}
           </View>
         ) : (
           <View style={styles.stateCard}>
@@ -625,8 +747,16 @@ const styles = StyleSheet.create({
   pillText: { color: '#365347', fontSize: 12, fontWeight: '700' },
   pillActive: { borderColor: '#087f5b', backgroundColor: '#e5f3ea' },
   pillTextActive: { color: '#087f5b' },
+  pillDisabled: { opacity: 0.45 },
+  pillTextDisabled: { color: '#718176' },
   selectedPill: { alignSelf: 'flex-start', marginTop: 16, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 999, backgroundColor: '#dff1e6' },
   selectedPillText: { color: '#087f5b', fontSize: 12, fontWeight: '800' },
+  filterToggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 18, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: '#d8e6dc', backgroundColor: 'rgba(255,255,255,0.94)' },
+  filterToggleCopy: { flex: 1, gap: 3 },
+  filterToggleTitle: { color: '#173222', fontSize: 15, fontWeight: '800' },
+  filterToggleSubtitle: { color: '#64776c', fontSize: 12 },
+  filterToggleButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 999, backgroundColor: '#087f5b' },
+  filterToggleButtonText: { color: '#fff', fontSize: 12, fontWeight: '800' },
   filterCard: { marginTop: 18, padding: 16, borderRadius: 20, borderWidth: 1, borderColor: '#d8e6dc', backgroundColor: 'rgba(255,255,255,0.94)' },
   cardTitle: { color: '#173222', fontSize: 17, fontWeight: '800' },
   label: { marginTop: 12, marginBottom: 6, color: '#365347', fontSize: 12, fontWeight: '700' },
@@ -643,15 +773,24 @@ const styles = StyleSheet.create({
   refreshButton: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: '#c7d8cd', backgroundColor: '#fff' },
   stateCard: { alignItems: 'center', gap: 10, padding: 24, borderRadius: 18, backgroundColor: '#fff' },
   errorText: { color: '#a12622', fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  saveErrorCard: { padding: 12, borderRadius: 12, backgroundColor: '#fff4f1' },
   listingList: { gap: 10 },
   listingCard: { overflow: 'hidden', borderRadius: 18, borderWidth: 1, borderColor: '#d8e6dc', backgroundColor: '#fff' },
+  listingPhotoWrap: { position: 'relative' },
   listingImage: { width: '100%', height: 190, backgroundColor: '#dfe9e2' },
   imageFallback: { alignItems: 'center', justifyContent: 'center' },
   imageFallbackText: { color: '#087f5b', fontSize: 15, fontWeight: '800' },
-  listingCopy: { padding: 14 },
+  listingTypeBadge: { position: 'absolute', left: 12, bottom: 10, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: 'rgba(16,43,36,0.88)' },
+  listingTypeText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  saveButton: { position: 'absolute', top: 10, right: 10, width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 21, backgroundColor: 'rgba(255,255,255,0.96)' },
+  saveButtonText: { color: '#173222', fontSize: 24, lineHeight: 29 },
+  saveButtonActive: { color: '#d94959' },
+  listingCopy: { padding: 14, gap: 4 },
   listingTitle: { color: '#173222', fontSize: 16, fontWeight: '800' },
   listingLocation: { marginTop: 4, color: '#64776c', fontSize: 12 },
   listingPrice: { marginTop: 9, color: '#087f5b', fontSize: 14, fontWeight: '800' },
   listingMeta: { marginTop: 7, color: '#64776c', fontSize: 11 },
+  verificationLabel: { color: '#087f5b', fontSize: 11, fontWeight: '700' },
+  postedBy: { marginTop: 3, color: '#53665b', fontSize: 11 },
   loadMoreButton: { alignSelf: 'center', marginTop: 16 },
 });

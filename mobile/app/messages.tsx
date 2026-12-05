@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { SymbolView } from 'expo-symbols';
 import {
   ActivityIndicator,
   Pressable,
@@ -103,6 +104,12 @@ export default function MessagesScreen() {
                 <Text style={styles.unreadBadgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
               </View>
             ) : null}
+            <Link href="/notifications" asChild>
+              <Pressable accessibilityRole="button" accessibilityLabel="View notifications" style={styles.notificationsButton}>
+                <SymbolView name={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} tintColor="#087f5b" size={18} />
+                <Text style={styles.notificationsButtonText}>Notifications</Text>
+              </Pressable>
+            </Link>
           </View>
           <Link href="/notifications" asChild>
             <Pressable accessibilityRole="button" style={styles.secondaryButton}>
@@ -166,6 +173,8 @@ const styles = StyleSheet.create({
   date: { color: '#68796f', fontSize: 12 },
   unreadBadge: { minWidth: 34, height: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, borderRadius: 17, backgroundColor: '#087f5b' },
   unreadBadgeText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  notificationsButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
+  notificationsButtonText: { color: '#173222', fontSize: 12, fontWeight: '700' },
   threadUnread: { minWidth: 24, height: 24, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, borderRadius: 12, backgroundColor: '#e5f3e9' },
   threadUnreadText: { color: '#086747', fontSize: 11, fontWeight: '800' },
   secondaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },

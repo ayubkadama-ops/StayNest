@@ -4753,6 +4753,12 @@ app.get(/^\/properties\/([a-z0-9-]+)\/?$/, async (req, res, next) => {
     res.type('html').send(renderListingSeoHtml(template, listing, canonicalUrl));
   } catch (error) { next(error); }
 });
+app.use('/assets', express.static(path.resolve(process.cwd(), 'dist', 'assets'), {
+  fallthrough: true,
+  index: false,
+  maxAge: '1d',
+  setHeaders: res => res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+}));
 app.use(express.static(path.resolve(process.cwd(), 'dist')));
 app.use((error, req, res, _next) => {
   console.error(JSON.stringify({

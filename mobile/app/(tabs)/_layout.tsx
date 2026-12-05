@@ -74,14 +74,14 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="notifications"
+        name="search"
         options={{
-          title: 'Notifications',
+          title: 'Search',
           headerShown: false,
           tabBarIcon: ({ color }) => (
-            <SymbolView name={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} tintColor={color} size={21} />
+            <SymbolView name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }} tintColor={color} size={21} />
           ),
-          tabBarAccessibilityLabel: 'Notifications',
+          tabBarAccessibilityLabel: 'Search properties',
         }}
       />
       <Tabs.Screen
@@ -129,6 +129,14 @@ export default function TabLayout() {
         name="settings"
         options={{
           title: 'Settings',
+          href: null,
+          headerShown: false,
+        }}
+      />
+      <Tabs.Screen
+        name="notifications"
+        options={{
+          title: 'Notifications',
           href: null,
           headerShown: false,
         }}
