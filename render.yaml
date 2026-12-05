@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: MakaziGO
+    name: Makazi_GO
     runtime: node
     plan: free
     buildCommand: npm ci --include=dev && npm run cloudinary:sync-assets && npm run build
@@ -14,7 +14,7 @@ services:
       - key: APP_ORIGIN
         value: https://staynest-fb9b.onrender.com
       - key: CORS_ORIGINS
-        value: https://staynest-fb9b.onrender.com,http://localhost:8081
+        value: https://staynest-fb9b.onrender.com,http://localhost:8081,http://localhost:8082
       - key: SESSION_SECRET
         generateValue: true
       - key: APP_ENCRYPTION_KEY
@@ -58,7 +58,7 @@ services:
       - key: RESEND_FROM
         sync: false
   - type: web
-    name: staynest-django-admin
+    name: Makazigo_admin
     runtime: python
     plan: free
     buildCommand: pip install -r django_admin/requirements.txt && python django_admin/manage.py collectstatic --noinput && python django_admin/manage.py check
