@@ -26,12 +26,15 @@ import {
   getAdminGoogleAnalytics,
   getAdminInsights,
   getAdminMonetizationPlans,
+  getAdminSubscriptions,
+  getAdminSubscriptionPayments,
   getAdminSettings,
   updateAdminAccessPermissions,
   saveAdminMonetizationPlan,
   updateAdminEmailTemplate,
   updateAdminFeature,
   updateAdminSettings,
+  updateAdminSubscriptionStatus,
   type AdminAccessAccount,
   type AdminAccessFeature,
   type AdminAnnouncement,
@@ -40,6 +43,8 @@ import {
   type AdminInsights,
   type AdminIpRule,
   type AdminMonetizationPlan,
+  type AdminSubscription,
+  type AdminSubscriptionPayment,
   type AdminSettingsSnapshot,
 } from '@/constants/marketplaceApi';
 
@@ -872,6 +877,10 @@ function MonetizationSettings({
   }) => Promise<boolean>;
 }) {
   const [plans, setPlans] = useState<AdminMonetizationPlan[]>([]);
+  const [subscriptions, setSubscriptions] = useState<AdminSubscription[]>([]);
+  const [payments, setPayments] = useState<AdminSubscriptionPayment[]>([]);
+  const [historySubscriptionId, setHistorySubscriptionId] = useState<number | null>(null);
+  const [busySubscriptionId, setBusySubscriptionId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | undefined>();
   const [key, setKey] = useState('');
   const [name, setName] = useState('');
@@ -889,8 +898,13 @@ function MonetizationSettings({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    void getAdminMonetizationPlans()
-      .then((result) => { if (active) setPlans(result); })
+    void Promise.all([getAdminMonetizationPlans(), getAdminSubscriptions()])
+      .then(([planResult, subscriptionResult]) => {
+        if (active) {
+          setPlans(planResult);
+          setSubscriptions(subscriptionResult);
+        }
+      })
       .catch((requestError: unknown) => {
         if (active) setFormError(requestError instanceof Error ? requestError.message : 'Monetization plans could not be loaded.');
       })
@@ -954,11 +968,33 @@ function MonetizationSettings({
       setRefreshKey((value) => value + 1);
     }
   };
+  const loadPaymentHistory = async (subscriptionId: number) => {
+    setHistorySubscriptionId(subscriptionId);
+    setFormError(null);
+    try {
+      setPayments(await getAdminSubscriptionPayments(subscriptionId));
+    } catch (requestError) {
+      setFormError(requestError instanceof Error ? requestError.message : 'Payment history could not be loaded.');
+    }
+  };
+  const setSubscriptionStatus = async (subscription: AdminSubscription, status: 'active' | 'cancelled' | 'expired') => {
+    setBusySubscriptionId(subscription.id);
+    setFormError(null);
+    try {
+      await updateAdminSubscriptionStatus(subscription.id, status);
+      setRefreshKey((value) => value + 1);
+      if (historySubscriptionId === subscription.id) await loadPaymentHistory(subscription.id);
+    } catch (requestError) {
+      setFormError(requestError instanceof Error ? requestError.message : 'Subscription status could not be updated.');
+    } finally {
+      setBusySubscriptionId(null);
+    }
+  };
 
   return (
     <View style={styles.panel}>
       <Text style={styles.sectionTitle}>Monetization plans</Text>
-      <Text style={styles.bodyText}>Configure plan concepts for agents, agencies, developers, or owners. This catalog does not enable checkout or payments.</Text>
+      <Text style={styles.bodyText}>Edit tenant and owner plan prices and feature limits. Paid subscriptions activate only after verified payment.</Text>
       {loading ? <ActivityIndicator color="#087f5b" /> : null}
       {plans.length === 0 && !loading ? <Text style={styles.emptyText}>No plans are configured.</Text> : null}
       {plans.map((plan) => (
@@ -968,13 +1004,49 @@ function MonetizationSettings({
           <Text style={styles.bodyText}>{plan.description}</Text>
         </Pressable>
       ))}
+      <Text style={styles.sectionTitle}>Subscribers and payment history</Text>
+      {subscriptions.length === 0 && !loading ? <Text style={styles.emptyText}>No subscriptions have been created.</Text> : null}
+      {subscriptions.map((subscription) => {
+        const name = [subscription.firstName, subscription.lastName].filter(Boolean).join(' ') || subscription.email;
+        const canManage = subscription.status !== 'pending_payment';
+        return (
+          <View key={subscription.id} style={styles.templateRow}>
+            <Text style={styles.fieldLabel}>{name} · {subscription.audience} · {subscription.status.replace(/_/g, ' ')}</Text>
+            <Text style={styles.bodyText}>{subscription.email} · {subscription.planName} · {subscription.currency} {subscription.amount.toLocaleString()} / {subscription.billingInterval}</Text>
+            <Text style={styles.bodyText}>User #{subscription.userId} · {subscription.paymentCount} payment attempt(s){subscription.expiresAt ? ` · expires ${subscription.expiresAt.slice(0, 10)}` : ''}</Text>
+            <Text style={styles.bodyText}>Feature snapshot: {JSON.stringify(subscription.features)}</Text>
+            <View style={styles.actionRow}>
+              <ActionPill label="Payment history" onPress={() => { void loadPaymentHistory(subscription.id); }} />
+              {canManage && subscription.status !== 'active' ? (
+                <ActionPill label={busySubscriptionId === subscription.id ? 'Updating…' : 'Activate'} onPress={() => { void setSubscriptionStatus(subscription, 'active'); }} />
+              ) : null}
+              {canManage && subscription.status !== 'cancelled' ? (
+                <ActionPill label={busySubscriptionId === subscription.id ? 'Updating…' : 'Cancel'} destructive onPress={() => { void setSubscriptionStatus(subscription, 'cancelled'); }} />
+              ) : null}
+              {canManage && subscription.status !== 'expired' ? (
+                <ActionPill label={busySubscriptionId === subscription.id ? 'Updating…' : 'Expire'} onPress={() => { void setSubscriptionStatus(subscription, 'expired'); }} />
+              ) : null}
+            </View>
+            {historySubscriptionId === subscription.id ? (
+              <View style={styles.templateEditor}>
+                <Text style={styles.fieldLabel}>Payment attempts</Text>
+                {payments.length ? payments.map((payment) => (
+                  <Text key={payment.id} style={styles.bodyText}>
+                    {payment.status} · {payment.provider} · {payment.method || 'method unavailable'} · {payment.currency} {payment.amount.toLocaleString()} · {payment.orderId}{payment.reference ? ` · ${payment.reference}` : ''}
+                  </Text>
+                )) : <Text style={styles.bodyText}>No payment attempts recorded.</Text>}
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
       <View style={styles.templateEditor}>
         <Text style={styles.sectionTitle}>{editingId ? `Edit plan #${editingId}` : 'Create plan'}</Text>
         <TextInput accessibilityLabel="Plan key" autoCapitalize="none" maxLength={60} onChangeText={setKey} placeholder="plan_key" style={styles.input} value={key} />
         <TextInput accessibilityLabel="Plan name" maxLength={100} onChangeText={setName} placeholder="Plan name" style={styles.input} value={name} />
         <Text style={styles.fieldLabel}>Audience</Text>
         <View style={styles.actionRow}>
-          {(['agents', 'agencies', 'developers', 'owners'] as const).map((value) => (
+          {(['tenants', 'owners', 'agents', 'agencies', 'developers'] as const).map((value) => (
             <Pill key={value} label={value} selected={audience === value} onPress={() => setAudience(value)} />
           ))}
         </View>

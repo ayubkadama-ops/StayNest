@@ -1734,6 +1734,23 @@ body.guest-view #settingsControl {
   background: var(--surface-soft);
 }
 
+.booking-payment {
+  min-width: 190px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.booking-payment strong {
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.booking-payment button {
+  width: 100%;
+}
+
 .notification-item {
   padding: 14px 0;
   border-bottom: 1px solid var(--hairline);

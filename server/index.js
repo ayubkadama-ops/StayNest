@@ -48,6 +48,21 @@ import { sessionCookieOptions } from './session-cookie.js';
 import { purgeUserAccount } from './admin-user-purge.js';
 import { createMarketplaceListingSearch } from './marketplace-search.js';
 import {
+  beginSelcomCheckout,
+  getSelcomConfig,
+  getSelcomOrderStatus,
+  isSelcomConfigured,
+  normalizeSelcomPaymentStatus,
+  normalizeTanzaniaPhone,
+  verifySelcomCallback
+} from './selcom.js';
+import {
+  createSubscriptionCheckout,
+  getActiveSubscription,
+  getSubscriptionCatalog,
+  validateSubscriptionFeatures
+} from './subscriptions.js';
+import {
   nextPropertyVerificationCheck,
   resetPropertyLocationChecks,
   resolvePropertyVerificationStatus,
@@ -341,6 +356,181 @@ async function sendEmailVerification(userId, email, requestedIp) {
 }
 
 app.use(helmet(securityHeaders));
+async function reconcileSelcomPayment(orderId) {
+  const config = getSelcomConfig();
+  const [[payment]] = await pool.execute(
+    `SELECT p.id, p.booking_id bookingId, p.subscription_id subscriptionId,
+      p.purpose, p.status, p.amount, p.currency, p.provider_reference providerReference,
+      b.guest_user_id guestId, b.status bookingStatus, b.booking_kind bookingKind, b.payment_status bookingPaymentStatus,
+      ps.user_id subscriptionUserId, ps.audience subscriptionAudience,
+      ps.billing_interval billingInterval
+     FROM payments p
+     LEFT JOIN bookings b ON b.id=p.booking_id
+     LEFT JOIN professional_subscriptions ps ON ps.id=p.subscription_id
+     WHERE p.provider='selcom' AND p.provider_payment_id=?`,
+    [orderId]
+  );
+  if (!payment) throw Object.assign(new Error('Selcom payment was not found.'), { status: 404 });
+
+  const providerOrder = await getSelcomOrderStatus({ orderId, config });
+  if (!providerOrder.order_id || String(providerOrder.order_id) !== orderId) {
+    throw new Error('Selcom returned a different order than the requested payment.');
+  }
+  const status = normalizeSelcomPaymentStatus(providerOrder.payment_status);
+  if (!status) throw new Error('Selcom returned an unsupported payment status.');
+  if (providerOrder.currency && String(providerOrder.currency).toUpperCase() !== payment.currency) {
+    throw new Error('Selcom payment currency does not match the stored order.');
+  }
+  if (status === 'succeeded') {
+    const confirmedAmount = Number(providerOrder.amount);
+    if (!Number.isFinite(confirmedAmount)
+      || Math.round(confirmedAmount * 100) !== Math.round(Number(payment.amount) * 100)) {
+      throw new Error('Selcom payment amount does not match the stored order.');
+    }
+  }
+
+  const connection = await pool.getConnection();
+  let notification = null;
+  try {
+    await connection.beginTransaction();
+    const [[lockedPayment]] = await connection.execute(
+      `SELECT p.id, p.booking_id bookingId, p.subscription_id subscriptionId, p.purpose,
+        p.status, p.amount, p.currency, b.guest_user_id guestId, b.status bookingStatus,
+        b.payment_status bookingPaymentStatus, ps.user_id subscriptionUserId,
+        ps.audience subscriptionAudience, ps.billing_interval billingInterval
+       FROM payments p
+       LEFT JOIN bookings b ON b.id=p.booking_id
+       LEFT JOIN professional_subscriptions ps ON ps.id=p.subscription_id
+       WHERE p.id=? FOR UPDATE`,
+      [payment.id]
+    );
+    if (!lockedPayment) throw new Error('Selcom payment record disappeared during reconciliation.');
+    if (lockedPayment.status !== 'pending') {
+      await connection.commit();
+      return {
+        status: lockedPayment.status,
+        bookingStatus: lockedPayment.bookingStatus || null,
+        paymentStatus: lockedPayment.bookingPaymentStatus || lockedPayment.status
+      };
+    }
+
+    if (status === 'succeeded') {
+      await connection.execute(
+        'UPDATE payments SET status="succeeded", provider_reference=?, paid_at=UTC_TIMESTAMP() WHERE id=? AND status="pending"',
+        [providerOrder.reference || null, lockedPayment.id]
+      );
+      if (lockedPayment.purpose === 'booking' && lockedPayment.bookingId) {
+        await connection.execute(
+          'UPDATE bookings SET payment_status="paid", status="confirmed", confirmed_at=COALESCE(confirmed_at, UTC_TIMESTAMP()) WHERE id=? AND status="payment_pending" AND payment_status IN ("unpaid","failed")',
+          [lockedPayment.bookingId]
+        );
+        notification = {
+          userId: lockedPayment.guestId,
+          bookingId: Number(lockedPayment.bookingId),
+          type: 'payment_completed',
+          title: 'Payment complete',
+          body: 'Your booking payment was completed.',
+          status: 'succeeded'
+        };
+      } else if (lockedPayment.purpose === 'subscription' && lockedPayment.subscriptionId) {
+        await connection.execute(
+          `UPDATE professional_subscriptions
+           SET status='expired'
+           WHERE user_id=? AND audience=? AND status='active' AND id<>?`,
+          [lockedPayment.subscriptionUserId, lockedPayment.subscriptionAudience, lockedPayment.subscriptionId]
+        );
+        const intervalSql = lockedPayment.billingInterval === 'monthly'
+          ? 'DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 MONTH)'
+          : lockedPayment.billingInterval === 'yearly'
+            ? 'DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 YEAR)'
+            : 'NULL';
+        await connection.execute(
+          `UPDATE professional_subscriptions
+           SET status="active", starts_at=UTC_TIMESTAMP(), expires_at=${intervalSql}
+           WHERE id=? AND status="pending_payment"`,
+          [lockedPayment.subscriptionId]
+        );
+        notification = {
+          userId: lockedPayment.subscriptionUserId,
+          type: 'subscription_activated',
+          title: 'Subscription activated',
+          body: 'Your Makazi Go subscription is now active.',
+          status: 'succeeded'
+        };
+      }
+    } else if (status === 'failed') {
+      await connection.execute(
+        'UPDATE payments SET status="failed", provider_reference=? WHERE id=? AND status="pending"',
+        [providerOrder.reference || null, lockedPayment.id]
+      );
+      if (lockedPayment.purpose === 'booking' && lockedPayment.bookingId) {
+        await connection.execute(
+          'UPDATE bookings SET payment_status="failed" WHERE id=? AND status="payment_pending" AND payment_status<>"paid"',
+          [lockedPayment.bookingId]
+        );
+        notification = {
+          userId: lockedPayment.guestId,
+          bookingId: Number(lockedPayment.bookingId),
+          type: 'payment_failed',
+          title: 'Payment not completed',
+          body: 'Your booking remains approved. You can try another payment method.',
+          status: 'failed'
+        };
+      } else if (lockedPayment.purpose === 'subscription' && lockedPayment.subscriptionId) {
+        await connection.execute(
+          'UPDATE professional_subscriptions SET status="failed" WHERE id=? AND status="pending_payment"',
+          [lockedPayment.subscriptionId]
+        );
+      }
+    }
+    await connection.commit();
+  } catch (error) {
+    try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    throw error;
+  } finally {
+    connection.release();
+  }
+
+  if (notification?.userId) {
+    void notifyUser(notification.userId, {
+      type: notification.type,
+      title: notification.title,
+      body: notification.body,
+      data: {
+        ...(notification.bookingId ? { bookingId: notification.bookingId } : {}),
+        orderId,
+        status: notification.status
+      }
+    }).catch(error => console.error('Selcom payment notification failed:', error.message));
+  }
+  return {
+    status,
+    bookingStatus: status === 'succeeded' && payment.bookingId ? 'confirmed' : payment.bookingStatus || null,
+    paymentStatus: status === 'succeeded' && payment.bookingId ? 'paid' : status
+  };
+}
+
+app.post('/api/payments/selcom/webhook', express.raw({ type: 'application/json', limit: '256kb' }), async (req, res, next) => {
+  try {
+    const config = getSelcomConfig();
+    if (!Buffer.isBuffer(req.body)) return res.status(400).json({ error: 'Invalid Selcom callback payload' });
+    let payload;
+    try {
+      payload = JSON.parse(req.body.toString('utf8'));
+    } catch {
+      return res.status(400).json({ error: 'Invalid Selcom callback payload' });
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+      || typeof payload.order_id !== 'string' || !payload.order_id) {
+      return res.status(400).json({ error: 'Invalid Selcom callback payload' });
+    }
+    if (!verifySelcomCallback(req.headers, payload, config.apiKey, config.apiSecret)) {
+      return res.status(401).json({ error: 'Invalid Selcom callback signature' });
+    }
+    await reconcileSelcomPayment(payload.order_id);
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
 app.post('/api/payments/webhook', express.raw({ type: 'application/json', limit: '256kb' }), async (req, res, next) => {
   try {
     const signature = req.get('x-payment-signature') || '';
@@ -2548,6 +2738,15 @@ app.get('/api/account/bookings', requireAuth, async (req, res, next) => {
       `SELECT b.id, b.booking_code, b.booking_kind, b.appointment_at, b.check_in, b.check_out,
         b.rental_period, b.rental_periods, b.rental_rate, b.start_time, b.end_time, b.event_type,
         b.total_amount, b.currency, b.status, b.payment_status, b.created_at, l.id listing_id, l.title, l.slug,
+        (SELECT p.provider_payment_id FROM payments p
+          WHERE p.booking_id=b.id AND p.provider='selcom' AND p.status='pending'
+          ORDER BY p.id DESC LIMIT 1) pending_payment_order_id,
+        (SELECT p.payment_method FROM payments p
+          WHERE p.booking_id=b.id AND p.provider='selcom' AND p.status='pending'
+          ORDER BY p.id DESC LIMIT 1) pending_payment_method,
+        (SELECT p.checkout_url FROM payments p
+          WHERE p.booking_id=b.id AND p.provider='selcom' AND p.status='pending'
+          ORDER BY p.id DESC LIMIT 1) pending_payment_checkout_url,
         b.host_user_id agent_id,
         lr.id listing_review_id,lr.status listing_review_status,
         ar.id agent_review_id,ar.status agent_review_status
@@ -2591,6 +2790,42 @@ app.get('/api/account/summary', requireAuth, requireRole('tenant'), async (req, 
     );
     res.json({ role: 'tenant', ...counts });
   } catch (error) { next(error); }
+});
+
+app.get('/api/account/monetization-plans', requireAuth, requireRole('tenant'), async (req, res, next) => {
+  try {
+    const catalog = await getSubscriptionCatalog(pool, req.session.user.id, 'tenants');
+    res.json(catalog);
+  } catch (error) { next(error); }
+});
+
+app.get('/api/account/subscriptions', requireAuth, requireRole('tenant'), async (req, res, next) => {
+  try {
+    const catalog = await getSubscriptionCatalog(pool, req.session.user.id, 'tenants');
+    res.json({
+      audience: catalog.audience,
+      currentSubscription: catalog.currentSubscription,
+      subscriptions: catalog.subscriptions,
+      checkoutAvailable: catalog.checkoutAvailable,
+    });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/account/monetization-plans/:planKey/checkout', requireAuth, requireRole('tenant'), async (req, res, next) => {
+  if (!isSelcomConfigured()) return res.status(503).json({ error: 'Online payments are not configured yet. Contact support for help.' });
+  try {
+    const checkout = await createSubscriptionCheckout({
+      pool,
+      userId: req.session.user.id,
+      audience: 'tenants',
+      planKey: String(req.params.planKey || ''),
+      method: req.body.method,
+    });
+    res.status(checkout.status === 'pending' ? 201 : 200).json(checkout);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    next(error);
+  }
 });
 
 app.get('/api/host/listings', requireAuth, requireAgentAccess('listings.manage'), async (req, res, next) => {
@@ -3131,7 +3366,40 @@ app.patch('/api/agent/subagents/:id', requireAuth, requireAgentAccess('team.mana
   } catch (error) { next(error); }
 });
 
-app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create'), agentListingUpload.fields([{ name: 'document', maxCount: 1 }, { name: 'media', maxCount: 10 }]), async (req, res, next) => {
+async function enforceOwnerListingEntitlement(req, res, next) {
+  try {
+    const ownerId = agentOwnerId(req);
+    const [[ownerRole]] = await pool.execute(
+      `SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+       WHERE ur.user_id=? AND r.name='property_owner' LIMIT 1`,
+      [ownerId]
+    );
+    if (!ownerRole) return next();
+    const subscription = await getActiveSubscription(pool, ownerId, 'owners');
+    if (!subscription) return res.status(503).json({ error: 'Owner Freemium is unavailable. Contact support before creating a listing.' });
+    const limit = subscription.features.max_active_listings;
+    if (limit === undefined) return next();
+    const [[usage]] = await pool.execute(
+      `SELECT COUNT(*) activeListings FROM listings
+       WHERE owner_user_id=? AND deleted_at IS NULL
+         AND status IN ('draft','pending_review','published','unpublished')`,
+      [ownerId]
+    );
+    const activeListings = Number(usage.activeListings || 0);
+    if (activeListings >= limit) {
+      return res.status(403).json({
+        error: `${subscription.planName} includes ${limit} active propert${limit === 1 ? 'y' : 'ies'}. Choose a larger plan to add another.`,
+        upgradeRequired: true,
+        audience: 'owners',
+        limit,
+        usage: activeListings,
+      });
+    }
+    next();
+  } catch (error) { next(error); }
+}
+
+app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create'), enforceOwnerListingEntitlement, agentListingUpload.fields([{ name: 'document', maxCount: 1 }, { name: 'media', maxCount: 10 }]), async (req, res, next) => {
   let connection;
   let savePhase = 'validate_listing';
   let numericFields = [];
@@ -3428,15 +3696,29 @@ app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'),
 
 app.post('/api/bookings/:id/cancel', requireAuth, async (req, res, next) => {
   try {
-    const [result] = await pool.execute('UPDATE bookings SET status="cancelled", cancellation_reason=?, cancelled_at=UTC_TIMESTAMP() WHERE id=? AND guest_user_id=? AND status IN ("pending","payment_pending","confirmed") AND payment_status="unpaid"', [String(req.body.reason || 'Guest cancellation').slice(0, 500), req.params.id, req.session.user.id]);
+    const [result] = await pool.execute(
+      `UPDATE bookings SET status="cancelled", cancellation_reason=?, cancelled_at=UTC_TIMESTAMP()
+       WHERE id=? AND guest_user_id=? AND status IN ("pending","payment_pending","confirmed")
+         AND payment_status IN ("unpaid","failed")
+         AND NOT EXISTS (
+           SELECT 1 FROM payments p
+           WHERE p.booking_id=bookings.id AND p.provider='selcom' AND p.status='pending'
+         )`,
+      [String(req.body.reason || 'Guest cancellation').slice(0, 500), req.params.id, req.session.user.id]
+    );
     if (!result.affectedRows) {
       const [[booking]] = await pool.query(
         'SELECT payment_status paymentStatus FROM bookings WHERE id=? AND guest_user_id=? AND status IN ("pending","payment_pending","confirmed")',
         [req.params.id, req.session.user.id]
       );
-      if (booking && booking.paymentStatus !== 'unpaid') {
+      if (booking && booking.paymentStatus === 'paid') {
         return res.status(409).json({ error: 'This booking has a payment attached. Contact support to manage cancellation and any refund.' });
       }
+      const [[pendingPayment]] = await pool.execute(
+        'SELECT id FROM payments WHERE booking_id=? AND provider="selcom" AND status="pending" LIMIT 1',
+        [req.params.id]
+      );
+      if (pendingPayment) return res.status(409).json({ error: 'A payment request is still in progress. Check its status before cancelling.' });
       return res.status(404).json({ error: 'Active booking not found' });
     }
     await pool.execute('DELETE FROM booking_date_locks WHERE booking_id=?', [req.params.id]);
@@ -3662,30 +3944,36 @@ app.post('/api/host/bookings/:id/decision', requireAuth, requireAgentAccess('boo
     const hostId = agentOwnerId(req);
     const [result] = await pool.execute(
       `UPDATE bookings b JOIN listings l ON l.id=b.listing_id
-       SET b.status=?,b.confirmed_at=IF(?="confirmed",UTC_TIMESTAMP(),b.confirmed_at)
+       SET b.status=CASE WHEN ?="confirmed" AND b.booking_kind IN ("stay","venue") THEN "payment_pending" ELSE ? END,
+           b.confirmed_at=IF(?="confirmed" AND b.booking_kind NOT IN ("stay","venue"),UTC_TIMESTAMP(),b.confirmed_at)
        WHERE b.id=? AND b.status="pending"
        AND (l.owner_user_id=? OR l.agent_user_id=? OR l.managing_agent_id=?)`,
-      [status, status, req.params.id, hostId, hostId, hostId]
+      [status, status, status, req.params.id, hostId, hostId, hostId]
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Pending booking not found' });
     const [[booking]] = await pool.query(
       'SELECT b.guest_user_id guestId, b.booking_kind bookingKind, b.start_time startTime, b.end_time endTime, b.event_type eventType, l.title, b.check_in checkIn, b.check_out checkOut FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?',
       [req.params.id]
     );
+    const bookingStatus = status === 'confirmed' && ['stay', 'venue'].includes(booking?.bookingKind)
+      ? 'payment_pending'
+      : status;
     if (status === 'declined') await pool.execute('DELETE FROM booking_date_locks WHERE booking_id=?', [req.params.id]);
     if (booking) {
       const schedule = booking.bookingKind === 'venue'
         ? [booking.checkIn, booking.startTime && booking.endTime ? `${booking.startTime}-${booking.endTime}` : null, booking.eventType].filter(Boolean).join(' · ')
         : `${booking.checkIn} to ${booking.checkOut}`;
       void notifyUser(booking.guestId, {
-        type: `booking_${status}`,
-        title: status === 'confirmed' ? 'Booking approved' : 'Booking declined',
-        body: `${booking.title} · ${schedule}`,
-        data: { bookingId: Number(req.params.id), status }
+        type: bookingStatus === 'payment_pending' ? 'booking_payment_pending' : `booking_${status}`,
+        title: bookingStatus === 'payment_pending' ? 'Booking approved — payment needed' : status === 'confirmed' ? 'Booking approved' : 'Booking declined',
+        body: bookingStatus === 'payment_pending'
+          ? `${booking.title} · ${schedule} · complete payment to confirm your booking.`
+          : `${booking.title} · ${schedule}`,
+        data: { bookingId: Number(req.params.id), status: bookingStatus }
       }).catch(error => console.error('Tenant booking notification failed:', error.message));
     }
-    await audit(req, `booking_${status}`, 'booking', req.params.id);
-    res.json({ ok: true, status });
+    await audit(req, bookingStatus === 'payment_pending' ? 'booking_approved_payment_pending' : `booking_${status}`, 'booking', req.params.id);
+    res.json({ ok: true, status, bookingStatus });
   } catch (error) { next(error); }
 });
 
@@ -3694,26 +3982,34 @@ app.post('/api/agent/bookings/:id/decision', requireAuth, requireAgentAccess('bo
     const status = req.body.status === 'confirmed' ? 'confirmed' : req.body.status === 'declined' ? 'declined' : null;
     if (!status) return res.status(400).json({ error: 'Choose approve or decline' });
     const [result] = await pool.execute(
-      'UPDATE bookings b JOIN listings l ON l.id=b.listing_id SET b.status=?, b.confirmed_at=IF(?="confirmed", UTC_TIMESTAMP(), b.confirmed_at) WHERE b.id=? AND l.agent_user_id=? AND b.status="pending"',
-      [status, status, req.params.id, agentOwnerId(req)]
+      `UPDATE bookings b JOIN listings l ON l.id=b.listing_id
+       SET b.status=CASE WHEN ?="confirmed" AND b.booking_kind IN ("stay","venue") THEN "payment_pending" ELSE ? END,
+           b.confirmed_at=IF(?="confirmed" AND b.booking_kind NOT IN ("stay","venue"), UTC_TIMESTAMP(), b.confirmed_at)
+       WHERE b.id=? AND l.agent_user_id=? AND b.status="pending"`,
+      [status, status, status, req.params.id, agentOwnerId(req)]
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Pending booking request not found' });
     const [[booking]] = await pool.query(
       'SELECT b.guest_user_id guestId, b.booking_code bookingCode, b.booking_kind bookingKind, b.start_time startTime, b.end_time endTime, b.event_type eventType, l.title, b.check_in checkIn, b.check_out checkOut FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?',
       [req.params.id]
     );
+    const bookingStatus = status === 'confirmed' && ['stay', 'venue'].includes(booking?.bookingKind)
+      ? 'payment_pending'
+      : status;
     if (status === 'declined') await pool.execute('DELETE FROM booking_date_locks WHERE booking_id=?', [req.params.id]);
     const schedule = booking.bookingKind === 'venue'
       ? [booking.checkIn, booking.startTime && booking.endTime ? `${booking.startTime}-${booking.endTime}` : null, booking.eventType].filter(Boolean).join(' · ')
       : `${booking.checkIn} to ${booking.checkOut}`;
     void notifyUser(booking.guestId, {
-      type: `booking_${status}`,
-      title: status === 'confirmed' ? 'Booking approved' : 'Booking declined',
-      body: `${booking.title} · ${schedule}`,
-      data: { bookingId: Number(req.params.id), status }
+      type: bookingStatus === 'payment_pending' ? 'booking_payment_pending' : `booking_${status}`,
+      title: bookingStatus === 'payment_pending' ? 'Booking approved — payment needed' : status === 'confirmed' ? 'Booking approved' : 'Booking declined',
+      body: bookingStatus === 'payment_pending'
+        ? `${booking.title} · ${schedule} · complete payment to confirm your booking.`
+        : `${booking.title} · ${schedule}`,
+      data: { bookingId: Number(req.params.id), status: bookingStatus }
     }).catch(error => console.error('Tenant booking notification failed:', error.message));
-    await audit(req, `agent_booking_${status}`, 'booking', req.params.id);
-    res.json({ ok: true, status });
+    await audit(req, bookingStatus === 'payment_pending' ? 'agent_booking_approved_payment_pending' : `agent_booking_${status}`, 'booking', req.params.id);
+    res.json({ ok: true, status, bookingStatus });
   } catch (error) { next(error); }
 });
 
@@ -3723,7 +4019,49 @@ app.post('/api/listings/:id/save', requireAuth, async (req, res, next) => {
     if (!listingId) return res.status(400).json({ error: 'Choose a valid listing' });
     const [[listing]] = await pool.query('SELECT id FROM listings WHERE id=? AND status="published" AND deleted_at IS NULL', [listingId]);
     if (!listing) return res.status(404).json({ error: 'Listing not found' });
-    await pool.execute('INSERT IGNORE INTO saved_listings (user_id, listing_id) VALUES (?, ?)', [req.session.user.id, listingId]);
+    const userId = req.session.user.id;
+    const subscription = await getActiveSubscription(pool, userId, 'tenants');
+    if (!subscription) return res.status(503).json({ error: 'Tenant Freemium is unavailable. Contact support before saving properties.' });
+    const limit = subscription.features.saved_properties_limit;
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [userId]);
+      const [[existing]] = await connection.execute(
+        'SELECT id FROM saved_listings WHERE user_id=? AND listing_id=? LIMIT 1',
+        [userId, listingId]
+      );
+      if (existing) {
+        await connection.commit();
+        return res.status(200).json({ saved: true });
+      }
+      if (limit !== undefined) {
+        const [[usage]] = await connection.execute(
+          `SELECT COUNT(*) savedCount FROM saved_listings s
+           JOIN listings l ON l.id=s.listing_id
+           WHERE s.user_id=? AND l.deleted_at IS NULL`,
+          [userId]
+        );
+        if (Number(usage.savedCount || 0) >= limit) {
+          await connection.rollback();
+          return res.status(403).json({
+            error: `${subscription.planName} allows ${limit} saved properties. Choose a larger plan to save more.`,
+            upgradeRequired: true,
+            audience: 'tenants',
+            feature: 'saved_properties_limit',
+            limit,
+            usage: Number(usage.savedCount || 0),
+          });
+        }
+      }
+      await connection.execute('INSERT INTO saved_listings (user_id, listing_id) VALUES (?, ?)', [userId, listingId]);
+      await connection.commit();
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+      throw error;
+    } finally {
+      connection.release();
+    }
     res.status(201).json({ saved: true });
   } catch (error) { next(error); }
 });
@@ -3933,7 +4271,43 @@ app.post('/api/search-alerts', requireAuth, async (req, res, next) => {
     if (Buffer.byteLength(serializedFilters) > 8192) {
       return res.status(400).json({ error: 'Search filters are too large to save' });
     }
-    const [result] = await pool.execute('INSERT INTO search_alerts (user_id, name, filters, frequency) VALUES (?, ?, ?, ?)', [req.session.user.id, name, serializedFilters, frequency]);
+    const userId = req.session.user.id;
+    const subscription = await getActiveSubscription(pool, userId, 'tenants');
+    if (!subscription) return res.status(503).json({ error: 'Tenant Freemium is unavailable. Contact support before creating search alerts.' });
+    const limit = subscription.features.search_alerts_limit;
+    const connection = await pool.getConnection();
+    let result;
+    try {
+      await connection.beginTransaction();
+      await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [userId]);
+      if (limit !== undefined) {
+        const [[usage]] = await connection.execute(
+          'SELECT COUNT(*) alertCount FROM search_alerts WHERE user_id=? AND is_active=TRUE',
+          [userId]
+        );
+        if (Number(usage.alertCount || 0) >= limit) {
+          await connection.rollback();
+          return res.status(403).json({
+            error: `${subscription.planName} allows ${limit} active search alerts. Choose a larger plan to create more.`,
+            upgradeRequired: true,
+            audience: 'tenants',
+            feature: 'search_alerts_limit',
+            limit,
+            usage: Number(usage.alertCount || 0),
+          });
+        }
+      }
+      [result] = await connection.execute(
+        'INSERT INTO search_alerts (user_id, name, filters, frequency) VALUES (?, ?, ?, ?)',
+        [userId, name, serializedFilters, frequency]
+      );
+      await connection.commit();
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+      throw error;
+    } finally {
+      connection.release();
+    }
     res.status(201).json({ id: result.insertId });
   } catch (error) { next(error); }
 });
@@ -4442,7 +4816,7 @@ app.post('/api/admin/monetization-plans', requireAuth, requireAdminAccess('monet
   const id = req.body.id ? positiveId(req.body.id) : null;
   const planKey = String(req.body.planKey || '').trim().toLowerCase();
   const name = String(req.body.name || '').trim();
-  const audience = ['agents', 'agencies', 'developers', 'owners'].includes(req.body.audience) ? req.body.audience : null;
+  const audience = ['tenants', 'agents', 'agencies', 'developers', 'owners'].includes(req.body.audience) ? req.body.audience : null;
   const description = String(req.body.description || '').trim();
   const priceText = String(req.body.priceAmount ?? '').trim();
   const currency = String(req.body.currency || 'TZS').trim().toUpperCase();
@@ -4460,6 +4834,13 @@ app.post('/api/admin/monetization-plans', requireAuth, requireAdminAccess('monet
     || typeof isEnabled !== 'boolean') {
     return res.status(400).json({ error: 'Provide valid plan details, price, features, and enabled state' });
   }
+  if (!validateSubscriptionFeatures(audience, features)) {
+    return res.status(400).json({ error: 'Tenant and owner plan feature limits must be non-negative whole numbers up to 10,000.' });
+  }
+  if (['tenants', 'owners'].includes(audience)
+    && (currency !== 'TZS' || !Number.isSafeInteger(Number(priceText)))) {
+    return res.status(400).json({ error: 'Tenant and owner subscription prices must be whole-number TZS amounts.' });
+  }
   const featuresJson = JSON.stringify(features);
   if (featuresJson.length > 5000) return res.status(400).json({ error: 'Plan features must be a JSON object up to 5,000 characters' });
 
@@ -4468,6 +4849,19 @@ app.post('/api/admin/monetization-plans', requireAuth, requireAdminAccess('monet
   try {
     await connection.beginTransaction();
     transactionStarted = true;
+    if (['tenants', 'owners'].includes(audience) && Number(priceText) === 0 && !isEnabled) {
+      const [[otherFreePlan]] = await connection.execute(
+        `SELECT id FROM monetization_plans
+         WHERE audience=? AND is_enabled=TRUE AND price_amount=0 AND (? IS NULL OR id<>?)
+         LIMIT 1`,
+        [audience, id, id]
+      );
+      if (!otherFreePlan) {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(409).json({ error: 'Keep at least one enabled Freemium plan for each tenant or owner audience.' });
+      }
+    }
     let planId = id;
     if (planId) {
       const [[existing]] = await connection.query('SELECT id FROM monetization_plans WHERE id=? FOR UPDATE', [planId]);
@@ -4500,6 +4894,143 @@ app.post('/api/admin/monetization-plans', requireAuth, requireAdminAccess('monet
   } catch (error) {
     if (transactionStarted) await connection.rollback();
     if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'A plan with that key already exists' });
+    next(error);
+  } finally {
+    connection.release();
+  }
+});
+
+app.get('/api/admin/subscriptions', requireAuth, requireAdminAccess('monetization'), async (req, res, next) => {
+  try {
+    const where = [];
+    const values = [];
+    const audience = ['tenants', 'agents', 'agencies', 'developers', 'owners'].includes(req.query.audience)
+      ? req.query.audience : null;
+    const status = ['active', 'pending_payment', 'expired', 'cancelled', 'failed'].includes(req.query.status)
+      ? req.query.status : null;
+    const search = String(req.query.search || '').trim().slice(0, 100);
+    if (audience) { where.push('ps.audience=?'); values.push(audience); }
+    if (status) { where.push('ps.status=?'); values.push(status); }
+    if (search) {
+      where.push("(u.email LIKE ? OR CAST(ps.user_id AS CHAR)=? OR p.first_name LIKE ? OR p.last_name LIKE ?)");
+      values.push(`%${search}%`, search, `%${search}%`, `%${search}%`);
+    }
+    const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const [subscriptions] = await pool.execute(
+      `SELECT ps.id, ps.user_id userId, u.email, p.first_name firstName, p.last_name lastName,
+        ps.audience, ps.plan_key planKey, ps.plan_name planName, ps.amount, ps.currency,
+        ps.billing_interval billingInterval, ps.features_snapshot_json features,
+        ps.status, ps.starts_at startsAt, ps.expires_at expiresAt, ps.created_at createdAt,
+        (SELECT COUNT(*) FROM payments pay WHERE pay.subscription_id=ps.id) paymentCount
+       FROM professional_subscriptions ps
+       JOIN users u ON u.id=ps.user_id
+       LEFT JOIN user_profiles p ON p.user_id=ps.user_id
+       ${clause}
+       ORDER BY ps.created_at DESC, ps.id DESC LIMIT 100`,
+      values
+    );
+    res.json({ subscriptions });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/admin/subscriptions/:id', requireAuth, requireAdminAccess('monetization'), async (req, res, next) => {
+  try {
+    const id = positiveId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Choose a valid subscription.' });
+    const [[subscription]] = await pool.execute(
+      `SELECT ps.id, ps.user_id userId, u.email, u.status userStatus,
+        p.first_name firstName, p.last_name lastName, ps.audience, ps.plan_key planKey,
+        ps.plan_name planName, ps.amount, ps.currency, ps.billing_interval billingInterval,
+        ps.features_snapshot_json features, ps.status, ps.starts_at startsAt,
+        ps.expires_at expiresAt, ps.created_at createdAt
+       FROM professional_subscriptions ps
+       JOIN users u ON u.id=ps.user_id
+       LEFT JOIN user_profiles p ON p.user_id=ps.user_id
+       WHERE ps.id=? LIMIT 1`,
+      [id]
+    );
+    if (!subscription) return res.status(404).json({ error: 'Subscription not found.' });
+    const [payments] = await pool.execute(
+      `SELECT id, provider, payment_method method, provider_payment_id orderId,
+        provider_reference reference, amount, currency, status, checkout_url checkoutUrl,
+        created_at createdAt, paid_at paidAt
+       FROM payments WHERE subscription_id=? ORDER BY created_at DESC, id DESC`,
+      [id]
+    );
+    res.json({ subscription, payments });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/admin/subscriptions/:id/status', requireAuth, requireAdminAccess('monetization'), async (req, res, next) => {
+  const id = positiveId(req.params.id);
+  const status = ['active', 'cancelled', 'expired'].includes(req.body.status) ? req.body.status : null;
+  if (!id || !status) return res.status(400).json({ error: 'Choose a valid subscription status.' });
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
+  try {
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [[subscription]] = await connection.execute(
+      `SELECT id, user_id userId, audience, billing_interval billingInterval,
+        amount, status currentStatus
+       FROM professional_subscriptions WHERE id=? FOR UPDATE`,
+      [id]
+    );
+    if (!subscription) {
+      await connection.rollback();
+      transactionStarted = false;
+      return res.status(404).json({ error: 'Subscription not found.' });
+    }
+    if (status === 'active') {
+      if (subscription.currentStatus === 'pending_payment') {
+        const [[successfulPayment]] = await connection.execute(
+          "SELECT id FROM payments WHERE subscription_id=? AND status='succeeded' LIMIT 1",
+          [id]
+        );
+        if (Number(subscription.amount) !== 0 && !successfulPayment) {
+          await connection.rollback();
+          transactionStarted = false;
+          return res.status(409).json({ error: 'A paid subscription can only be activated after a verified successful payment.' });
+        }
+      } else if (subscription.currentStatus !== 'active' && subscription.currentStatus !== 'expired') {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(409).json({ error: 'Only a Freemium, expired, or payment-verified subscription can be activated.' });
+      }
+      await connection.execute(
+        `UPDATE professional_subscriptions
+         SET status='expired'
+         WHERE user_id=? AND audience=? AND status='active' AND id<>?`,
+        [subscription.userId, subscription.audience, id]
+      );
+      await connection.execute(
+        `UPDATE professional_subscriptions
+         SET status='active', starts_at=UTC_TIMESTAMP(),
+           expires_at=CASE billing_interval
+             WHEN 'monthly' THEN DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 MONTH)
+             WHEN 'yearly' THEN DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 YEAR)
+             ELSE NULL END
+         WHERE id=?`,
+        [id]
+      );
+    } else {
+      if (subscription.currentStatus === 'pending_payment') {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(409).json({ error: 'Resolve or verify the payment before changing a pending subscription.' });
+      }
+      await connection.execute('UPDATE professional_subscriptions SET status=? WHERE id=?', [status, id]);
+    }
+    await audit(req, `subscription_${status}`, 'professional_subscription', id, {
+      userId: Number(subscription.userId),
+      audience: subscription.audience,
+      previousStatus: subscription.currentStatus,
+    }, connection);
+    await connection.commit();
+    transactionStarted = false;
+    res.json({ ok: true, id, status });
+  } catch (error) {
+    if (transactionStarted) await connection.rollback();
     next(error);
   } finally {
     connection.release();
@@ -5561,10 +6092,30 @@ app.post('/api/admin/bookings/:id/status', requireAuth, requireAdminAccess('book
     const status = ['confirmed', 'declined', 'cancelled', 'completed'].includes(req.body.status) ? req.body.status : null;
     const bookingId = Number(req.params.id);
     if (!status || !Number.isSafeInteger(bookingId) || bookingId < 1) return res.status(400).json({ error: 'Invalid booking status or ID' });
-    const [result] = await pool.execute('UPDATE bookings SET status=?, confirmed_at=IF(?="confirmed", COALESCE(confirmed_at, UTC_TIMESTAMP()), confirmed_at) WHERE id=? AND status NOT IN ("completed","cancelled")', [status, status, bookingId]);
-    if (!result.affectedRows) return res.status(404).json({ error: 'Booking not found or already finalised' });
-    await audit(req, `booking_${status}`, 'booking', bookingId);
-    res.json({ ok: true, status });
+    const [result] = await pool.execute(
+      `UPDATE bookings
+       SET status=CASE WHEN ?="confirmed" AND booking_kind IN ("stay","venue") THEN "payment_pending" ELSE ? END,
+           confirmed_at=IF(?="confirmed" AND booking_kind NOT IN ("stay","venue"), COALESCE(confirmed_at, UTC_TIMESTAMP()), confirmed_at)
+       WHERE id=? AND status NOT IN ("completed","cancelled")
+         AND NOT (status="payment_pending" AND ? IN ("cancelled","completed") AND EXISTS (
+           SELECT 1 FROM payments p WHERE p.booking_id=bookings.id AND p.provider="selcom" AND p.status="pending"
+         ))`,
+      [status, status, status, bookingId, status]
+    );
+    if (!result.affectedRows) {
+      const [[pendingPayment]] = await pool.execute(
+        'SELECT id FROM payments WHERE booking_id=? AND provider="selcom" AND status="pending" LIMIT 1',
+        [bookingId]
+      );
+      if (pendingPayment && ['cancelled', 'completed'].includes(status)) {
+        return res.status(409).json({ error: 'A Selcom payment is in progress. Reconcile its status before closing this booking.' });
+      }
+      return res.status(404).json({ error: 'Booking not found or already finalised' });
+    }
+    const [[booking]] = await pool.execute('SELECT status FROM bookings WHERE id=?', [bookingId]);
+    const bookingStatus = booking?.status || status;
+    await audit(req, `booking_${bookingStatus}`, 'booking', bookingId);
+    res.json({ ok: true, status: bookingStatus });
   } catch (error) { next(error); }
 });
 
@@ -6173,6 +6724,161 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
     if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Those dates are no longer available' });
     next(error);
   } finally { connection.release(); }
+});
+
+app.post('/api/bookings/:id/payments', requireAuth, requireRole('tenant'), async (req, res, next) => {
+  const bookingId = positiveId(req.params.id);
+  const method = req.body.method === 'hosted' || req.body.method === 'wallet_push' ? req.body.method : null;
+  if (!bookingId) return res.status(400).json({ error: 'Choose a valid booking.' });
+  if (!method) return res.status(400).json({ error: 'Choose hosted checkout or mobile money.' });
+  if (!isSelcomConfigured()) return res.status(503).json({ error: 'Online payments are not configured yet. Contact support for help.' });
+
+  const connection = await pool.getConnection();
+  let orderId;
+  let buyer;
+  let amount;
+  let currency;
+  try {
+    await connection.beginTransaction();
+    const [[booking]] = await connection.execute(
+      `SELECT b.id, b.booking_kind bookingKind, b.status, b.payment_status paymentStatus,
+        b.total_amount totalAmount, b.currency, u.email, u.phone,
+        TRIM(CONCAT(COALESCE(p.first_name,''),' ',COALESCE(p.last_name,''))) buyerName
+       FROM bookings b
+       JOIN users u ON u.id=b.guest_user_id
+       LEFT JOIN user_profiles p ON p.user_id=u.id
+       WHERE b.id=? AND b.guest_user_id=? FOR UPDATE`,
+      [bookingId, req.session.user.id]
+    );
+    if (!booking) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Booking not found.' });
+    }
+    if (!['stay', 'venue'].includes(booking.bookingKind) || booking.status !== 'payment_pending') {
+      await connection.rollback();
+      return res.status(409).json({ error: 'This booking is not ready for payment.' });
+    }
+    if (booking.paymentStatus === 'paid') {
+      await connection.rollback();
+      return res.status(409).json({ error: 'This booking has already been paid.' });
+    }
+    amount = Number(booking.totalAmount);
+    currency = String(booking.currency || '').toUpperCase();
+    if (currency !== 'TZS' || !Number.isSafeInteger(amount) || amount <= 0) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'This booking does not have a payable TZS total.' });
+    }
+    buyer = {
+      email: String(booking.email || '').trim(),
+      name: String(booking.buyerName || '').trim() || 'Makazi Go guest',
+      phone: normalizeTanzaniaPhone(booking.phone)
+    };
+    if (!buyer.email || !buyer.phone) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'Add an email address and phone number to your account before paying.' });
+    }
+
+    const [[existingPayment]] = await connection.execute(
+      `SELECT provider_payment_id orderId, payment_method method, checkout_url checkoutUrl
+       FROM payments WHERE booking_id=? AND provider='selcom' AND status='pending'
+       ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+      [bookingId]
+    );
+    if (existingPayment) {
+      await connection.commit();
+      return res.json({
+        orderId: existingPayment.orderId,
+        status: 'pending',
+        method: existingPayment.method,
+        checkoutUrl: existingPayment.checkoutUrl,
+        message: 'A payment request is already in progress. Check its status before starting another.'
+      });
+    }
+
+    orderId = `SN${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
+    await connection.execute(
+      `INSERT INTO payments
+       (booking_id, purpose, provider, payment_method, provider_payment_id, amount, currency, status)
+       VALUES (?, 'booking', 'selcom', ?, ?, ?, ?, 'pending')`,
+      [bookingId, method, orderId, amount, currency]
+    );
+    await connection.commit();
+  } catch (error) {
+    try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    return next(error);
+  } finally {
+    connection.release();
+  }
+
+  try {
+    const checkout = await beginSelcomCheckout({
+      orderId,
+      buyer,
+      amount,
+      description: `Makazi Go booking ${bookingId}`,
+      method,
+      config: getSelcomConfig()
+    });
+    await pool.execute(
+      'UPDATE payments SET provider_reference=?, checkout_url=? WHERE provider="selcom" AND provider_payment_id=?',
+      [checkout.reference, checkout.checkoutUrl, orderId]
+    );
+    res.status(201).json({
+      orderId,
+      status: 'pending',
+      method,
+      checkoutUrl: checkout.checkoutUrl,
+      message: method === 'wallet_push'
+        ? checkout.message || 'Approve the payment request on your mobile phone.'
+        : 'Continue to Selcom to complete your payment.'
+    });
+  } catch (error) {
+    console.error('Selcom booking checkout could not be started:', error.message);
+    if (error.definitive) {
+      await pool.execute(
+        'UPDATE payments SET status="failed" WHERE provider="selcom" AND provider_payment_id=? AND status="pending"',
+        [orderId]
+      );
+      return res.status(502).json({ error: 'Selcom rejected the checkout request. Please review your account details or contact support.' });
+    }
+    res.status(202).json({
+      orderId,
+      status: 'pending',
+      method,
+      checkoutUrl: null,
+      message: 'Selcom has not confirmed the checkout response. Check payment status before trying again.'
+    });
+  }
+});
+
+app.get('/api/payments/selcom/:orderId', requireAuth, async (req, res, next) => {
+  try {
+    const orderId = String(req.params.orderId || '');
+    if (!/^[A-Za-z0-9._:-]{1,190}$/.test(orderId)) return res.status(400).json({ error: 'Choose a valid payment order.' });
+    const professionalId = agentOwnerId(req) || req.session.user.id;
+    const [[payment]] = await pool.execute(
+      `SELECT p.status, p.purpose, p.booking_id bookingId, b.status bookingStatus,
+        b.payment_status paymentStatus
+       FROM payments p
+       LEFT JOIN bookings b ON b.id=p.booking_id
+       LEFT JOIN professional_subscriptions ps ON ps.id=p.subscription_id
+       WHERE p.provider='selcom' AND p.provider_payment_id=?
+         AND (b.guest_user_id=? OR ps.user_id=?)`,
+      [orderId, req.session.user.id, professionalId]
+    );
+    if (!payment) return res.status(404).json({ error: 'Payment order not found.' });
+    let status = payment.status;
+    let bookingStatus = payment.bookingStatus || null;
+    let paymentStatus = payment.paymentStatus || payment.status;
+    if (status === 'pending') {
+      if (!isSelcomConfigured()) return res.status(503).json({ error: 'Online payments are not configured yet.' });
+      const current = await reconcileSelcomPayment(orderId);
+      status = current.status;
+      bookingStatus = current.bookingStatus;
+      paymentStatus = current.paymentStatus;
+    }
+    res.json({ orderId, status, bookingStatus, paymentStatus });
+  } catch (error) { next(error); }
 });
 
 // The Django service owns the administrator console.

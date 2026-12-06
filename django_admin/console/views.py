@@ -100,6 +100,7 @@ ADMIN_ACTION_FEATURES = {
     'ip-rule-delete': 'settings',
     'setting': 'settings',
     'monetization-plan': 'monetization',
+    'subscription-status': 'monetization',
 }
 FOUNDER_ONLY_ACTIONS = {'admin-create', 'admin-access-save', 'admin-delete'}
 logger = logging.getLogger(__name__)
@@ -779,6 +780,30 @@ def dashboard(request):
             for plan in data['monetization_plans']:
                 if not isinstance(plan.get('features_json'), str):
                     plan['features_json'] = json.dumps(plan.get('features_json') or {}, ensure_ascii=False)
+            data['subscription_records'] = rows(
+                """SELECT ps.id,ps.user_id,ps.audience,ps.plan_key,ps.plan_name,ps.amount,ps.currency,
+                          ps.billing_interval,ps.features_snapshot_json,ps.status,ps.starts_at,ps.expires_at,
+                          ps.created_at,u.email,p.first_name,p.last_name
+                   FROM professional_subscriptions ps
+                   JOIN users u ON u.id=ps.user_id
+                   LEFT JOIN user_profiles p ON p.user_id=ps.user_id
+                   ORDER BY ps.created_at DESC,ps.id DESC LIMIT 100"""
+            )
+            subscription_ids = [int(item['id']) for item in data['subscription_records']]
+            if subscription_ids:
+                placeholders = ','.join(['%s'] * len(subscription_ids))
+                payment_history = rows(
+                    f"""SELECT id,subscription_id,provider,payment_method,provider_payment_id,
+                               provider_reference,amount,currency,status,created_at,paid_at
+                        FROM payments WHERE subscription_id IN ({placeholders})
+                        ORDER BY created_at DESC,id DESC""",
+                    subscription_ids,
+                )
+                payments_by_subscription = {}
+                for payment in payment_history:
+                    payments_by_subscription.setdefault(int(payment['subscription_id']), []).append(payment)
+                for item in data['subscription_records']:
+                    item['payments'] = payments_by_subscription.get(int(item['id']), [])
     except Exception as error:
         data['error'] = f'Admin data unavailable: {error}'
     user_links = []
@@ -1965,7 +1990,7 @@ def action(request, action):
                     raise ValueError('Plan key must use 1–60 lowercase letters, numbers, hyphens, or underscores')
                 if not name or len(name) > 100:
                     raise ValueError('Enter a plan name up to 100 characters')
-                if audience not in {'agents', 'agencies', 'developers', 'owners'}:
+                if audience not in {'tenants', 'agents', 'agencies', 'developers', 'owners'}:
                     raise ValueError('Choose a supported plan audience')
                 if not description or len(description) > 1000:
                     raise ValueError('Enter a plan description up to 1,000 characters')
@@ -1979,6 +2004,10 @@ def action(request, action):
                     price_amount = Decimal(price_text)
                 except (InvalidOperation, ValueError):
                     raise ValueError('Enter a valid non-negative plan price')
+                if audience in {'tenants', 'owners'} and (
+                    currency != 'TZS' or price_amount != price_amount.to_integral_value()
+                ):
+                    raise ValueError('Tenant and owner subscription prices must be whole-number TZS amounts')
                 if not features_text or len(features_text) > 5000:
                     raise ValueError('Plan features must be a JSON object up to 5,000 characters')
                 try:
@@ -1987,8 +2016,29 @@ def action(request, action):
                     raise ValueError('Plan features must be valid JSON') from error
                 if not isinstance(features, dict):
                     raise ValueError('Plan features must be a JSON object')
+                limit_keys = {
+                    'tenants': ('saved_properties_limit', 'search_alerts_limit'),
+                    'owners': ('max_active_listings',),
+                }.get(audience, ())
+                for limit_key in limit_keys:
+                    limit_value = features.get(limit_key)
+                    if limit_value is not None and (
+                        type(limit_value) is not int or limit_value < 0 or limit_value > 10000
+                    ):
+                        raise ValueError('Tenant and owner feature limits must be whole numbers from 0 to 10,000')
                 features_json = json.dumps(features, ensure_ascii=False, separators=(',', ':'))
                 is_enabled = request.POST.get('is_enabled') == '1'
+                if audience in {'tenants', 'owners'} and price_amount == 0 and not is_enabled:
+                    free_plan_query = (
+                        """SELECT id FROM monetization_plans
+                           WHERE audience=%s AND is_enabled=TRUE AND price_amount=0 AND id<>%s LIMIT 1"""
+                        if plan_id else
+                        """SELECT id FROM monetization_plans
+                           WHERE audience=%s AND is_enabled=TRUE AND price_amount=0 LIMIT 1"""
+                    )
+                    free_plan_params = [audience, plan_id] if plan_id else [audience]
+                    if not rows(free_plan_query, free_plan_params):
+                        raise ValueError('Keep at least one enabled Freemium plan for each tenant or owner audience')
                 updated_by = request.session.get('admin_user_id')
                 if plan_id:
                     if not rows('SELECT id FROM monetization_plans WHERE id=%s', [plan_id]):
@@ -2012,6 +2062,52 @@ def action(request, action):
                 audit('monetization_plan_saved', 'monetization_plan', plan_id or None, {
                     'planKey': plan_key, 'audience': audience, 'currency': currency,
                     'billingInterval': billing_interval, 'enabled': is_enabled,
+                })
+            elif action == 'subscription-status':
+                subscription_id = int(request.POST.get('id', '0'))
+                status = request.POST.get('status', '').strip()
+                if subscription_id < 1 or status not in {'active', 'cancelled', 'expired'}:
+                    raise ValueError('Choose a valid subscription status')
+                subscription_rows = rows(
+                    """SELECT id,user_id,audience,billing_interval,amount,status
+                       FROM professional_subscriptions WHERE id=%s FOR UPDATE""",
+                    [subscription_id],
+                )
+                if not subscription_rows:
+                    raise ValueError('Subscription no longer exists')
+                subscription = subscription_rows[0]
+                if status == 'active':
+                    if subscription['status'] == 'pending_payment':
+                        if Decimal(str(subscription['amount'])) != 0 and not rows(
+                            "SELECT id FROM payments WHERE subscription_id=%s AND status='succeeded' LIMIT 1",
+                            [subscription_id],
+                        ):
+                            raise ValueError('A paid subscription can only be activated after verified payment')
+                    elif subscription['status'] not in {'active', 'expired'}:
+                        raise ValueError('Only Freemium, expired, or payment-verified subscriptions can be activated')
+                    execute(
+                        """UPDATE professional_subscriptions SET status='expired'
+                           WHERE user_id=%s AND audience=%s AND status='active' AND id<>%s""",
+                        [subscription['user_id'], subscription['audience'], subscription_id],
+                    )
+                    execute(
+                        """UPDATE professional_subscriptions
+                           SET status='active',starts_at=UTC_TIMESTAMP(),
+                               expires_at=CASE billing_interval
+                                 WHEN 'monthly' THEN DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 MONTH)
+                                 WHEN 'yearly' THEN DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 YEAR)
+                                 ELSE NULL END
+                           WHERE id=%s""",
+                        [subscription_id],
+                    )
+                else:
+                    if subscription['status'] == 'pending_payment':
+                        raise ValueError('Resolve or verify the payment before changing a pending subscription')
+                    execute('UPDATE professional_subscriptions SET status=%s WHERE id=%s', [status, subscription_id])
+                audit(f'subscription_{status}', 'professional_subscription', subscription_id, {
+                    'userId': int(subscription['user_id']),
+                    'audience': subscription['audience'],
+                    'previousStatus': subscription['status'],
                 })
             else:
                 raise ValueError('Unknown admin action')
@@ -2048,6 +2144,7 @@ def action(request, action):
             'ip-rule-delete': 'Administrator IP rule deleted',
             'setting': f"Marketplace setting '{request.POST.get('key', '').replace('_', ' ')}' saved",
             'monetization-plan': 'Monetization plan saved (checkout remains disabled)',
+            'subscription-status': f"Subscription marked {action_status}",
         }
         success_message = success_messages.get(action, 'Administrative action completed successfully.')
         if action == 'user-status':

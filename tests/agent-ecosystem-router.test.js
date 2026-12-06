@@ -116,18 +116,37 @@ test('professional workspace receives only admin-enabled plan concepts and no ch
   const pool = {
     execute: async (sql, parameters) => {
       if (sql.includes('FROM user_roles')) return [[{ name: 'agent' }]];
-      assert.match(sql, /FROM monetization_plans/);
-      assert.deepEqual(parameters, ['agents']);
-      return [[{
-        planKey: 'professional-agent',
-        name: 'Professional Agent',
-        audience: 'agents',
-        description: 'Expanded listing analytics',
-        priceAmount: '12000.00',
-        currency: 'TZS',
-        billingInterval: 'monthly',
-        features: '{"analytics":true}'
-      }]];
+      if (sql.startsWith('UPDATE professional_subscriptions')) return [{ affectedRows: 0 }];
+      if (sql.includes('FROM professional_subscriptions') && sql.includes("status='active'")) {
+        return [[{
+          id: 21,
+          planKey: 'professional-agent',
+          planName: 'Professional Agent',
+          amount: '12000.00',
+          currency: 'TZS',
+          billingInterval: 'monthly',
+          status: 'active',
+          startsAt: null,
+          expiresAt: null,
+          features: '{"analytics":true}'
+        }]];
+      }
+      if (sql.includes('FROM monetization_plans')) {
+        assert.deepEqual(parameters, ['agents']);
+        return [[{
+          planKey: 'professional-agent',
+          name: 'Professional Agent',
+          audience: 'agents',
+          description: 'Expanded listing analytics',
+          priceAmount: '12000.00',
+          currency: 'TZS',
+          billingInterval: 'monthly',
+          features: '{"analytics":true}'
+        }]];
+      }
+      if (sql.includes('FROM payments')) return [[], []];
+      if (sql.includes('FROM professional_subscriptions')) return [[], []];
+      throw new Error(`Unexpected subscription catalog query: ${sql}`);
     }
   };
   const result = await getJson(t, createTestApp(pool), '/api/agent/monetization-plans');

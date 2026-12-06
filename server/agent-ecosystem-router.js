@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { parseAgentProfileList, normalizeAgentServiceAreas, normalizeAgentSpecializations } from './agent-profile.js';
 import { boundedPage, positiveId } from './validation.js';
+import { isSelcomConfigured } from './selcom.js';
+import { createSubscriptionCheckout, getSubscriptionCatalog } from './subscriptions.js';
 import {
   nextPropertyVerificationCheck,
   resolvePropertyVerificationStatus,
@@ -17,6 +19,22 @@ export function createAgentEcosystemRouter({
   audit
 }) {
   const router = Router();
+  const audienceByRole = {
+    agent: 'agents',
+    agency: 'agencies',
+    developer: 'developers',
+    property_owner: 'owners'
+  };
+  async function getPlanAudiences(userId) {
+    const [roleRows] = await pool.execute(
+      `SELECT r.name
+       FROM user_roles ur
+       JOIN roles r ON r.id=ur.role_id
+       WHERE ur.user_id=?`,
+      [userId]
+    );
+    return [...new Set(roleRows.map(row => audienceByRole[row.name]).filter(Boolean))];
+  }
 
   router.get('/agents/:id/professional-profile', async (req, res, next) => {
     try {
@@ -183,36 +201,63 @@ export function createAgentEcosystemRouter({
   router.get('/agent/monetization-plans', requireAuth, requireAgentAccess('profile.manage'), async (req, res, next) => {
     try {
       const ownerId = agentOwnerId(req);
-      const [roleRows] = await pool.execute(
-        `SELECT r.name
-         FROM user_roles ur
-         JOIN roles r ON r.id=ur.role_id
-         WHERE ur.user_id=?`,
-        [ownerId]
-      );
-      const audienceByRole = {
-        agent: 'agents',
-        agency: 'agencies',
-        developer: 'developers',
-        property_owner: 'owners'
-      };
-      const audiences = [...new Set(roleRows.map(row => audienceByRole[row.name]).filter(Boolean))];
+      const audiences = await getPlanAudiences(ownerId);
       if (!audiences.length) return res.status(403).json({ error: 'Your account does not have a professional plan audience' });
-      const placeholders = audiences.map(() => '?').join(', ');
-      const [rows] = await pool.execute(
-        `SELECT plan_key planKey, name, audience, description,
-          price_amount priceAmount, currency, billing_interval billingInterval, features_json features
-         FROM monetization_plans
-         WHERE is_enabled=TRUE AND audience IN (${placeholders})
-         ORDER BY audience, price_amount, name`,
-        audiences
-      );
-      const plans = rows.map(plan => ({
-        ...plan,
-        features: typeof plan.features === 'string' ? JSON.parse(plan.features) : plan.features
-      }));
-      res.json({ plans, checkoutAvailable: false });
+      const audience = audiences.includes(req.query.audience)
+        ? req.query.audience
+        : audiences.includes('owners') ? 'owners' : audiences[0];
+      const catalog = await getSubscriptionCatalog(pool, ownerId, audience);
+      res.json({ ...catalog, checkoutAvailable: isSelcomConfigured() });
     } catch (error) { next(error); }
+  });
+
+  router.get('/agent/subscriptions', requireAuth, requireAgentAccess('profile.manage'), async (req, res, next) => {
+    try {
+      const ownerId = agentOwnerId(req);
+      const audiences = await getPlanAudiences(ownerId);
+      if (!audiences.length) return res.status(403).json({ error: 'Your account does not have a professional plan audience' });
+      const audience = audiences.includes(req.query.audience)
+        ? req.query.audience
+        : audiences.includes('owners') ? 'owners' : audiences[0];
+      const catalog = await getSubscriptionCatalog(pool, ownerId, audience);
+      res.json({
+        audience: catalog.audience,
+        currentSubscription: catalog.currentSubscription,
+        subscriptions: catalog.subscriptions,
+        checkoutAvailable: catalog.checkoutAvailable,
+      });
+    } catch (error) { next(error); }
+  });
+
+  router.post('/agent/monetization-plans/:planKey/checkout', requireAuth, requireAgentAccess('profile.manage'), async (req, res, next) => {
+    const ownerId = agentOwnerId(req);
+    const planKey = String(req.params.planKey || '');
+    const method = req.body.method === 'hosted' || req.body.method === 'wallet_push' ? req.body.method : null;
+    if (!/^[A-Za-z0-9._-]{1,60}$/.test(planKey)) return res.status(400).json({ error: 'Choose a valid professional plan.' });
+    if (!method) return res.status(400).json({ error: 'Choose hosted checkout or mobile money.' });
+    if (!isSelcomConfigured()) return res.status(503).json({ error: 'Online payments are not configured yet. Contact support for help.' });
+    try {
+      const audiences = await getPlanAudiences(ownerId);
+      if (!audiences.length) return res.status(403).json({ error: 'Your account does not have a professional plan audience.' });
+      const placeholders = audiences.map(() => '?').join(', ');
+      const [[plan]] = await pool.execute(
+        `SELECT plan_key planKey, audience
+         FROM monetization_plans WHERE plan_key=? AND is_enabled=TRUE AND audience IN (${placeholders})`,
+        [planKey, ...audiences]
+      );
+      if (!plan) return res.status(404).json({ error: 'This professional plan is unavailable for your account.' });
+      const checkout = await createSubscriptionCheckout({
+        pool,
+        userId: ownerId,
+        audience: plan.audience,
+        planKey,
+        method,
+      });
+      res.status(checkout.status === 'pending' ? 201 : 200).json(checkout);
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ error: error.message });
+      next(error);
+    }
   });
 
   router.get('/agent/business', requireAuth, requireAgentAccess('profile.manage'), async (req, res, next) => {

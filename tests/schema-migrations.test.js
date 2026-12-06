@@ -47,6 +47,8 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('long-term-rental-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('push-notification-devices-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('owner-workspace-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('selcom-payments-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('subscription-audiences-migration.sql'));
   assert.ok(
     SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
       > SCHEMA_MIGRATIONS.indexOf('agent-profile-columns-repair-migration.sql')
@@ -108,6 +110,31 @@ test('monetization plan migration creates only an unseeded configurable catalog'
   assert.ok(pool.statements.some(statement => statement.includes('CREATE TABLE IF NOT EXISTS monetization_plans')));
   assert.ok(pool.statements.some(statement => statement.startsWith('INSERT INTO schema_migrations')));
   assert.equal(pool.statements.some(statement => /INSERT INTO monetization_plans/i.test(statement)), false);
+});
+
+test('Selcom migration supports booking and subscription payments without seeding plans', async () => {
+  const pool = createMigrationPool();
+
+  await applySchemaMigrations(pool, 'database', ['selcom-payments-migration.sql']);
+
+  assert.ok(pool.statements.some(statement => statement.includes('CREATE TABLE IF NOT EXISTS professional_subscriptions')));
+  assert.ok(pool.statements.some(statement => statement.includes('MODIFY COLUMN booking_id BIGINT UNSIGNED NULL')));
+  assert.ok(pool.statements.some(statement => statement.includes("purpose ENUM('booking','subscription')")));
+  assert.ok(pool.statements.some(statement => statement.includes('ADD CONSTRAINT fk_payment_subscription')));
+  assert.ok(pool.statements.some(statement => statement.includes('ADD INDEX idx_payment_subscription')));
+  assert.ok(pool.statements.some(statement => statement.startsWith('INSERT INTO schema_migrations')));
+});
+
+test('subscription migration adds audience snapshots and seeds editable tenant and owner plans', async () => {
+  const pool = createMigrationPool();
+
+  await applySchemaMigrations(pool, 'database', ['subscription-audiences-migration.sql']);
+
+  assert.ok(pool.statements.some((statement) => statement.includes("ENUM('tenants','agents','agencies','developers','owners')")));
+  assert.ok(pool.statements.some((statement) => statement.includes('ADD COLUMN features_snapshot_json JSON NULL')));
+  assert.ok(pool.statements.some((statement) => statement.includes("('tenant-free','Freemium','tenants'")));
+  assert.ok(pool.statements.some((statement) => statement.includes("('owner-free','Freemium Owner','owners'")));
+  assert.ok(pool.statements.some((statement) => statement.startsWith('INSERT INTO schema_migrations')));
 });
 
 test('reputation migration separates property review status and agent review table changes', async () => {

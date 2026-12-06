@@ -1121,13 +1121,34 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertNotContains(response, 'Require email verification after signup')
         self.assertNotContains(response, 'name="key" value="require_email_verification"')
 
-    @patch('console.views.rows', return_value=[{
-        'id': 8, 'plan_key': 'agency-growth', 'name': 'Agency Growth', 'audience': 'agencies',
-        'description': 'A future agency tier', 'price_amount': '45000.00', 'currency': 'TZS',
-        'billing_interval': 'monthly', 'features_json': {'featured_credits': 3},
-        'is_enabled': 0, 'updated_at': '2026-11-08',
-    }])
-    def test_monetization_page_exposes_internal_configurable_plan_catalog(self, rows):
+    @patch('console.views.rows')
+    def test_monetization_page_exposes_plans_subscribers_and_payment_history(self, rows):
+        def result_for(query, _params=None):
+            if 'FROM monetization_plans' in query:
+                return [{
+                    'id': 8, 'plan_key': 'agency-growth', 'name': 'Agency Growth', 'audience': 'agencies',
+                    'description': 'A future agency tier', 'price_amount': '45000.00', 'currency': 'TZS',
+                    'billing_interval': 'monthly', 'features_json': {'featured_credits': 3},
+                    'is_enabled': 0, 'updated_at': '2026-11-08',
+                }]
+            if 'FROM professional_subscriptions' in query:
+                return [{
+                    'id': 9, 'user_id': 5, 'audience': 'tenants', 'plan_key': 'tenant-plus',
+                    'plan_name': 'Tenant Plus', 'amount': '5000.00', 'currency': 'TZS',
+                    'billing_interval': 'monthly', 'features_snapshot_json': {'saved_properties_limit': 100},
+                    'status': 'active', 'starts_at': '2026-12-01', 'expires_at': '2027-01-01',
+                    'created_at': '2026-12-01', 'email': 'tenant@example.test',
+                    'first_name': 'Test', 'last_name': 'Tenant',
+                }]
+            if 'FROM payments' in query:
+                return [{
+                    'id': 22, 'subscription_id': 9, 'provider': 'selcom', 'payment_method': 'hosted',
+                    'provider_payment_id': 'SNORDER22', 'provider_reference': 'SELREF22',
+                    'amount': '5000.00', 'currency': 'TZS', 'status': 'succeeded',
+                    'created_at': '2026-12-01', 'paid_at': '2026-12-01',
+                }]
+            return []
+        rows.side_effect = result_for
         self.authenticate_admin()
 
         response = self.client.get('/admin/?section=monetization')
@@ -1136,10 +1157,12 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertContains(response, 'Agency Growth')
         self.assertContains(response, '45000.00')
         self.assertContains(response, 'featured_credits')
-        self.assertContains(response, 'no payment is collected')
-        self.assertContains(response, 'Enable for future catalog (still no checkout)')
+        self.assertContains(response, 'Paid subscriptions activate only after Selcom confirms payment')
+        self.assertContains(response, 'Enable for plan selection and checkout')
+        self.assertContains(response, 'tenant@example.test')
+        self.assertContains(response, 'SNORDER22')
         self.assertNotContains(response, 'Subscribe now')
-        self.assertIn('FROM monetization_plans', rows.call_args.args[0])
+        self.assertTrue(any('FROM monetization_plans' in call.args[0] for call in rows.call_args_list))
 
     @patch('console.views.audit')
     @patch('console.views.execute')

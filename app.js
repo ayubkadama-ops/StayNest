@@ -553,7 +553,7 @@ function openGoogleSetup(){openModal(`<p class="eyebrow">Complete your profile</
 async function showRoleDashboard(roles){if(roles.includes('verification_officer'))return openVerificationOfficerWorkspace();const role=roles.includes('agent')?'agent':roles.some(item=>['property_owner','agency','developer'].includes(item))?(roles.includes('property_owner')?'property_owner':roles.includes('agency')?'agency':'developer'):'tenant';let data={};try{data=await apiJson(role==='tenant'?'/api/account/summary':'/api/agent/summary')}catch(error){showToast(error.message);return}const contentByRole=role!=='tenant'?{title:role==='agent'?'Agent workspace':role==='property_owner'?'Property owner workspace':role==='agency'?'Agency workspace':'Developer workspace',intro:'Manage assigned homes and booking operations.',items:[`${data.assignedListings||0} assigned listings`,` ${data.pendingBookings||0} pending booking requests`,'Create a listing','Upload identity documents','Manage listing media']}:{title:'Your tenant workspace',intro:'Book homes and manage your stays from one secure account.',items:[`${data.upcomingBookings||0} upcoming bookings`,`${data.savedHomes||0} saved homes`,`${data.searchAlerts||0} active search alerts`,'Messages with agents','Reviews and ratings']};openModal(`<p class="eyebrow">${role} workspace</p><h2>${contentByRole.title}</h2><p>${contentByRole.intro}</p><div class="feature-list">${contentByRole.items.map((item,index)=>`<div><b>0${index+1}</b><span><strong>${item}</strong><small>Available from your authenticated ${role} account</small></span></div>`).join('')}</div>${role!=='tenant'?'<button class="primary" id="createListingAction">Create listing <span>→</span></button><button class="outline-btn" id="listingManagerAction">My listings</button><button class="outline-btn" id="bookingRequestsAction">Review booking requests</button><button class="outline-btn" id="profileAction">Manage public profile</button><button class="outline-btn" id="professionalProfileAction">Professional profile &amp; analytics</button>':'<button class="primary" id="bookingsAction">Open my bookings <span>→</span></button>'}`);content.querySelector('#createListingAction, #bookingsAction').addEventListener('click',()=>{if(role!=='tenant')openAgentListingForm();else loadTenantBookings()});content.querySelector('#listingManagerAction')?.addEventListener('click',openAgentListings);content.querySelector('#bookingRequestsAction')?.addEventListener('click',loadAgentBookings);content.querySelector('#profileAction')?.addEventListener('click',openOwnAgentProfile);content.querySelector('#professionalProfileAction')?.addEventListener('click',openProfessionalProfileTools)}
 async function openOwnProfile(preferredRole=''){const result=await apiJson('/api/auth/me');const user=result.user;if(!user?.id)return requireAccount('view your profile');const roles=Array.isArray(user.roles)?user.roles:[];const role=preferredRole&&roles.includes(preferredRole)?preferredRole:roles.includes('agent')?'agent':roles.some(item=>['property_owner','agency','developer'].includes(item))?'professional':roles.includes('tenant')?'tenant':'';if(role==='tenant')return openOwnTenantProfile();if(role==='agent'||role==='professional')return openOwnAgentProfile();showToast('Your account does not have a profile workspace yet');return false}
 async function openOwnAgentProfile(){closeModal();const me=(await apiJson('/api/auth/me')).user;if(!me?.id||!me.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role)))return openOwnProfile('tenant');document.body.classList.remove('tenant-view');document.body.classList.add('role-view');history.replaceState({},'',`/index.html?view=agent&agent=${encodeURIComponent(me.mainAgentId||me.id)}`);return openAgentProfile(me.mainAgentId||me.id,true)}
-async function openOwnTenantProfile(){closeModal();const me=(await apiJson('/api/auth/me')).user;if(!me?.id||!me.roles?.includes('tenant'))return openOwnProfile('agent');document.body.classList.remove('agent-marketplace-view','role-view');document.body.classList.add('tenant-view');history.replaceState({},'','/index.html?view=tenant');const result=await apiJson('/api/tenant/profile');const {profile,following,wishlist}=result;profile.avatarUrl=cacheBustUrl(profile.avatarUrl);pageMain.innerHTML=`<section class="agent-page tenant-page"><div class="agent-page-top"><button class="outline-btn" id="tenantBackHome">← Explore Makazi Go</button><span class="eyebrow">Your private Makazi Go profile</span></div><div class="agent-page-hero"><img class="agent-page-avatar" src="${profile.avatarUrl||DEFAULT_AGENT_AVATAR}" alt="${profile.firstName} ${profile.lastName}"><div class="agent-page-copy"><p class="eyebrow">Tenant profile</p><h1>${profile.firstName} ${profile.lastName}</h1><p class="agent-page-bio">${profile.bio||'Your saved homes and trusted agents, all in one place.'}</p><div class="agent-page-stats"><span><strong>${wishlist.length}</strong>saved homes</span><span><strong>${following.length}</strong>following</span></div><p class="agent-page-contact">${profile.email}</p><div class="agent-profile-actions"><button class="primary" id="editTenantProfile">Edit profile <span>→</span></button><button class="outline-btn" id="tenantBookingsProfile">My bookings</button></div></div></div><div class="tenant-sections"><div><div class="agent-page-toolbar"><h2>Following</h2><span>Agents you trust</span></div>${following.length?following.map(agent=>`<button class="search-result" data-agent-id="${agent.id}">${agentAvatar(agent.profileImageUrl,agent.badgeLabel,`${agent.firstName} ${agent.lastName}`)}<span><strong>${agent.firstName} ${agent.lastName}</strong><small>${agent.bio||'Makazi Go agent'}</small></span></button>`).join(''):'<p class="empty-copy">You are not following any agents yet. Explore an agent profile to follow them.</p>'}</div><div><div class="agent-page-toolbar"><h2>Wishlist</h2><span>Homes you saved</span></div><div class="tenant-wishlist">${wishlist.length?wishlist.map(home=>`<article class="search-result" data-listing-id="${home.id}" role="button" tabindex="0"><img src="${home.coverUrl||DEFAULT_AGENT_AVATAR}" alt=""><span><strong>${home.title}</strong><small>${home.city} · ${home.currency} ${home.nightlyPrice||home.monthlyPrice||'Contact agent'}</small></span></article>`).join(''):'<p class="empty-copy">Your wishlist is empty. Save a home while exploring to see it here.</p>'}</div></div></div></section>`;document.querySelector('#tenantBackHome').onclick=()=>location.href='/index.html?v=20260912-auth-bookings1#top';document.querySelectorAll('[data-agent-id]').forEach(button=>button.onclick=()=>openAgentProfile(button.dataset.agentId,false));document.querySelectorAll('.tenant-wishlist .search-result').forEach(button=>button.onclick=()=>openListing({id:button.dataset.listingId}));document.querySelector('#editTenantProfile').onclick=()=>openTenantProfileEditor(profile);document.querySelector('#tenantBookingsProfile').onclick=loadTenantBookings;window.scrollTo({top:0,behavior:'smooth'})}
+async function openOwnTenantProfile(){closeModal();const me=(await apiJson('/api/auth/me')).user;if(!me?.id||!me.roles?.includes('tenant'))return openOwnProfile('agent');document.body.classList.remove('agent-marketplace-view','role-view');document.body.classList.add('tenant-view');history.replaceState({},'','/index.html?view=tenant');const result=await apiJson('/api/tenant/profile');const {profile,following,wishlist}=result;profile.avatarUrl=cacheBustUrl(profile.avatarUrl);pageMain.innerHTML=`<section class="agent-page tenant-page"><div class="agent-page-top"><button class="outline-btn" id="tenantBackHome">← Explore Makazi Go</button><span class="eyebrow">Your private Makazi Go profile</span></div><div class="agent-page-hero"><img class="agent-page-avatar" src="${profile.avatarUrl||DEFAULT_AGENT_AVATAR}" alt="${profile.firstName} ${profile.lastName}"><div class="agent-page-copy"><p class="eyebrow">Tenant profile</p><h1>${profile.firstName} ${profile.lastName}</h1><p class="agent-page-bio">${profile.bio||'Your saved homes and trusted agents, all in one place.'}</p><div class="agent-page-stats"><span><strong>${wishlist.length}</strong>saved homes</span><span><strong>${following.length}</strong>following</span></div><p class="agent-page-contact">${profile.email}</p><div class="agent-profile-actions"><button class="primary" id="editTenantProfile">Edit profile <span>→</span></button><button class="outline-btn" id="tenantBookingsProfile">My bookings</button><button class="outline-btn" id="tenantSubscriptionProfile">Plans &amp; subscriptions</button></div></div></div><div class="tenant-sections"><div><div class="agent-page-toolbar"><h2>Following</h2><span>Agents you trust</span></div>${following.length?following.map(agent=>`<button class="search-result" data-agent-id="${agent.id}">${agentAvatar(agent.profileImageUrl,agent.badgeLabel,`${agent.firstName} ${agent.lastName}`)}<span><strong>${agent.firstName} ${agent.lastName}</strong><small>${agent.bio||'Makazi Go agent'}</small></span></button>`).join(''):'<p class="empty-copy">You are not following any agents yet. Explore an agent profile to follow them.</p>'}</div><div><div class="agent-page-toolbar"><h2>Wishlist</h2><span>Homes you saved</span></div><div class="tenant-wishlist">${wishlist.length?wishlist.map(home=>`<article class="search-result" data-listing-id="${home.id}" role="button" tabindex="0"><img src="${home.coverUrl||DEFAULT_AGENT_AVATAR}" alt=""><span><strong>${home.title}</strong><small>${home.city} · ${home.currency} ${home.nightlyPrice||home.monthlyPrice||'Contact agent'}</small></span></article>`).join(''):'<p class="empty-copy">Your wishlist is empty. Save a home while exploring to see it here.</p>'}</div></div></div></section>`;document.querySelector('#tenantBackHome').onclick=()=>location.href='/index.html?v=20260912-auth-bookings1#top';document.querySelectorAll('[data-agent-id]').forEach(button=>button.onclick=()=>openAgentProfile(button.dataset.agentId,false));document.querySelectorAll('.tenant-wishlist .search-result').forEach(button=>button.onclick=()=>openListing({id:button.dataset.listingId}));document.querySelector('#editTenantProfile').onclick=()=>openTenantProfileEditor(profile);document.querySelector('#tenantBookingsProfile').onclick=loadTenantBookings;document.querySelector('#tenantSubscriptionProfile').onclick=()=>openTenantPlans();window.scrollTo({top:0,behavior:'smooth'})}
 function openTenantProfileEditor(profile){openModal(`<p class="eyebrow">Tenant profile</p><h2>Edit your profile</h2><form id="tenantProfileForm"><label>Profile photo</label><input name="profilePic" type="file" accept="image/jpeg,image/png,image/webp,image/avif"><label>First name</label><input name="firstName" value="${escapeHtml(profile.firstName||'')}" maxlength="80" required><label>Last name</label><input name="lastName" value="${escapeHtml(profile.lastName||'')}" maxlength="80" required><label>Phone number</label><input name="phone" type="tel" value="${escapeHtml(profile.phone||'')}" placeholder="+255 700 000 000"><label>City or location</label><input name="city" value="${escapeHtml(profile.city||'')}" maxlength="100" placeholder="Dar es Salaam"><label>About you</label><textarea name="bio" maxlength="5000">${escapeHtml(profile.bio||'')}</textarea><p class="form-error" role="alert"></p><button class="primary" type="submit">Save profile</button></form>`);content.querySelector('#tenantProfileForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget;try{const csrf=(await apiJson('/api/auth/csrf')).token;const photo=form.elements.profilePic.files[0];if(photo){const data=new FormData();data.append('profilePic',photo);const uploaded=await apiJson('/api/tenant/profile/photo',{method:'POST',headers:{'X-CSRF-Token':csrf},body:data});profile.avatarUrl=uploaded.avatarUrl;updateOwnProfileAvatar(uploaded.avatarUrl,'tenant')}await apiJson('/api/tenant/profile',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({firstName:form.elements.firstName.value,lastName:form.elements.lastName.value,phone:form.elements.phone.value,city:form.elements.city.value,bio:form.elements.bio.value})});closeModal();showToast('Profile updated');await openOwnTenantProfile();await updateAuthControls((await apiJson('/api/auth/me')).user)}catch(error){form.querySelector('.form-error').textContent=error.message}}}
 async function openAgentFollowList(id,kind){const result=await apiJson(`/api/agents/${id}/${kind}`);openModal(`<p class="eyebrow">Agent network</p><h2>${kind==='followers'?'Followers':'Following'}</h2>${result.users.length?result.users.map(user=>`<button class="search-result" data-user-id="${user.id}" data-role="${user.role}">${user.role==='agent'?agentAvatar(user.profileImageUrl,user.badgeLabel,`${user.firstName} ${user.lastName}`):''}<span><strong>${user.firstName} ${user.lastName}</strong><small>${user.role==='agent'?'Open agent profile':'Makazi Go tenant'}</small></span></button>`).join(''):'<p>No profiles here yet.</p>'}`);content.querySelectorAll('[data-user-id]').forEach(button=>button.onclick=()=>{if(button.dataset.role!=='agent'){showToast('Tenant profiles are private');return}closeModal();openAgentProfile(button.dataset.userId,false)})}
 function openAgentMessage(id,name){if(!requireAccount('message other members'))return;openModal(`<p class="eyebrow">Private message</p><h2>Message ${escapeHtml(name)}</h2><p>Your message will open a secure conversation with this Makazi Go member.</p><form id="messageForm"><textarea name="body" maxlength="2000" minlength="1" required placeholder="Write a respectful message"></textarea><p class="form-error" role="alert"></p><div class="auth-prompt-actions"><button class="primary" type="submit">Send message <span>→</span></button><button class="outline-btn" type="button" id="openInboxAfterMessage">Open inbox</button></div></form>`);content.querySelector('#openInboxAfterMessage').onclick=openMessages;content.querySelector('#messageForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('button[type="submit"]');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/messages',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({recipientId:Number(id),body:form.elements.body.value.trim()})});closeModal();showToast('Message sent securely. Open your inbox to continue the conversation.');openMessages()}catch(error){form.querySelector('.form-error').textContent=error.message;button.disabled=false}})}
@@ -623,32 +623,20 @@ async function openProfessionalProfileTools(){
   ];
   openModal('<section class="professional-workspace"><p class="eyebrow">Professional workspace</p><h2>Profile and performance</h2><p class="professional-workspace-intro" role="status">Loading your professional profile and analytics…</p></section>');
   modal.querySelector('.modal').classList.add('professional-workspace-modal');
-  const [profileResult,businessResult,analyticsResult,plansResult]=await Promise.allSettled([
+  const [profileResult,businessResult,analyticsResult]=await Promise.allSettled([
     apiJson('/api/agent/professional-profile'),
     apiJson('/api/agent/business'),
-    apiJson('/api/agent/analytics'),
-    apiJson('/api/agent/monetization-plans')
+    apiJson('/api/agent/analytics')
   ]);
   const profile=profileResult.status==='fulfilled'?profileResult.value.profile||{}:{};
   const business=businessResult.status==='fulfilled'?businessResult.value.business:null;
   const analytics=analyticsResult.status==='fulfilled'?analyticsResult.value.analytics||{}:{};
-  const planError=plansResult.status==='rejected'?plansResult.reason.message:'';
   const analyticsError=analyticsResult.status==='rejected'?analyticsResult.reason.message:'';
   const profileError=profileResult.status==='rejected'?profileResult.reason.message:'';
   const businessError=businessResult.status==='rejected'?businessResult.reason.message:'';
   const count=value=>Number(value||0).toLocaleString();
   const rating=value=>value==null?'No published rating':`${Number(value).toFixed(1)} / 5`;
   const alert=(message)=>message?`<p class="professional-inline-error" role="alert">${escapeHtml(message)}</p>`:'';
-  const planRows=plansResult.status==='fulfilled'?plansResult.value.plans||[]:[];
-  const plansMarkup=planError
-    ? alert(`Plan catalog could not be loaded: ${planError}`)
-    : planRows.length
-      ? `<div class="professional-plan-grid">${planRows.map(plan=>{
-          const features=Object.entries(plan.features||{}).filter(([,value])=>value!==false&&value!==null&&value!=='');
-          const interval=String(plan.billingInterval||'monthly').replaceAll('_',' ');
-          return `<article class="professional-plan-card"><p class="eyebrow">${escapeHtml(String(plan.audience||'').replaceAll('_',' '))}</p><h4>${escapeHtml(plan.name)}</h4><p>${escapeHtml(plan.description)}</p><strong class="professional-plan-price">${escapeHtml(plan.currency)} ${escapeHtml(Number(plan.priceAmount).toLocaleString())}<small> / ${escapeHtml(interval)}</small></strong>${features.length?`<ul>${features.map(([name,value])=>`<li>${escapeHtml(name.replaceAll('_',' '))}${value===true?'':` · ${escapeHtml(typeof value==='object'?JSON.stringify(value):String(value))}`}</li>`).join('')}</ul>`:''}<span class="professional-plan-state">Catalog preview only</span></article>`;
-        }).join('')}</div>`
-      : '<p class="professional-empty">No enabled plan concepts are available for this account yet.</p>';
   const profileDisabled=profileResult.status==='rejected'?'disabled':'';
   const verifiedBusiness=business?.status==='verified';
   const kpis=analyticsError
@@ -690,9 +678,10 @@ async function openProfessionalProfileTools(){
         </fieldset>
       </form>
     </div>
-    <section class="professional-workspace-section"><div class="professional-section-heading"><div><p class="eyebrow">Stage 14</p><h3>Professional plan concepts</h3></div></div><p class="professional-help">Plans and benefits are configured by Makazi Go administrators. This is a catalog preview only; subscriptions, checkout, and payments are not active.</p>${plansMarkup}</section>
+    <section class="professional-workspace-section"><div class="professional-section-heading"><div><p class="eyebrow">Subscription</p><h3>Plan and billing</h3></div></div><p class="professional-help">View your active plan, feature limits, payment history, or choose another owner plan.</p><button type="button" class="primary" data-open-professional-plans>View plans &amp; subscriptions</button></section>
   </section>`);
   content.querySelector('[data-refresh-professional]')?.addEventListener('click',()=>void openProfessionalProfileTools());
+  content.querySelector('[data-open-professional-plans]')?.addEventListener('click',()=>openAgentPlans().catch(error=>showToast(`Plans could not be opened: ${error.message}`)));
   const profileForm=content.querySelector('#professionalProfileForm');
   profileForm?.addEventListener('submit',async event=>{
     event.preventDefault();
@@ -900,7 +889,7 @@ openAgentListingForm = function openAgentListingFormV2(){
 
 async function loadTenantBookings(){
   const result=await apiJson('/api/account/bookings');
-  const statusLabel={pending:'Request sent - awaiting agent review',payment_pending:'Payment pending',confirmed:'Confirmed',declined:'Declined',cancelled:'Cancelled',completed:'Completed'};
+  const statusLabel={pending:'Request sent - awaiting agent review',payment_pending:'Approved - payment required',confirmed:'Confirmed',declined:'Declined',cancelled:'Cancelled',completed:'Completed'};
   const formatAppointment=value=>{
     const normalized=String(value||'').replace(' ','T');
     const date=normalized?new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(normalized)?normalized:`${normalized}Z`):null;
@@ -913,7 +902,11 @@ async function loadTenantBookings(){
     const schedule=isViewing?`Viewing requested · ${formatAppointment(booking.appointment_at)}`:isVenue?`Venue · ${booking.check_in}${venueTime?` · ${venueTime}`:''}${booking.event_type?` · ${booking.event_type}`:''}`:`Stay · ${booking.check_in} to ${booking.check_out}`;
     const amount=isViewing?'No accommodation charge':`${booking.currency} ${booking.total_amount}`;
     const reviewActions=booking.booking_kind==='stay'&&booking.status==='completed'?`${booking.listing_review_id?`<small>Property review · ${escapeHtml(booking.listing_review_status||'submitted')}</small>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="property">Review property</button>`}${booking.agent_review_id?`<small>Agent review · ${escapeHtml(booking.agent_review_status||'submitted')}</small>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="agent">Review agent</button>`}`:'';
-    return `<div class="feature-list booking-card"><div><b class="booking-status ${escapeHtml(booking.status)}">${escapeHtml(statusLabel[booking.status]||booking.status.replaceAll('_',' '))}</b><span><strong>${escapeHtml(booking.title)}</strong><small>${escapeHtml(schedule)} · ${escapeHtml(amount)} · ${escapeHtml(booking.booking_code||'Booking request')}</small></span>${booking.booking_kind==='stay'&&['pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-reschedule-booking="${Number(booking.id)}">Reschedule</button>`:''}${reviewActions}${['pending','payment_pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-cancel-booking="${Number(booking.id)}">Cancel request</button>`:''}</div></div>`;return `<div class="feature-list booking-card"><div><b class="booking-status ${escapeHtml(booking.status)}">${escapeHtml(statusLabel[booking.status]||booking.status.replaceAll('_',' '))}</b><span><strong>${escapeHtml(booking.title)}</strong><small>${escapeHtml(schedule)} · ${escapeHtml(amount)} · ${escapeHtml(booking.booking_code||'Booking request')}</small></span>${!isViewing&&['pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-reschedule-booking="${Number(booking.id)}">Reschedule</button>`:''}${reviewActions}${['pending','payment_pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-cancel-booking="${Number(booking.id)}">Cancel request</button>`:''}</div></div>`;
+    const canPay=['stay','venue'].includes(booking.booking_kind)&&booking.status==='payment_pending'&&booking.payment_status!=='paid';
+    const hasPendingPayment=Boolean(booking.pending_payment_order_id);
+    const paymentActions=canPay?`<span class="booking-payment"><strong>Payment required · ${escapeHtml(booking.currency)} ${escapeHtml(booking.total_amount)}</strong>${hasPendingPayment?`${booking.pending_payment_method==='hosted'&&booking.pending_payment_checkout_url?`<button class="outline-btn" data-payment-url="${escapeHtml(booking.pending_payment_checkout_url)}">Continue to Selcom</button>`:''}<button class="outline-btn" data-payment-check="${escapeHtml(booking.pending_payment_order_id)}">Check payment status</button>`:`<button class="primary" data-start-payment="${Number(booking.id)}" data-payment-method="hosted">Pay securely with Selcom</button><button class="outline-btn" data-start-payment="${Number(booking.id)}" data-payment-method="wallet_push">Pay by mobile money</button>`}</span>`:'';
+    const canCancel=['pending','payment_pending','confirmed'].includes(booking.status)&&['unpaid','failed'].includes(booking.payment_status)&&!hasPendingPayment;
+    return `<div class="feature-list booking-card"><div><b class="booking-status ${escapeHtml(booking.status)}">${escapeHtml(statusLabel[booking.status]||booking.status.replaceAll('_',' '))}</b><span><strong>${escapeHtml(booking.title)}</strong><small>${escapeHtml(schedule)} · ${escapeHtml(amount)} · ${escapeHtml(booking.booking_code||'Booking request')}</small></span>${paymentActions}${booking.booking_kind==='stay'&&['pending','confirmed'].includes(booking.status)?`<button class="outline-btn" data-reschedule-booking="${Number(booking.id)}">Reschedule</button>`:''}${reviewActions}${canCancel?`<button class="outline-btn" data-cancel-booking="${Number(booking.id)}">Cancel request</button>`:''}</div></div>`;
   }).join(''):'<p class="empty-copy">You have no bookings yet. Search for a published home to send a request.</p>'}`);
   content.querySelectorAll('[data-cancel-booking]').forEach(button=>button.onclick=async()=>{
     if(!window.confirm('Cancel this booking request?'))return;
@@ -923,6 +916,36 @@ async function loadTenantBookings(){
       showToast('Booking request cancelled');
       await loadTenantBookings();
     }catch(error){showToast(error.message)}
+  });
+  content.querySelectorAll('[data-start-payment]').forEach(button=>button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      const payment=await apiJson(`/api/bookings/${button.dataset.startPayment}/payments`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({method:button.dataset.paymentMethod})});
+      if(payment.method==='hosted'&&payment.checkoutUrl){
+        const checkoutUrl=new URL(payment.checkoutUrl);
+        if(checkoutUrl.protocol!=='https:')throw new Error('Selcom returned an unsafe checkout URL.');
+        window.location.assign(checkoutUrl.toString());
+        return;
+      }
+      showToast(payment.message||'Approve the payment request on your phone');
+      await loadTenantBookings();
+    }catch(error){showToast(error.message);button.disabled=false}
+  });
+  content.querySelectorAll('[data-payment-url]').forEach(button=>button.onclick=()=>{
+    try{
+      const checkoutUrl=new URL(button.dataset.paymentUrl);
+      if(checkoutUrl.protocol!=='https:')throw new Error('Selcom returned an unsafe checkout URL.');
+      window.location.assign(checkoutUrl.toString());
+    }catch(error){showToast(error.message)}
+  });
+  content.querySelectorAll('[data-payment-check]').forEach(button=>button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const payment=await apiJson(`/api/payments/selcom/${encodeURIComponent(button.dataset.paymentCheck)}`);
+      showToast(payment.status==='succeeded'?'Payment complete — your booking is confirmed':payment.status==='failed'?'Payment was not completed. You can try another method.':'Payment is still processing');
+      await loadTenantBookings();
+    }catch(error){showToast(error.message);button.disabled=false}
   });
   content.querySelectorAll('[data-reschedule-booking]').forEach(button=>button.onclick=()=>openRescheduleBooking(button.dataset.rescheduleBooking));
   content.querySelectorAll('[data-booking-review]').forEach(button=>button.onclick=()=>openBookingReview(button.dataset.bookingReview,button.dataset.listingId,button.dataset.agentId,button.dataset.reviewKind));
@@ -949,11 +972,55 @@ async function loadAgentBookings(){
     try{
       const csrf=(await apiJson('/api/auth/csrf')).token;
       await apiJson(`/api/agent/bookings/${button.dataset.bookingDecision}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status:button.dataset.status})});
-      showToast(button.dataset.status==='confirmed'?'Booking approved and tenant notified':'Booking declined and tenant notified');
+      showToast(button.dataset.status==='confirmed'?'Booking approved. The guest must pay to confirm the stay.':'Booking declined and tenant notified');
       await loadAgentBookings();
     }catch(error){showToast(error.message)}
   });
   content.querySelectorAll('[data-booking-message]').forEach(button=>button.onclick=()=>openAgentMessage(button.dataset.bookingMessage,button.dataset.name));
+}
+async function openAgentPlans(){
+  const [catalog,subscriptionResult]=await Promise.all([
+    apiJson('/api/agent/monetization-plans'),
+    apiJson('/api/agent/subscriptions')
+  ]);
+  const subscriptions=subscriptionResult.subscriptions||[];
+  openModal(`<p class="eyebrow">Professional services</p><h2>Plans &amp; subscriptions</h2><p class="search-note">Plan charges are processed by Selcom after you choose a checkout method. Subscription renewals are manual; Makazi Go does not charge automatically.</p>${!catalog.checkoutAvailable?'<p class="form-error">Selcom checkout is not configured. Contact the platform administrator before accepting payments.</p>':''}${subscriptions.length?`<div class="subagent-list">${subscriptions.map(item=>`<div class="subagent-row"><span><strong>${escapeHtml(item.planName)}</strong><small>${escapeHtml(item.currency)} ${escapeHtml(item.amount)} · ${escapeHtml(item.billingInterval)} · ${escapeHtml(item.status.replaceAll('_',' '))}${item.expiresAt?` · expires ${escapeHtml(String(item.expiresAt).slice(0,10))}`:''}</small></span>${item.pendingPaymentOrderId?`<span class="booking-actions">${item.pendingPaymentMethod==='hosted'&&item.pendingPaymentCheckoutUrl?`<button class="outline-btn" data-plan-url="${escapeHtml(item.pendingPaymentCheckoutUrl)}">Continue checkout</button>`:''}<button class="outline-btn" data-plan-check="${escapeHtml(item.pendingPaymentOrderId)}">Check payment</button></span>`:''}</div>`).join('')}</div>`:'<p class="empty-copy">You do not have any plan purchases yet.</p>'}${catalog.plans?.length?`<div class="subagent-list">${catalog.plans.map(plan=>`<div class="subagent-row"><span><strong>${escapeHtml(plan.name)}</strong><small>${escapeHtml(plan.description)} · ${escapeHtml(plan.currency)} ${escapeHtml(plan.priceAmount)} / ${escapeHtml(plan.billingInterval.replace('_',' '))}</small></span>${catalog.checkoutAvailable?`<span class="booking-actions"><button class="primary" data-plan-purchase="${escapeHtml(plan.planKey)}" data-payment-method="hosted">Pay with Selcom</button><button class="outline-btn" data-plan-purchase="${escapeHtml(plan.planKey)}" data-payment-method="wallet_push">Mobile money</button></span>`:''}</div>`).join('')}</div>`:'<p class="empty-copy">No plans are enabled for your professional account yet.</p>'}`);
+  catalog.plans?.filter(plan=>Number(plan.priceAmount)===0).forEach(plan=>{
+    const purchaseButton=[...content.querySelectorAll('[data-plan-purchase]')].find(button=>button.dataset.planPurchase===plan.planKey);
+    const row=purchaseButton?.closest('.subagent-row');
+    row?.querySelector('.booking-actions')?.remove();
+    row?.querySelector('span')?.insertAdjacentHTML('beforeend','<small>Freemium is activated automatically.</small>');
+  });
+  content.querySelectorAll('[data-plan-purchase]').forEach(button=>button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      const checkout=await apiJson(`/api/agent/monetization-plans/${encodeURIComponent(button.dataset.planPurchase)}/checkout`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({method:button.dataset.paymentMethod})});
+      if(checkout.method==='hosted'&&checkout.checkoutUrl){
+        const url=new URL(checkout.checkoutUrl);
+        if(url.protocol!=='https:')throw new Error('Selcom returned an unsafe checkout URL.');
+        location.assign(url.toString());
+        return;
+      }
+      showToast(checkout.message||'Approve the payment request on your phone');
+      await openAgentPlans();
+    }catch(error){showToast(error.message);button.disabled=false}
+  });
+  content.querySelectorAll('[data-plan-url]').forEach(button=>button.onclick=()=>{
+    try{
+      const url=new URL(button.dataset.planUrl);
+      if(url.protocol!=='https:')throw new Error('Selcom returned an unsafe checkout URL.');
+      location.assign(url.toString());
+    }catch(error){showToast(error.message)}
+  });
+  content.querySelectorAll('[data-plan-check]').forEach(button=>button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const payment=await apiJson(`/api/payments/selcom/${encodeURIComponent(button.dataset.planCheck)}`);
+      showToast(payment.status==='succeeded'?'Professional plan activated':payment.status==='failed'?'Payment was not completed':'Payment is still processing');
+      await openAgentPlans();
+    }catch(error){showToast(error.message);button.disabled=false}
+  });
 }
 async function openMessages(){try{const result=await apiJson('/api/messages');openModal(`<p class="eyebrow">Makazi Go inbox</p><h2>Your messages</h2><p class="modal-intro">Continue conversations with tenants and agents from one secure inbox.</p><div class="message-list">${result.conversations.length?result.conversations.map(item=>`<button class="message-thread ${Number(item.unread)>0?'unread':''}" data-conversation-id="${item.conversationId}" data-recipient-id="${item.otherUserId}"><span><strong>${escapeHtml(item.otherDisplayName||[item.otherFirstName,item.otherLastName].filter(Boolean).join(' ')||'Makazi Go member')}</strong><small>${escapeHtml(item.lastMessage||'No messages yet')}</small></span><time>${item.lastMessageAt?new Date(item.lastMessageAt).toLocaleString():''}</time></button>`).join(''):'<p class="empty-copy">Your inbox is empty. Open an agent profile to start a conversation.</p>'}</div>`);content.querySelectorAll('[data-conversation-id]').forEach(thread=>thread.addEventListener('click',()=>openConversation(thread.dataset.conversationId,thread.querySelector('strong').textContent,thread.dataset.recipientId)))}catch(error){showToast(error.message)}}
 async function refreshMessageBadge(){
@@ -988,7 +1055,7 @@ async function openConversation(id,name='',recipientId=''){
   }catch(error){showToast(`Conversation could not be loaded: ${error.message}`,'error')}
 }
 async function openBookingDetails(id){try{const result=await apiJson(`/api/bookings/${encodeURIComponent(id)}`),booking=result.booking;const appointment=String(booking.appointmentAt||'').replace(' ','T');const appointmentDate=appointment?new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(appointment)?appointment:`${appointment}Z`):null;const appointmentLabel=appointmentDate&&Number.isFinite(appointmentDate.getTime())?appointmentDate.toLocaleString():'time not provided';const venueTime=[booking.startTime,booking.endTime].filter(Boolean).map(value=>String(value).slice(0,5)).join('–');const schedule=booking.bookingKind==='viewing'?`Viewing requested for ${appointmentLabel}`:booking.bookingKind==='venue'?`Venue ${booking.checkIn}${venueTime?` · ${venueTime}`:''}${booking.eventType?` · ${booking.eventType}`:''} · ${booking.guests} guest(s)`:`Stay ${booking.checkIn} to ${booking.checkOut} · ${booking.guests} guest(s)`;const kindLabel=booking.bookingKind==='viewing'?'Property viewing':booking.bookingKind==='venue'?'Venue booking':'Stay booking';openModal(`<p class="eyebrow">${kindLabel}</p><h2>${escapeHtml(booking.title)}</h2><div class="feature-list"><div><b>${escapeHtml(booking.status)}</b><span><strong>${escapeHtml(booking.bookingCode)}</strong><small>${escapeHtml(schedule)}<br>${escapeHtml(booking.city||'')} · ${escapeHtml(booking.addressLine1||'')}</small></span></div><div><b>Guest</b><span><strong>${escapeHtml(`${booking.firstName||''} ${booking.lastName||''}`.trim()||'Makazi Go member')}</strong><small>${escapeHtml(booking.email||booking.phone||'Contact through messages')}</small></span></div></div>${currentUser?.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role))&&booking.status==='pending'?'<div class="booking-actions"><button class="primary" id="approveBooking">Approve</button><button class="outline-btn" id="declineBooking">Decline</button></div>':''}`);content.querySelector('#approveBooking')?.addEventListener('click',()=>decideBooking(booking.id,'confirmed'));content.querySelector('#declineBooking')?.addEventListener('click',()=>decideBooking(booking.id,'declined'))}catch(error){showToast(error.message)}}
-async function decideBooking(id,status){try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/agent/bookings/${id}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status})});closeModal();showToast(status==='confirmed'?'Booking approved and tenant notified':'Booking declined and tenant notified');await loadAgentBookings()}catch(error){showToast(error.message)}}
+async function decideBooking(id,status){try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/agent/bookings/${id}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status})});closeModal();showToast(status==='confirmed'?'Booking approved. The guest must pay to confirm the stay.':'Booking declined and tenant notified');await loadAgentBookings()}catch(error){showToast(error.message)}}
 async function openNotifications(){
   try{
     const result=await apiJson('/api/notifications');
@@ -1039,7 +1106,7 @@ async function openAgentSettings(){
   const canViewProfessionalWorkspace=isMain||result.currentUser.permissions.some(permission=>['profile.manage','listings.manage'].includes(permission));
   const professionalWorkspaceButton=canViewProfessionalWorkspace?'<button class="primary" id="agentProfessionalWorkspace">Professional dashboard &amp; analytics</button>':'';
   const settings=isMain
-    ? `<div class="settings-list">${professionalWorkspaceButton}<button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="agentProfileSetting">Edit public profile</button><button class="outline-btn" id="agentBookingsSetting">Booking requests</button><button class="primary" id="agentSubagentSetting">Add and manage sub-agents</button>${accountDeletionButton}</div><div class="subagent-list">${result.subagents.length?result.subagents.map(agent=>`<div class="subagent-row"><span><strong>${escapeHtml(agent.label)}</strong><small>${escapeHtml(`${agent.firstName} ${agent.lastName} · ${agent.email} · ${agent.status}`)}</small></span><button class="outline-btn" data-edit-subagent="${agent.id}">Access</button></div>`).join(''):'<p class="empty-copy">No sub-agents have been created yet.</p>'}</div>`
+    ? `<div class="settings-list">${professionalWorkspaceButton}<button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="agentProfileSetting">Edit public profile</button><button class="outline-btn" id="agentBookingsSetting">Booking requests</button><button class="outline-btn" id="agentPlanSetting">Professional plans &amp; subscriptions</button><button class="primary" id="agentSubagentSetting">Add and manage sub-agents</button>${accountDeletionButton}</div><div class="subagent-list">${result.subagents.length?result.subagents.map(agent=>`<div class="subagent-row"><span><strong>${escapeHtml(agent.label)}</strong><small>${escapeHtml(`${agent.firstName} ${agent.lastName} · ${agent.email} · ${agent.status}`)}</small></span><button class="outline-btn" data-edit-subagent="${agent.id}">Access</button></div>`).join(''):'<p class="empty-copy">No sub-agents have been created yet.</p>'}</div>`
     : `<div class="access-summary"><strong>${escapeHtml(result.currentUser.accountLabel||'Sub-agent')}</strong><small>Allowed actions: ${escapeHtml(result.currentUser.permissions.join(', ')||'None')}</small></div><div class="settings-list">${professionalWorkspaceButton}${accountDeletionButton}</div>`;
   openModal(`<p class="eyebrow">Agent settings</p><h2>${isMain?'Manage your agent account':'Your delegated access'}</h2><p>${isMain?'Control your profile, security, notifications, and remote sub-agent access.':'This account is labeled as a sub-agent. You can only use the permissions assigned by the main agent.'}</p>${settings}`);
   content.querySelector('#agentProfessionalWorkspace')?.addEventListener('click',()=>openProfessionalProfileTools().catch(error=>showToast(`Professional workspace could not be opened: ${error.message}`)));
@@ -1051,6 +1118,7 @@ async function openAgentSettings(){
     }catch(error){showToast(`Profile editor could not be loaded: ${error.message}`)}
   });
   content.querySelector('#agentBookingsSetting')?.addEventListener('click',loadAgentBookings);
+  content.querySelector('#agentPlanSetting')?.addEventListener('click',()=>openAgentPlans().catch(error=>showToast(`Professional plans could not be opened: ${error.message}`)));
   content.querySelector('#agentSubagentSetting')?.addEventListener('click',()=>openSubagentEditor(result));
   content.querySelectorAll('[data-edit-subagent]').forEach(button=>button.onclick=()=>openSubagentAccessEditor(result,Number(button.dataset.editSubagent)));
 }
@@ -2330,3 +2398,39 @@ startHosting=async()=>{
   return existingStartHosting();
 };
 document.querySelectorAll('.main-nav a[href="/index.html#explore"]').forEach(link=>{link.textContent='Listings';link.setAttribute('aria-label','Browse listings')});
+
+async function openTenantPlans(){
+  const [catalog,history]=await Promise.all([
+    apiJson('/api/account/monetization-plans'),
+    apiJson('/api/account/subscriptions')
+  ]);
+  const formatFeatures=features=>Object.entries(features||{}).map(([key,value])=>`${key.replaceAll('_',' ')}: ${value===true?'included':String(value)}`);
+  openModal(`<p class="eyebrow">Tenant membership</p><h2>Plans &amp; subscriptions</h2><p class="search-note">Plan renewal is manual. Makazi Go does not charge automatically.</p>${catalog.currentSubscription?`<section class="professional-workspace-section"><p class="eyebrow">Current plan</p><h3>${escapeHtml(catalog.currentSubscription.planName)}</h3><p>${escapeHtml(catalog.currentSubscription.status)} · ${escapeHtml(catalog.currentSubscription.currency)} ${escapeHtml(catalog.currentSubscription.amount)}</p><ul>${formatFeatures(catalog.currentSubscription.features).map(escapeHtml).map(text=>`<li>${text}</li>`).join('')}</ul></section>`:''}${!catalog.checkoutAvailable?'<p class="form-error">Selcom checkout is not configured. Freemium remains available; contact the platform administrator before purchasing.</p>':''}<section class="professional-workspace-section"><h3>Available plans</h3>${catalog.plans?.length?`<div class="professional-plan-grid">${catalog.plans.map(plan=>`<article class="professional-plan-card"><h4>${escapeHtml(plan.name)}</h4><p>${escapeHtml(plan.description)}</p><strong class="professional-plan-price">${escapeHtml(plan.currency)} ${escapeHtml(Number(plan.priceAmount).toLocaleString())}<small> / ${escapeHtml(String(plan.billingInterval).replaceAll('_',' '))}</small></strong><ul>${formatFeatures(plan.features).map(escapeHtml).map(text=>`<li>${text}</li>`).join('')}</ul>${Number(plan.priceAmount)>0&&catalog.checkoutAvailable?`<div class="booking-actions"><button class="primary" data-tenant-plan="${escapeHtml(plan.planKey)}" data-method="hosted">Pay with Selcom</button><button class="outline-btn" data-tenant-plan="${escapeHtml(plan.planKey)}" data-method="wallet_push">Mobile money</button></div>`:''}</article>`).join('')}</div>`:'<p class="professional-empty">No tenant plans are currently available.</p>'}</section><section class="professional-workspace-section"><h3>Subscription and payment history</h3>${history.subscriptions?.length?history.subscriptions.map(item=>`<div class="subagent-row"><span><strong>${escapeHtml(item.planName)}</strong><small>${escapeHtml(item.currency)} ${escapeHtml(item.amount)} · ${escapeHtml(item.billingInterval)} · ${escapeHtml(String(item.status).replaceAll('_',' '))}${item.expiresAt?` · expires ${escapeHtml(String(item.expiresAt).slice(0,10))}`:''}</small>${(item.payments||[]).map(payment=>`<small>Payment ${escapeHtml(payment.status)} · ${escapeHtml(payment.providerPaymentId||'')} · ${escapeHtml(payment.providerReference||'')}</small>`).join('')}</span>${item.pendingPaymentOrderId?`<span class="booking-actions">${item.pendingPaymentMethod==='hosted'&&item.pendingPaymentCheckoutUrl?`<button class="outline-btn" data-tenant-url="${escapeHtml(item.pendingPaymentCheckoutUrl)}">Continue checkout</button>`:''}<button class="outline-btn" data-tenant-check="${escapeHtml(item.pendingPaymentOrderId)}">Check payment</button></span>`:''}</div>`).join(''):'<p class="professional-empty">Your plan history will appear here.</p>'}</section>`);
+  content.querySelectorAll('[data-tenant-plan]').forEach(button=>button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      const checkout=await apiJson(`/api/account/monetization-plans/${encodeURIComponent(button.dataset.tenantPlan)}/checkout`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({method:button.dataset.method})});
+      if(checkout.method==='hosted'&&checkout.checkoutUrl){
+        const url=new URL(checkout.checkoutUrl);
+        if(url.protocol!=='https:')throw new Error('Selcom returned an unsafe checkout URL.');
+        location.assign(url.toString());
+        return;
+      }
+      showToast(checkout.message||'Approve the payment request on your phone');
+      await openTenantPlans();
+    }catch(error){showToast(error.message);button.disabled=false}
+  });
+  content.querySelectorAll('[data-tenant-url]').forEach(button=>button.onclick=()=>{
+    try{const url=new URL(button.dataset.tenantUrl);if(url.protocol!=='https:')throw new Error('Selcom returned an unsafe checkout URL.');location.assign(url.toString())}
+    catch(error){showToast(error.message)}
+  });
+  content.querySelectorAll('[data-tenant-check]').forEach(button=>button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const payment=await apiJson(`/api/payments/selcom/${encodeURIComponent(button.dataset.tenantCheck)}`);
+      showToast(payment.status==='succeeded'?'Tenant plan activated':payment.status==='failed'?'Payment was not completed':'Payment is still processing');
+      await openTenantPlans();
+    }catch(error){showToast(error.message);button.disabled=false}
+  });
+}

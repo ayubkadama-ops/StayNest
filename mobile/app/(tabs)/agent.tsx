@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -17,12 +18,18 @@ import { playHaptic } from '@/constants/haptics';
 import {
   decideAgentBooking,
   archiveAgentListing,
+  createAgentSubscriptionCheckout,
+  getAgentMonetizationPlans,
   getAgentBookings,
   getAgentListings,
   getAgentSummary,
+  getAgentSubscriptions,
+  getSelcomPaymentStatus,
   type AgentBooking,
   type AgentBookingDecision,
   type AgentListing,
+  type AgentMonetizationPlan,
+  type AgentSubscription,
   type AgentSummary,
 } from '@/constants/marketplaceApi';
 
@@ -31,22 +38,30 @@ export default function AgentWorkspaceScreen() {
   const [summary, setSummary] = useState<AgentSummary | null>(null);
   const [listings, setListings] = useState<AgentListing[]>([]);
   const [bookings, setBookings] = useState<AgentBooking[]>([]);
+  const [plans, setPlans] = useState<AgentMonetizationPlan[]>([]);
+  const [subscriptions, setSubscriptions] = useState<AgentSubscription[]>([]);
+  const [checkoutAvailable, setCheckoutAvailable] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [listingsLoading, setListingsLoading] = useState(true);
   const [bookingsLoading, setBookingsLoading] = useState(true);
+  const [plansLoading, setPlansLoading] = useState(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [listingsError, setListingsError] = useState<string | null>(null);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
+  const [plansError, setPlansError] = useState<string | null>(null);
+  const [planNotice, setPlanNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
   const [busyListingId, setBusyListingId] = useState<number | null>(null);
+  const [busyPlanKey, setBusyPlanKey] = useState<string | null>(null);
 
   const canUseWorkspace = user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role)) === true;
   const canManageListings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('listings.manage'));
   const canViewBookings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('bookings.view'));
   const canManageBookings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('bookings.manage'));
+  const canManageProfile = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('profile.manage'));
 
   useEffect(() => {
     if (sessionLoading) return;
@@ -54,6 +69,7 @@ export default function AgentWorkspaceScreen() {
       setSummaryLoading(false);
       setListingsLoading(false);
       setBookingsLoading(false);
+      setPlansLoading(false);
       setRefreshing(false);
       return;
     }
@@ -62,9 +78,11 @@ export default function AgentWorkspaceScreen() {
     setSummaryLoading(true);
     setListingsLoading(canManageListings);
     setBookingsLoading(canViewBookings);
+    setPlansLoading(canManageProfile);
     setSummaryError(null);
     setListingsError(null);
     setBookingsError(null);
+    setPlansError(null);
 
     const requests: Promise<void>[] = [
       getAgentSummary()
@@ -115,6 +133,29 @@ export default function AgentWorkspaceScreen() {
       setBookingsError('Your account does not have permission to view booking requests.');
     }
 
+    if (canManageProfile) {
+      requests.push(
+        Promise.all([getAgentMonetizationPlans(), getAgentSubscriptions()])
+          .then(([catalog, activeSubscriptions]) => {
+            if (active) {
+              setPlans(catalog.plans);
+              setCheckoutAvailable(catalog.checkoutAvailable);
+              setSubscriptions(activeSubscriptions);
+            }
+          })
+          .catch((requestError: unknown) => {
+            if (active) setPlansError(errorMessage(requestError, 'Professional plans could not be loaded.'));
+          })
+          .finally(() => {
+            if (active) setPlansLoading(false);
+          }),
+      );
+    } else {
+      setPlans([]);
+      setSubscriptions([]);
+      setPlansLoading(false);
+    }
+
     void Promise.all(requests).finally(() => {
       if (active) setRefreshing(false);
     });
@@ -122,7 +163,7 @@ export default function AgentWorkspaceScreen() {
     return () => {
       active = false;
     };
-  }, [canManageListings, canViewBookings, canUseWorkspace, refreshKey, sessionLoading]);
+  }, [canManageListings, canManageProfile, canViewBookings, canUseWorkspace, refreshKey, sessionLoading]);
 
   const refreshWorkspace = () => {
     if (!canUseWorkspace) return;
@@ -142,6 +183,43 @@ export default function AgentWorkspaceScreen() {
       setActionError(errorMessage(requestError, 'The booking decision could not be saved.'));
     } finally {
       setBusyBookingId(null);
+    }
+  };
+
+  const purchasePlan = async (planKey: string, method: 'hosted' | 'wallet_push') => {
+    setBusyPlanKey(planKey);
+    setPlanNotice(null);
+    setActionError(null);
+    try {
+      const checkout = await createAgentSubscriptionCheckout(planKey, method);
+      setPlanNotice(checkout.message || 'Plan payment is waiting for completion.');
+      setRefreshKey((key) => key + 1);
+      if (checkout.method === 'hosted' && checkout.checkoutUrl) {
+        await Linking.openURL(checkout.checkoutUrl);
+      }
+    } catch (requestError: unknown) {
+      setActionError(errorMessage(requestError, 'Professional plan checkout could not be started.'));
+    } finally {
+      setBusyPlanKey(null);
+    }
+  };
+
+  const checkSubscriptionPayment = async (subscription: AgentSubscription) => {
+    if (!subscription.pendingPaymentOrderId) return;
+    setBusyPlanKey(subscription.planKey);
+    setActionError(null);
+    try {
+      const payment = await getSelcomPaymentStatus(subscription.pendingPaymentOrderId);
+      setPlanNotice(payment.status === 'succeeded'
+        ? `${subscription.planName} is active.`
+        : payment.status === 'failed'
+          ? `${subscription.planName} payment was not completed. You can try checkout again.`
+          : `${subscription.planName} payment is still processing.`);
+      setRefreshKey((key) => key + 1);
+    } catch (requestError: unknown) {
+      setActionError(errorMessage(requestError, 'Plan payment status could not be checked.'));
+    } finally {
+      setBusyPlanKey(null);
     }
   };
 
@@ -295,6 +373,99 @@ export default function AgentWorkspaceScreen() {
               />
             </View>
             {summaryError ? <ErrorCard message={summaryError} onRetry={refreshWorkspace} /> : null}
+
+            {canManageProfile ? (
+              <View style={styles.section}>
+                <View style={styles.sectionHeading}>
+                  <View>
+                    <Text style={styles.eyebrow}>Professional services</Text>
+                    <Text accessibilityRole="header" style={styles.sectionTitle}>Plans & subscriptions</Text>
+                  </View>
+                </View>
+                {planNotice ? <Notice message={planNotice} /> : null}
+                {plansError ? <ErrorCard message={plansError} onRetry={refreshWorkspace} /> : null}
+                {plansLoading ? (
+                  <LoadingState message="Loading professional plans…" />
+                ) : (
+                  <>
+                    {subscriptions.map((subscription) => (
+                      <View key={subscription.id} style={styles.planCard}>
+                        <Text style={styles.itemTitle}>{subscription.planName}</Text>
+                        <Text style={styles.itemMeta}>
+                          {subscription.currency} {subscription.amount.toLocaleString()} · {subscription.billingInterval} · {subscription.status.replace(/_/g, ' ')}
+                        </Text>
+                        {subscription.expiresAt ? (
+                          <Text style={styles.itemMeta}>Renews manually before {subscription.expiresAt.slice(0, 10)}. No automatic charge is enabled.</Text>
+                        ) : subscription.status === 'active' ? (
+                          <Text style={styles.itemMeta}>This plan has no automatic renewal.</Text>
+                        ) : null}
+                        {subscription.pendingPaymentOrderId ? (
+                          <>
+                            {subscription.pendingPaymentMethod === 'hosted' && subscription.pendingPaymentCheckoutUrl ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                disabled={busyPlanKey === subscription.planKey}
+                                onPress={() => void Linking.openURL(subscription.pendingPaymentCheckoutUrl!)}
+                                style={[styles.secondaryButton, busyPlanKey === subscription.planKey && styles.disabled]}>
+                                <Text style={styles.secondaryButtonText}>Continue to Selcom</Text>
+                              </Pressable>
+                            ) : null}
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={busyPlanKey === subscription.planKey}
+                              onPress={() => void checkSubscriptionPayment(subscription)}
+                              style={[styles.secondaryButton, busyPlanKey === subscription.planKey && styles.disabled]}>
+                              <Text style={styles.secondaryButtonText}>Check plan payment</Text>
+                            </Pressable>
+                          </>
+                        ) : null}
+                      </View>
+                    ))}
+                    {!checkoutAvailable ? (
+                      <Notice message="Selcom checkout is not configured yet. Plans can be prepared by an administrator; purchases will appear here after merchant credentials are installed." />
+                    ) : plans.length === 0 ? (
+                      <View style={styles.emptyCard}>
+                        <Text style={styles.bodyText}>No plans are currently available for your professional account.</Text>
+                      </View>
+                    ) : plans.map((plan) => (
+                      <View key={plan.planKey} style={styles.planCard}>
+                        <Text style={styles.itemTitle}>{plan.name}</Text>
+                        <Text style={styles.itemMeta}>{plan.description}</Text>
+                        <Text style={styles.planPrice}>
+                          {plan.currency} {plan.priceAmount.toLocaleString()} / {plan.billingInterval.replace('_', ' ')}
+                        </Text>
+                        {plan.priceAmount === 0 ? (
+                          <Text style={styles.itemMeta}>
+                            {subscriptions.some((subscription) => subscription.planKey === plan.planKey && subscription.status === 'active')
+                              ? 'Included in your current Freemium plan'
+                              : 'Free plan · activated automatically'}
+                          </Text>
+                        ) : (
+                        <View style={styles.planActions}>
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={busyPlanKey !== null}
+                            onPress={() => void purchasePlan(plan.planKey, 'hosted')}
+                            style={[styles.primaryButton, busyPlanKey !== null && styles.disabled]}>
+                            {busyPlanKey === plan.planKey
+                              ? <ActivityIndicator color="#fff" />
+                              : <Text style={styles.primaryButtonText}>Pay with Selcom</Text>}
+                          </Pressable>
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={busyPlanKey !== null}
+                            onPress={() => void purchasePlan(plan.planKey, 'wallet_push')}
+                            style={[styles.secondaryButton, busyPlanKey !== null && styles.disabled]}>
+                            <Text style={styles.secondaryButtonText}>Mobile money</Text>
+                          </Pressable>
+                        </View>
+                        )}
+                      </View>
+                    ))}
+                  </>
+                )}
+              </View>
+            ) : null}
 
             <View style={styles.section}>
               <View style={styles.sectionHeading}>
@@ -826,6 +997,41 @@ const styles = StyleSheet.create({
     color: '#61736c',
     fontSize: 13,
     lineHeight: 20,
+  },
+  planCard: {
+    marginBottom: 11,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: '#dce6e0',
+    borderRadius: 5,
+    backgroundColor: '#ffffff',
+  },
+  planPrice: {
+    marginTop: 9,
+    color: '#087f5b',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  planActions: {
+    gap: 8,
+  },
+  secondaryButton: {
+    minHeight: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 9,
+    borderWidth: 1,
+    borderColor: '#b7cec2',
+    borderRadius: 4,
+    backgroundColor: '#f4faf6',
+  },
+  secondaryButtonText: {
+    color: '#176b48',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  disabled: {
+    opacity: 0.55,
   },
   primaryButton: {
     minHeight: 42,

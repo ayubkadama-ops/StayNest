@@ -481,11 +481,36 @@ CREATE TABLE booking_date_locks (
   INDEX idx_locks_expiry (expires_at)
 ) ENGINE=InnoDB;
 
+CREATE TABLE professional_subscriptions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  audience ENUM('tenants','agents','agencies','developers','owners') NOT NULL,
+  plan_key VARCHAR(60) NOT NULL,
+  plan_name VARCHAR(100) NOT NULL,
+  amount DECIMAL(12,2) NOT NULL,
+  currency CHAR(3) NOT NULL DEFAULT 'TZS',
+  billing_interval ENUM('monthly','yearly','one_time') NOT NULL,
+  features_snapshot_json JSON NOT NULL,
+  status ENUM('pending_payment','active','expired','cancelled','failed') NOT NULL DEFAULT 'pending_payment',
+  starts_at DATETIME NULL,
+  expires_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_professional_subscription_user FOREIGN KEY (user_id) REFERENCES users(id),
+  INDEX idx_professional_subscription_user (user_id, status, expires_at),
+  INDEX idx_professional_subscription_audience (user_id, audience, status, expires_at)
+) ENGINE=InnoDB;
+
 CREATE TABLE payments (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  booking_id BIGINT UNSIGNED NOT NULL,
+  booking_id BIGINT UNSIGNED NULL,
+  purpose ENUM('booking','subscription') NOT NULL DEFAULT 'booking',
+  subscription_id BIGINT UNSIGNED NULL,
   provider VARCHAR(40) NOT NULL,
+  payment_method ENUM('hosted','wallet_push') NULL,
   provider_payment_id VARCHAR(190) NOT NULL,
+  provider_reference VARCHAR(190) NULL,
+  checkout_url TEXT NULL,
   provider_customer_id VARCHAR(190) NULL,
   amount DECIMAL(12,2) NOT NULL,
   currency CHAR(3) NOT NULL,
@@ -494,8 +519,11 @@ CREATE TABLE payments (
   raw_event_id VARCHAR(190) NULL UNIQUE,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_payment_booking FOREIGN KEY (booking_id) REFERENCES bookings(id),
+  CONSTRAINT fk_payment_subscription FOREIGN KEY (subscription_id) REFERENCES professional_subscriptions(id),
   UNIQUE KEY uq_provider_payment (provider, provider_payment_id),
-  INDEX idx_payments_status (status, created_at)
+  INDEX idx_payments_status (status, created_at),
+  INDEX idx_payment_booking_status (booking_id, status, created_at),
+  INDEX idx_payment_subscription (subscription_id, status)
 ) ENGINE=InnoDB;
 
 CREATE TABLE refunds (
@@ -530,7 +558,7 @@ CREATE TABLE monetization_plans (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   plan_key VARCHAR(60) NOT NULL,
   name VARCHAR(100) NOT NULL,
-  audience ENUM('agents','agencies','developers','owners') NOT NULL,
+  audience ENUM('tenants','agents','agencies','developers','owners') NOT NULL,
   description VARCHAR(1000) NOT NULL,
   price_amount DECIMAL(12,2) NOT NULL,
   currency CHAR(3) NOT NULL DEFAULT 'TZS',

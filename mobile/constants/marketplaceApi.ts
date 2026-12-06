@@ -352,6 +352,14 @@ export type BookingRequestReceipt = {
   bookingKind: 'stay' | 'viewing' | 'venue' | 'rental';
 };
 
+export type SelcomCheckout = {
+  orderId: string;
+  status: string;
+  method: 'hosted' | 'wallet_push';
+  checkoutUrl: string | null;
+  message: string | null;
+};
+
 export type AccountBooking = {
   id: number;
   bookingCode: string;
@@ -369,6 +377,9 @@ export type AccountBooking = {
   currency: string;
   status: string;
   paymentStatus: string;
+  pendingPaymentOrderId: string | null;
+  pendingPaymentMethod: 'hosted' | 'wallet_push' | null;
+  pendingPaymentCheckoutUrl: string | null;
   createdAt: string | null;
   listingId: number;
   title: string;
@@ -504,6 +515,32 @@ export type AgentSummary = {
   assignedListings: number;
   pendingBookings: number;
   verificationStatus: number;
+};
+
+export type AgentMonetizationPlan = {
+  planKey: string;
+  name: string;
+  audience: string;
+  description: string;
+  priceAmount: number;
+  currency: string;
+  billingInterval: 'monthly' | 'yearly' | 'one_time';
+  features: unknown;
+};
+
+export type AgentSubscription = {
+  id: number;
+  planKey: string;
+  planName: string;
+  amount: number;
+  currency: string;
+  billingInterval: 'monthly' | 'yearly' | 'one_time';
+  status: string;
+  startsAt: string | null;
+  expiresAt: string | null;
+  pendingPaymentOrderId: string | null;
+  pendingPaymentMethod: 'hosted' | 'wallet_push' | null;
+  pendingPaymentCheckoutUrl: string | null;
 };
 
 export type AgentListing = {
@@ -1017,7 +1054,7 @@ export type AdminMonetizationPlan = {
   id: number;
   key: string;
   name: string;
-  audience: 'agents' | 'agencies' | 'developers' | 'owners';
+  audience: 'tenants' | 'agents' | 'agencies' | 'developers' | 'owners';
   description: string;
   priceAmount: string;
   currency: string;
@@ -1025,6 +1062,39 @@ export type AdminMonetizationPlan = {
   features: Record<string, unknown>;
   enabled: boolean;
   updatedAt: string | null;
+};
+
+export type AdminSubscription = {
+  id: number;
+  userId: number;
+  email: string;
+  firstName: string | null;
+  lastName: string | null;
+  audience: 'tenants' | 'agents' | 'agencies' | 'developers' | 'owners';
+  planKey: string;
+  planName: string;
+  amount: number;
+  currency: string;
+  features: Record<string, unknown>;
+  billingInterval: 'monthly' | 'yearly' | 'one_time';
+  status: string;
+  startsAt: string | null;
+  expiresAt: string | null;
+  paymentCount: number;
+};
+
+export type AdminSubscriptionPayment = {
+  id: number;
+  provider: string;
+  method: string | null;
+  orderId: string;
+  reference: string | null;
+  amount: number;
+  currency: string;
+  status: string;
+  checkoutUrl: string | null;
+  createdAt: string | null;
+  paidAt: string | null;
 };
 
 export type LoginResult =
@@ -2522,6 +2592,166 @@ export async function getAgentSummary(): Promise<AgentSummary> {
   };
 }
 
+export async function getAgentMonetizationPlans(): Promise<{
+  plans: AgentMonetizationPlan[];
+  checkoutAvailable: boolean;
+}> {
+  const payload = await getJson('/api/agent/monetization-plans');
+  if (!isRecord(payload) || !Array.isArray(payload.plans) || typeof payload.checkoutAvailable !== 'boolean') {
+    throw new Error('The server returned an invalid professional plans response.');
+  }
+  const plans = payload.plans.map((value): AgentMonetizationPlan => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid professional plan.');
+    const planKey = nullableString(value.planKey, 'plan key');
+    const name = nullableString(value.name, 'plan name');
+    const audience = nullableString(value.audience, 'plan audience');
+    const description = nullableString(value.description, 'plan description');
+    const priceAmount = nullableNumber(value.priceAmount, 'plan price');
+    const currency = nullableString(value.currency, 'plan currency');
+    const billingInterval = value.billingInterval;
+    if (!planKey || !name || !audience || !description || priceAmount === null || !currency
+      || (billingInterval !== 'monthly' && billingInterval !== 'yearly' && billingInterval !== 'one_time')) {
+      throw new Error('The server returned incomplete professional plan details.');
+    }
+    return {
+      planKey,
+      name,
+      audience,
+      description,
+      priceAmount,
+      currency,
+      billingInterval,
+      features: value.features ?? null,
+    };
+  });
+  return { plans, checkoutAvailable: payload.checkoutAvailable };
+}
+
+export async function getAgentSubscriptions(): Promise<AgentSubscription[]> {
+  const payload = await getJson('/api/agent/subscriptions');
+  if (!isRecord(payload) || !Array.isArray(payload.subscriptions)) {
+    throw new Error('The server returned an invalid professional subscriptions response.');
+  }
+  return payload.subscriptions.map((value): AgentSubscription => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid professional subscription.');
+    const billingInterval = value.billingInterval;
+    const pendingPaymentMethod = nullableString(value.pendingPaymentMethod, 'pending payment method');
+    const planKey = nullableString(value.planKey, 'subscription plan key');
+    const planName = nullableString(value.planName, 'subscription plan name');
+    const currency = nullableString(value.currency, 'subscription currency');
+    const status = nullableString(value.status, 'subscription status');
+    const amount = nullableNumber(value.amount, 'subscription amount');
+    if (!planKey || !planName || !currency || !status || amount === null
+      || (billingInterval !== 'monthly' && billingInterval !== 'yearly' && billingInterval !== 'one_time')
+      || (pendingPaymentMethod !== null && pendingPaymentMethod !== 'hosted' && pendingPaymentMethod !== 'wallet_push')) {
+      throw new Error('The server returned incomplete professional subscription details.');
+    }
+    return {
+      id: requiredId(value.id),
+      planKey,
+      planName,
+      amount,
+      currency,
+      billingInterval,
+      status,
+      startsAt: nullableString(value.startsAt, 'subscription start date'),
+      expiresAt: nullableString(value.expiresAt, 'subscription expiry date'),
+      pendingPaymentOrderId: nullableString(value.pendingPaymentOrderId, 'pending payment order id'),
+      pendingPaymentMethod,
+      pendingPaymentCheckoutUrl: nullableString(value.pendingPaymentCheckoutUrl, 'pending payment checkout URL'),
+    };
+  });
+}
+
+export async function createAgentSubscriptionCheckout(
+  planKey: string,
+  method: 'hosted' | 'wallet_push',
+): Promise<SelcomCheckout> {
+  if (!/^[A-Za-z0-9._-]{1,60}$/.test(planKey)) throw new Error('Choose a valid professional plan.');
+  return parseSelcomCheckout(await postJson(
+    `/api/agent/monetization-plans/${encodeURIComponent(planKey)}/checkout`,
+    { method },
+    true,
+  ));
+}
+
+export async function getTenantMonetizationPlans(): Promise<{
+  plans: AgentMonetizationPlan[];
+  checkoutAvailable: boolean;
+}> {
+  const payload = await getJson('/api/account/monetization-plans');
+  if (!isRecord(payload) || !Array.isArray(payload.plans) || typeof payload.checkoutAvailable !== 'boolean') {
+    throw new Error('The server returned an invalid tenant plans response.');
+  }
+  const plans = payload.plans.map((value): AgentMonetizationPlan => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid tenant plan.');
+    const planKey = nullableString(value.planKey, 'plan key');
+    const name = nullableString(value.name, 'plan name');
+    const description = nullableString(value.description, 'plan description');
+    const priceAmount = nullableNumber(value.priceAmount, 'plan price');
+    const currency = nullableString(value.currency, 'plan currency');
+    const billingInterval = value.billingInterval;
+    if (!planKey || !name || !description || priceAmount === null || !currency
+      || (billingInterval !== 'monthly' && billingInterval !== 'yearly' && billingInterval !== 'one_time')) {
+      throw new Error('The server returned incomplete tenant plan details.');
+    }
+    return {
+      planKey,
+      name,
+      audience: 'tenants',
+      description,
+      priceAmount,
+      currency,
+      billingInterval,
+      features: value.features ?? {},
+    };
+  });
+  return { plans, checkoutAvailable: payload.checkoutAvailable };
+}
+
+export async function getTenantSubscriptions(): Promise<AgentSubscription[]> {
+  const payload = await getJson('/api/account/subscriptions');
+  if (!isRecord(payload) || !Array.isArray(payload.subscriptions)) {
+    throw new Error('The server returned an invalid tenant subscriptions response.');
+  }
+  return payload.subscriptions.map((value): AgentSubscription => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid tenant subscription.');
+    const billingInterval = value.billingInterval;
+    const pendingPaymentMethod = nullableString(value.pendingPaymentMethod, 'pending payment method');
+    const amount = nullableNumber(value.amount, 'subscription amount');
+    if (amount === null || (billingInterval !== 'monthly' && billingInterval !== 'yearly' && billingInterval !== 'one_time')
+      || (pendingPaymentMethod !== null && pendingPaymentMethod !== 'hosted' && pendingPaymentMethod !== 'wallet_push')) {
+      throw new Error('The server returned incomplete tenant subscription details.');
+    }
+    return {
+      id: requiredId(value.id),
+      planKey: nullableString(value.planKey, 'subscription plan key') || '',
+      planName: nullableString(value.planName, 'subscription plan name') || '',
+      amount,
+      currency: nullableString(value.currency, 'subscription currency') || 'TZS',
+      billingInterval,
+      status: nullableString(value.status, 'subscription status') || 'unknown',
+      startsAt: nullableString(value.startsAt, 'subscription start date'),
+      expiresAt: nullableString(value.expiresAt, 'subscription expiry date'),
+      pendingPaymentOrderId: nullableString(value.pendingPaymentOrderId, 'pending payment order ID'),
+      pendingPaymentMethod,
+      pendingPaymentCheckoutUrl: nullableString(value.pendingPaymentCheckoutUrl, 'pending payment checkout URL'),
+    };
+  });
+}
+
+export async function createTenantSubscriptionCheckout(
+  planKey: string,
+  method: 'hosted' | 'wallet_push',
+): Promise<SelcomCheckout> {
+  if (!/^[A-Za-z0-9._-]{1,60}$/.test(planKey)) throw new Error('Choose a valid tenant plan.');
+  return parseSelcomCheckout(await postJson(
+    `/api/account/monetization-plans/${encodeURIComponent(planKey)}/checkout`,
+    { method },
+    true,
+  ));
+}
+
 export async function getAgentListings(): Promise<AgentListing[]> {
   const payload = await getJson('/api/host/listings');
   if (!isRecord(payload) || !Array.isArray(payload.listings)) {
@@ -3819,7 +4049,7 @@ export async function getAdminMonetizationPlans(): Promise<AdminMonetizationPlan
     if (!isRecord(value)) throw new Error('The server returned an invalid monetization plan.');
     const audience = nullableString(value.audience, 'plan audience');
     const billingInterval = nullableString(value.billing_interval, 'plan billing interval');
-    if (audience !== 'agents' && audience !== 'agencies' && audience !== 'developers' && audience !== 'owners') {
+    if (audience !== 'tenants' && audience !== 'agents' && audience !== 'agencies' && audience !== 'developers' && audience !== 'owners') {
       throw new Error('The server returned an unsupported monetization plan audience.');
     }
     if (billingInterval !== 'monthly' && billingInterval !== 'yearly' && billingInterval !== 'one_time') {
@@ -3850,6 +4080,81 @@ export async function getAdminMonetizationPlans(): Promise<AdminMonetizationPlan
       updatedAt: nullableString(value.updated_at, 'plan update time'),
     };
   });
+}
+
+export async function getAdminSubscriptions(): Promise<AdminSubscription[]> {
+  const payload = await getJson('/api/admin/subscriptions');
+  if (!isRecord(payload) || !Array.isArray(payload.subscriptions)) {
+    throw new Error('The server returned an invalid subscription list.');
+  }
+  return payload.subscriptions.map((value): AdminSubscription => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid subscription.');
+    const audience = nullableString(value.audience, 'subscription audience');
+    const billingInterval = value.billingInterval;
+    const amount = nullableNumber(value.amount, 'subscription amount');
+    const paymentCount = nullableNumber(value.paymentCount, 'subscription payment count');
+    let features: unknown = value.features;
+    if (typeof features === 'string') {
+      try { features = JSON.parse(features); } catch { throw new Error('The server returned invalid subscription feature history.'); }
+    }
+    if (!audience || !['tenants', 'agents', 'agencies', 'developers', 'owners'].includes(audience)
+      || (billingInterval !== 'monthly' && billingInterval !== 'yearly' && billingInterval !== 'one_time')
+      || amount === null || paymentCount === null || !isRecord(features)) {
+      throw new Error('The server returned incomplete subscription details.');
+    }
+    return {
+      id: requiredId(value.id),
+      userId: requiredId(value.userId),
+      email: nullableString(value.email, 'subscriber email') || '',
+      firstName: nullableString(value.firstName, 'subscriber first name'),
+      lastName: nullableString(value.lastName, 'subscriber last name'),
+      audience: audience as AdminSubscription['audience'],
+      planKey: nullableString(value.planKey, 'subscription plan key') || '',
+      planName: nullableString(value.planName, 'subscription plan name') || '',
+      amount,
+      currency: nullableString(value.currency, 'subscription currency') || 'TZS',
+      features,
+      billingInterval,
+      status: nullableString(value.status, 'subscription status') || 'unknown',
+      startsAt: nullableString(value.startsAt, 'subscription start date'),
+      expiresAt: nullableString(value.expiresAt, 'subscription expiry date'),
+      paymentCount,
+    };
+  });
+}
+
+export async function getAdminSubscriptionPayments(id: number): Promise<AdminSubscriptionPayment[]> {
+  if (!Number.isInteger(id) || id < 1) throw new Error('Choose a valid subscription.');
+  const payload = await getJson(`/api/admin/subscriptions/${id}`);
+  if (!isRecord(payload) || !Array.isArray(payload.payments)) {
+    throw new Error('The server returned an invalid subscription history.');
+  }
+  return payload.payments.map((value): AdminSubscriptionPayment => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid subscription payment.');
+    const amount = nullableNumber(value.amount, 'payment amount');
+    if (amount === null) throw new Error('The server returned incomplete payment history.');
+    return {
+      id: requiredId(value.id),
+      provider: nullableString(value.provider, 'payment provider') || '',
+      method: nullableString(value.method, 'payment method'),
+      orderId: nullableString(value.orderId, 'payment order ID') || '',
+      reference: nullableString(value.reference, 'payment reference'),
+      amount,
+      currency: nullableString(value.currency, 'payment currency') || 'TZS',
+      status: nullableString(value.status, 'payment status') || 'unknown',
+      checkoutUrl: nullableString(value.checkoutUrl, 'payment checkout URL'),
+      createdAt: nullableString(value.createdAt, 'payment creation time'),
+      paidAt: nullableString(value.paidAt, 'payment paid time'),
+    };
+  });
+}
+
+export async function updateAdminSubscriptionStatus(
+  id: number,
+  status: 'active' | 'cancelled' | 'expired',
+): Promise<void> {
+  if (!Number.isInteger(id) || id < 1) throw new Error('Choose a valid subscription.');
+  await postJson(`/api/admin/subscriptions/${id}/status`, { status }, true);
 }
 
 export async function saveAdminMonetizationPlan(input: {
@@ -4300,6 +4605,57 @@ export async function createBookingRequest(input: BookingRequestInput): Promise<
   return { bookingId, bookingCode, amount, bookingKind: input.bookingKind };
 }
 
+function parseSelcomCheckout(value: unknown): SelcomCheckout {
+  if (!isRecord(value)) throw new Error('The server returned an invalid Selcom payment response.');
+  const orderId = nullableString(value.orderId, 'Selcom order id');
+  const status = nullableString(value.status, 'Selcom payment status');
+  const method = value.method;
+  if (!orderId || !status || (method !== 'hosted' && method !== 'wallet_push')) {
+    throw new Error('The server returned incomplete Selcom payment details.');
+  }
+  const checkoutUrl = nullableString(value.checkoutUrl, 'Selcom checkout URL');
+  if (checkoutUrl && !/^https:\/\//i.test(checkoutUrl)) {
+    throw new Error('The server returned an unsafe Selcom checkout URL.');
+  }
+  return {
+    orderId,
+    status,
+    method,
+    checkoutUrl,
+    message: nullableString(value.message, 'Selcom payment message'),
+  };
+}
+
+export async function createBookingPayment(
+  bookingId: number,
+  method: 'hosted' | 'wallet_push',
+): Promise<SelcomCheckout> {
+  if (!Number.isInteger(bookingId) || bookingId < 1) throw new Error('Choose a valid booking.');
+  return parseSelcomCheckout(await postJson(
+    `/api/bookings/${bookingId}/payments`,
+    { method },
+    true,
+  ));
+}
+
+export async function getSelcomPaymentStatus(orderId: string): Promise<{
+  status: string;
+  bookingStatus: string | null;
+  paymentStatus: string;
+}> {
+  if (!/^[A-Za-z0-9._:-]{1,190}$/.test(orderId)) throw new Error('Choose a valid payment order.');
+  const payload = await getJson(`/api/payments/selcom/${encodeURIComponent(orderId)}`);
+  if (!isRecord(payload)) throw new Error('The server returned an invalid Selcom payment status.');
+  const status = nullableString(payload.status, 'Selcom payment status');
+  const paymentStatus = nullableString(payload.paymentStatus, 'booking payment status');
+  if (!status || !paymentStatus) throw new Error('The server returned incomplete Selcom payment status.');
+  return {
+    status,
+    bookingStatus: nullableString(payload.bookingStatus, 'booking status'),
+    paymentStatus,
+  };
+}
+
 export async function getAccountBookings(): Promise<AccountBooking[]> {
   const payload = await getJson('/api/account/bookings');
   if (!isRecord(payload) || !Array.isArray(payload.bookings)) {
@@ -4322,6 +4678,12 @@ export async function getAccountBookings(): Promise<AccountBooking[]> {
     if (rentalPeriodValue !== null && rentalPeriodValue !== 'monthly' && rentalPeriodValue !== 'yearly') {
       throw new Error('The server returned an invalid rental period.');
     }
+    const pendingPaymentMethodValue = nullableString(value.pending_payment_method, 'pending payment method');
+    if (pendingPaymentMethodValue !== null
+      && pendingPaymentMethodValue !== 'hosted'
+      && pendingPaymentMethodValue !== 'wallet_push') {
+      throw new Error('The server returned an invalid pending payment method.');
+    }
     return {
       id: requiredId(value.id),
       bookingCode,
@@ -4339,6 +4701,9 @@ export async function getAccountBookings(): Promise<AccountBooking[]> {
       currency,
       status,
       paymentStatus,
+      pendingPaymentOrderId: nullableString(value.pending_payment_order_id, 'pending payment order id'),
+      pendingPaymentMethod: pendingPaymentMethodValue,
+      pendingPaymentCheckoutUrl: nullableString(value.pending_payment_checkout_url, 'pending payment checkout URL'),
       createdAt: nullableString(value.created_at, 'booking creation date'),
       listingId: requiredId(value.listing_id),
       title,

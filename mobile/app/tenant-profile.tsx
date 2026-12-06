@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
-import { Link, Stack, useFocusEffect } from 'expo-router';
+import { Href, Link, Stack, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -279,6 +279,11 @@ export default function TenantProfileScreen() {
                 <Link href="/bookings" asChild>
                   <Pressable accessibilityRole="button" style={styles.secondaryButton}>
                     <Text style={styles.secondaryButtonText}>My bookings</Text>
+                  </Pressable>
+                </Link>
+                <Link href={'/tenant-subscriptions' as Href} asChild>
+                  <Pressable accessibilityRole="button" style={styles.secondaryButton}>
+                    <Text style={styles.secondaryButtonText}>Plans & subscriptions</Text>
                   </Pressable>
                 </Link>
               </View>

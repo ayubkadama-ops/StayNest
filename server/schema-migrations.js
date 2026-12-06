@@ -40,7 +40,9 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'reputation-reviews-migration.sql',
   'long-term-rental-migration.sql',
   'push-notification-devices-migration.sql',
-  'owner-workspace-migration.sql'
+  'owner-workspace-migration.sql',
+  'selcom-payments-migration.sql',
+  'subscription-audiences-migration.sql'
 ]);
 
 async function columnExists(pool, tableName, columnName) {
@@ -57,6 +59,15 @@ async function indexExists(pool, tableName, indexName) {
     `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
      WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?`,
     [tableName, indexName]
+  );
+  return rows.length > 0;
+}
+
+async function constraintExists(pool, tableName, constraintName) {
+  const [rows] = await pool.query(
+    `SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+     WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND CONSTRAINT_NAME=?`,
+    [tableName, constraintName]
   );
   return rows.length > 0;
 }
@@ -173,6 +184,12 @@ async function applyLegacyStatement(pool, statement) {
       const tableName = match?.[1] || match?.[2];
       const [, indexName] = statement.match(/(?:CREATE\s+(?:UNIQUE\s+)?INDEX|ADD\s+(?:UNIQUE\s+)?(?:INDEX|KEY))\s+`?(\w+)`?/i) || [];
       if (!tableName || !indexName || !(await indexExists(pool, tableName, indexName))) throw error;
+      return;
+    }
+    if (error.code === 'ER_FK_DUP_NAME') {
+      const [, tableName] = statement.match(/^ALTER TABLE (\w+)/i) || [];
+      const [, constraintName] = statement.match(/\bADD CONSTRAINT\s+`?(\w+)`?/i) || [];
+      if (!tableName || !constraintName || !(await constraintExists(pool, tableName, constraintName))) throw error;
       return;
     }
     if (error.code === 'ER_TABLE_EXISTS_ERROR') {

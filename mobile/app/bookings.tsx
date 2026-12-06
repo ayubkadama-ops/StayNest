@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,8 +16,10 @@ import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import {
   cancelAccountBooking,
+  createBookingPayment,
   getAccountBookings,
   getBookingDetails,
+  getSelcomPaymentStatus,
   rescheduleAccountBooking,
   type AccountBooking,
   type BookingDetail,
@@ -60,6 +63,8 @@ export default function BookingsScreen() {
   const [checkOut, setCheckOut] = useState('');
   const [confirmationId, setConfirmationId] = useState<number | null>(null);
   const [workingId, setWorkingId] = useState<number | null>(null);
+  const [paymentWorkingId, setPaymentWorkingId] = useState<number | null>(null);
+  const [paymentNotice, setPaymentNotice] = useState<{ bookingId: number; message: string } | null>(null);
   const detailRequestId = useRef(0);
   const autoOpenedBookingId = useRef<number | null>(null);
 
@@ -169,10 +174,56 @@ export default function BookingsScreen() {
     }
   };
 
+  const startPayment = async (bookingId: number, method: 'hosted' | 'wallet_push') => {
+    setPaymentWorkingId(bookingId);
+    setError(null);
+    setPaymentNotice(null);
+    try {
+      const payment = await createBookingPayment(bookingId, method);
+      setPaymentNotice({
+        bookingId,
+        message: payment.message || (payment.status === 'pending'
+          ? 'Payment is waiting for completion.'
+          : `Payment status: ${displayStatus(payment.status)}.`),
+      });
+      await loadBookings(true);
+      if (payment.method === 'hosted' && payment.checkoutUrl) {
+        await Linking.openURL(payment.checkoutUrl);
+      }
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'Selcom checkout could not be started.');
+    } finally {
+      setPaymentWorkingId(null);
+    }
+  };
+
+  const checkPayment = async (bookingId: number, orderId: string) => {
+    setPaymentWorkingId(bookingId);
+    setError(null);
+    try {
+      const payment = await getSelcomPaymentStatus(orderId);
+      setPaymentNotice({
+        bookingId,
+        message: payment.status === 'succeeded'
+          ? 'Payment complete. Your booking is confirmed.'
+          : payment.status === 'failed'
+            ? 'Payment was not completed. You can try another method.'
+            : 'Payment is still processing. Approve the request or check again shortly.',
+      });
+      await loadBookings(true);
+      if (selectedBookingId === bookingId) setBookingDetail(await getBookingDetails(bookingId));
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'Payment status could not be checked.');
+    } finally {
+      setPaymentWorkingId(null);
+    }
+  };
+
   const canManageBooking = (booking: AccountBooking) =>
     (booking.bookingKind === 'stay' || booking.bookingKind === 'venue' || booking.bookingKind === 'rental')
-      && booking.paymentStatus === 'unpaid'
-      && ['pending', 'confirmed'].includes(booking.status);
+      && (booking.paymentStatus === 'unpaid' || booking.paymentStatus === 'failed')
+      && !booking.pendingPaymentOrderId
+      && ['pending', 'payment_pending', 'confirmed'].includes(booking.status);
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -283,6 +334,60 @@ export default function BookingsScreen() {
                           A payment is attached to this booking. Contact support for cancellation, refunds, or date changes.
                         </Text>
                       ) : null}
+                      {booking.status === 'payment_pending'
+                        && (booking.bookingKind === 'stay' || booking.bookingKind === 'venue')
+                        && booking.paymentStatus !== 'paid' ? (
+                          <View style={styles.paymentPanel}>
+                            <Text style={styles.label}>Approved — payment required</Text>
+                            <Text style={styles.meta}>
+                              Pay the full TZS amount to confirm this {booking.bookingKind === 'venue' ? 'venue booking' : 'stay'}.
+                            </Text>
+                            {paymentNotice?.bookingId === booking.id ? (
+                              <Text accessibilityRole="status" style={styles.paymentNotice}>{paymentNotice.message}</Text>
+                            ) : null}
+                            {booking.pendingPaymentOrderId ? (
+                              <>
+                                {booking.pendingPaymentMethod === 'hosted' && booking.pendingPaymentCheckoutUrl ? (
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    disabled={paymentWorkingId === booking.id}
+                                    onPress={() => void Linking.openURL(booking.pendingPaymentCheckoutUrl!)}
+                                    style={[styles.primaryButton, paymentWorkingId === booking.id && styles.disabled]}>
+                                    <Text style={styles.primaryText}>Continue to Selcom checkout</Text>
+                                  </Pressable>
+                                ) : null}
+                                <Pressable
+                                  accessibilityRole="button"
+                                  disabled={paymentWorkingId === booking.id}
+                                  onPress={() => void checkPayment(booking.id, booking.pendingPaymentOrderId!)}
+                                  style={[styles.secondaryButton, paymentWorkingId === booking.id && styles.disabled]}>
+                                  {paymentWorkingId === booking.id
+                                    ? <ActivityIndicator color="#087f5b" />
+                                    : <Text style={styles.secondaryText}>Check payment status</Text>}
+                                </Pressable>
+                              </>
+                            ) : (
+                              <View style={styles.paymentActions}>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  disabled={paymentWorkingId === booking.id}
+                                  onPress={() => void startPayment(booking.id, 'hosted')}
+                                  style={[styles.primaryButton, paymentWorkingId === booking.id && styles.disabled]}>
+                                  {paymentWorkingId === booking.id
+                                    ? <ActivityIndicator color="#fff" />
+                                    : <Text style={styles.primaryText}>Pay securely with Selcom</Text>}
+                                </Pressable>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  disabled={paymentWorkingId === booking.id}
+                                  onPress={() => void startPayment(booking.id, 'wallet_push')}
+                                  style={[styles.secondaryButton, paymentWorkingId === booking.id && styles.disabled]}>
+                                  <Text style={styles.secondaryText}>Pay by mobile money</Text>
+                                </Pressable>
+                              </View>
+                            )}
+                          </View>
+                        ) : null}
                       {canManage && booking.bookingKind === 'stay' ? (
                         <View style={styles.reschedulePanel}>
                           <Text style={styles.label}>Change stay dates</Text>
@@ -371,6 +476,8 @@ const styles = StyleSheet.create({
   errorCard: { marginTop: 16, padding: 16, borderRadius: 14, borderWidth: 1, borderColor: '#f2b8b5', backgroundColor: '#fff7f6' },
   error: { color: '#a12622', fontSize: 14, lineHeight: 20 },
   paymentNotice: { marginTop: 12, color: '#705714', fontSize: 13, lineHeight: 19 },
+  paymentPanel: { marginTop: 14, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#c9e6d3', backgroundColor: '#f1faf4' },
+  paymentActions: { marginTop: 4 },
   cardTitle: { color: '#173222', fontSize: 17, fontWeight: '800' },
   summaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10 },
   status: { color: '#087f5b', fontSize: 13, fontWeight: '800', textTransform: 'capitalize' },
