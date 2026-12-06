@@ -129,7 +129,7 @@ export default function CalendarDateField({
               </Pressable>
             </View>
             <View style={styles.grid}>
-              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, index) => (
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, index) => (
                 <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>
               ))}
               {Array.from({ length: firstWeekday }, (_, index) => (
@@ -186,7 +186,7 @@ const styles = StyleSheet.create({
   monthButtonText: { color: '#087f5b', fontSize: 24, lineHeight: 26, fontWeight: '700' },
   monthLabel: { color: '#173222', fontSize: 14, fontWeight: '800' },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  weekday: { width: '14.2857%', paddingVertical: 7, color: '#718176', fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  weekday: { width: '14.2857%', paddingVertical: 7, color: '#718176', fontSize: 10, fontWeight: '700', textAlign: 'center' },
   dayCell: { width: '14.2857%', height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19 },
   dayText: { color: '#173222', fontSize: 13, fontWeight: '600' },
   selectedDay: { backgroundColor: '#087f5b' },

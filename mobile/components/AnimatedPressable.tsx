@@ -1,4 +1,3 @@
-import { useCallback } from 'react';
 import {
   Pressable,
   type GestureResponderEvent,
@@ -28,10 +27,9 @@ export default function AnimatedPressable({
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
-  const combinedStyle = useCallback((state: PressableStateCallbackType) => [
-    typeof style === 'function' ? style(state) : style,
-    animatedStyle,
-  ], [animatedStyle, style]);
+  const combinedStyle = typeof style === 'function'
+    ? (state: PressableStateCallbackType) => [style(state), animatedStyle]
+    : [style, animatedStyle];
 
   const handlePressIn = (event: GestureResponderEvent) => {
     scale.value = withSpring(pressScale, { damping: 16, stiffness: 320 });
