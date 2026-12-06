@@ -617,6 +617,7 @@ app.use(async (req, res, next) => {
   next();
 });
 app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, skip: req => ['GET', 'HEAD', 'OPTIONS'].includes(req.method) }));
+const signupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'staynest-api' }));
 app.get('/api/public-config', async (_req, res, next) => {
@@ -1230,7 +1231,6 @@ const apiLimiter = rateLimit({
 });
 app.use('/api', apiLimiter);
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false });
-const signupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
 const recoveryLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
 const requireAgentAccess = (permission) => (req, res, next) => {
   if (!hasAgentPermission(req.session.user, permission) && !hasListingRolePermission(req.session.user, permission)) {
