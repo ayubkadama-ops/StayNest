@@ -335,6 +335,7 @@ app.post('/api/payments/webhook', express.raw({ type: 'application/json', limit:
     }
     const event = JSON.parse(req.body.toString('utf8'));
     if (!event.id || !event.paymentId || !event.bookingId || !event.status) return res.status(400).json({ error: 'Invalid webhook payload' });
+    let paymentNotification = null;
     const connection = await pool.getConnection();
     try {
       await connection.beginTransaction();
@@ -346,9 +347,33 @@ app.post('/api/payments/webhook', express.raw({ type: 'application/json', limit:
         );
         if (event.status === 'succeeded') await connection.execute('UPDATE bookings SET payment_status="paid", status="confirmed", confirmed_at=UTC_TIMESTAMP() WHERE id=?', [event.bookingId]);
         if (event.status === 'failed') await connection.execute('UPDATE bookings SET payment_status="failed", status="cancelled" WHERE id=? AND status="payment_pending"', [event.bookingId]);
+        if (event.status === 'succeeded' || event.status === 'failed') {
+          const [[booking]] = await connection.execute(
+            'SELECT b.guest_user_id guestId, l.title FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?',
+            [event.bookingId]
+          );
+          if (booking) {
+            paymentNotification = {
+              userId: booking.guestId,
+              succeeded: event.status === 'succeeded',
+              title: booking.title || 'Your property booking'
+            };
+          }
+        }
       }
       await connection.commit();
     } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
+    if (paymentNotification) {
+      const succeeded = paymentNotification.succeeded;
+      void notifyUser(paymentNotification.userId, {
+        type: succeeded ? 'payment_completed' : 'payment_failed',
+        title: succeeded ? 'Payment complete' : 'Payment failed',
+        body: succeeded
+          ? `Payment for ${paymentNotification.title} was completed.`
+          : `Payment for ${paymentNotification.title} could not be completed.`,
+        data: { bookingId: Number(event.bookingId), status: succeeded ? 'succeeded' : 'failed' }
+      }).catch(error => console.error('Payment notification failed:', error.message));
+    }
     res.status(204).end();
   } catch (error) { next(error); }
 });
@@ -2230,7 +2255,7 @@ app.get('/api/host/listings', requireAuth, requireAgentAccess('listings.manage')
       `SELECT l.id, l.title, l.slug, l.status, l.rental_mode, l.transaction_type, l.currency,
               l.sale_price, l.nightly_price, l.monthly_price, l.yearly_price, l.average_rating,
               l.review_count, l.updated_at, l.description, l.address_line1, l.neighborhood,
-              l.district, l.ward, l.city, l.region, l.property_size, l.furnished,
+              l.district, l.ward, l.city, l.region, l.property_size, l.furnished, l.latitude, l.longitude,
               COALESCE((SELECT GROUP_CONCAT(la.name ORDER BY la.name SEPARATOR ',')
                 FROM listing_amenity_map lam JOIN listing_amenities la ON la.id=lam.amenity_id
                 WHERE lam.listing_id=l.id), '') amenities,

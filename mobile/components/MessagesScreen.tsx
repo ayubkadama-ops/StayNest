@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { SymbolView } from 'expo-symbols';
+import Animated, { BounceIn } from 'react-native-reanimated';
 import {
   ActivityIndicator,
   Pressable,
@@ -13,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import { playHaptic } from '@/constants/haptics';
 import {
   getMessageConversations,
   getUnreadMessageCount,
@@ -34,6 +36,7 @@ export default function MessagesScreen() {
   const [error, setError] = useState<string | null>(null);
   const [unreadError, setUnreadError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const previousUnread = useRef<number | null>(null);
 
   const loadInbox = useCallback(async () => {
     setLoading(true);
@@ -43,7 +46,12 @@ export default function MessagesScreen() {
       const result = await getMessageConversations();
       setConversations(result.conversations);
       try {
-        setUnreadCount(await getUnreadMessageCount());
+        const nextUnread = await getUnreadMessageCount();
+        if (previousUnread.current !== null && nextUnread > previousUnread.current) {
+          void playHaptic('tap');
+        }
+        previousUnread.current = nextUnread;
+        setUnreadCount(nextUnread);
       } catch (requestError: unknown) {
         setUnreadError(requestError instanceof Error ? requestError.message : 'Unread messages could not be counted.');
       }
@@ -100,9 +108,9 @@ export default function MessagesScreen() {
               </Text>
             </View>
             {unreadCount > 0 ? (
-              <View accessibilityLabel={`${unreadCount} unread messages`} style={styles.unreadBadge}>
+              <Animated.View entering={BounceIn.springify()} accessibilityLabel={`${unreadCount} unread messages`} style={styles.unreadBadge}>
                 <Text style={styles.unreadBadgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
-              </View>
+              </Animated.View>
             ) : null}
             <Link href="/notifications" asChild>
               <Pressable accessibilityRole="button" accessibilityLabel="View notifications" style={styles.notificationsButton}>
@@ -138,9 +146,9 @@ export default function MessagesScreen() {
                 <View style={styles.conversationTop}>
                   <Text style={styles.personName}>{conversation.otherDisplayName}</Text>
                   {conversation.unread > 0 ? (
-                    <View style={styles.threadUnread}>
+                    <Animated.View entering={BounceIn.springify()} style={styles.threadUnread}>
                       <Text style={styles.threadUnreadText}>{conversation.unread > 99 ? '99+' : conversation.unread}</Text>
-                    </View>
+                    </Animated.View>
                   ) : null}
                 </View>
                 <Text numberOfLines={2} style={styles.preview}>{conversation.lastMessage || 'No recent message'}</Text>

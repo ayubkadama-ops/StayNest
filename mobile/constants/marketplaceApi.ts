@@ -162,6 +162,7 @@ export type PublicAgentProfile = {
   bio: string | null;
   profileImageUrl: string | null;
   agencyName: string | null;
+  badgeLabel: string | null;
   agentRating: number | null;
   agentReviewCount: number;
   reviews: PublicAgentReview[];
@@ -516,6 +517,8 @@ export type AgentListing = {
   updatedAt: string | null;
   description?: string | null;
   addressLine1?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   city?: string | null;
   region?: string | null;
   district?: string | null;
@@ -547,6 +550,8 @@ export type AgentListingInput = {
   rentalMode: 'short_term' | 'long_term' | 'both';
   city: string;
   addressLine1: string;
+  latitude: string;
+  longitude: string;
   region: string;
   district: string;
   neighborhood: string;
@@ -625,6 +630,7 @@ export type AdminPostDecision = 'draft' | 'published';
 
 export type AdminListing = {
   id: number;
+  ownerId: number;
   title: string;
   city: string | null;
   coverUrl: string | null;
@@ -1291,6 +1297,8 @@ function parseAgentListing(value: unknown): AgentListing {
     updatedAt: nullableString(value.updated_at, 'listing update time'),
     description: nullableString(value.description, 'listing description'),
     addressLine1: nullableString(value.address_line1, 'listing address'),
+    latitude: nullableNumber(value.latitude, 'listing latitude'),
+    longitude: nullableNumber(value.longitude, 'listing longitude'),
     city: nullableString(value.city, 'listing city'),
     region: nullableString(value.region, 'listing region'),
     district: nullableString(value.district, 'listing district'),
@@ -2481,6 +2489,8 @@ export async function updateAgentListing(id: number, input: AgentListingInput): 
     rentalMode: input.rentalMode,
     city: input.city,
     addressLine1: input.addressLine1,
+    latitude: input.latitude.trim() || null,
+    longitude: input.longitude.trim() || null,
     region: input.region,
     district: input.district,
     neighborhood: input.neighborhood,
@@ -2747,6 +2757,7 @@ export async function getAdminListings(
 
     return {
       id: requiredId(value.id),
+      ownerId: requiredId(value.owner_id),
       title: nullableString(value.title, 'title') || 'Untitled listing',
       city: nullableString(value.city, 'city'),
       coverUrl: nullableString(value.cover_url, 'listing cover image'),
@@ -4338,6 +4349,7 @@ export async function getPublicAgentProfile(id: string): Promise<PublicAgentProf
     bio: nullableString(profile.bio, 'agent biography'),
     profileImageUrl: nullableString(profile.profileImageUrl, 'agent photo'),
     agencyName: nullableString(profile.agencyName, 'agency name'),
+    badgeLabel: nullableString(profile.badgeLabel, 'agent verification badge'),
     agentRating: rating,
     agentReviewCount: count,
     following: payload.following === true,

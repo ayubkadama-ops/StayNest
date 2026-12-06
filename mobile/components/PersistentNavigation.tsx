@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { SymbolView } from 'expo-symbols';
 import { Href, useLocalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
-import { Image, Pressable, StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
+import AnimatedPressable from '@/components/AnimatedPressable';
 import { resolveMediaUrl } from '@/constants/marketplaceApi';
 
 type NavigationKey = 'home' | 'messages' | 'search' | 'agents' | 'listings' | 'account';
@@ -101,7 +102,7 @@ export default function PersistentNavigation() {
           {adminNavigationItems.map((item) => {
             const selected = activeAdminKey === item.key;
             return (
-              <Pressable
+              <AnimatedPressable
                 accessibilityLabel={item.label}
                 accessibilityRole="tab"
                 accessibilityState={{ selected }}
@@ -109,7 +110,7 @@ export default function PersistentNavigation() {
                 onPress={() => router.replace(item.href)}
                 style={[styles.adminItem, selected && styles.selectedItem]}>
                 <SymbolView name={item.icon} size={24} tintColor={selected ? '#ffffff' : '#34483e'} />
-              </Pressable>
+              </AnimatedPressable>
             );
           })}
         </View>
@@ -146,7 +147,7 @@ export default function PersistentNavigation() {
         {navigationItems.map((item) => {
           const selected = activeKey === item.key;
           return (
-            <Pressable
+            <AnimatedPressable
               accessibilityLabel={item.label}
               accessibilityRole="tab"
               accessibilityState={{ selected }}
@@ -167,7 +168,7 @@ export default function PersistentNavigation() {
                   tintColor={selected ? '#ffffff' : '#34483e'}
                 />
               )}
-            </Pressable>
+            </AnimatedPressable>
           );
         })}
       </View>

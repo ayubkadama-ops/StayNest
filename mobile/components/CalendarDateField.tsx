@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 
 import { Text, View } from '@/components/Themed';
+import AnimatedPressable from '@/components/AnimatedPressable';
+import { playHaptic } from '@/constants/haptics';
 
 type CalendarDateFieldProps = {
   label: string;
@@ -66,17 +68,19 @@ export default function CalendarDateField({
   return (
     <View style={styles.wrapper}>
       <Text style={styles.label}>{label}</Text>
-      <Pressable
+      <AnimatedPressable
         accessibilityLabel={`${label}: ${value || 'Choose a date'}`}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((current) => !current)}
+        onPress={() => {
+          setOpen((current) => !current);
+        }}
         style={styles.dateButton}>
         <Text style={value ? styles.dateText : styles.placeholder}>
           {value || 'Choose a date'}
         </Text>
         <Text style={styles.calendarIcon}>▦</Text>
-      </Pressable>
+      </AnimatedPressable>
       {open ? (
         <View style={styles.calendar}>
           <View style={styles.monthHeader}>
@@ -84,7 +88,10 @@ export default function CalendarDateField({
               accessibilityLabel="Previous month"
               accessibilityRole="button"
               disabled={!canGoBack}
-              onPress={() => moveMonth(-1)}
+              onPress={() => {
+                void playHaptic('tap');
+                moveMonth(-1);
+              }}
               style={[styles.monthButton, !canGoBack && styles.disabledButton]}>
               <Text style={styles.monthButtonText}>‹</Text>
             </Pressable>
@@ -92,7 +99,10 @@ export default function CalendarDateField({
             <Pressable
               accessibilityLabel="Next month"
               accessibilityRole="button"
-              onPress={() => moveMonth(1)}
+              onPress={() => {
+                void playHaptic('tap');
+                moveMonth(1);
+              }}
               style={styles.monthButton}>
               <Text style={styles.monthButtonText}>›</Text>
             </Pressable>
@@ -110,7 +120,7 @@ export default function CalendarDateField({
               const disabled = dateValue < minimumDate;
               const selected = dateValue === value;
               return (
-                <Pressable
+                <AnimatedPressable
                   accessibilityLabel={date.toLocaleDateString()}
                   accessibilityRole="button"
                   accessibilityState={{ selected, disabled }}
@@ -124,7 +134,7 @@ export default function CalendarDateField({
                   <Text style={[styles.dayText, selected && styles.selectedDayText, disabled && styles.disabledDayText]}>
                     {day}
                   </Text>
-                </Pressable>
+                </AnimatedPressable>
               );
             })}
           </View>

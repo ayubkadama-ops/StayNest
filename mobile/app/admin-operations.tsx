@@ -80,8 +80,9 @@ function isAdminOperationsSection(value: string | undefined): value is AdminOper
 
 export default function AdminOperationsScreen() {
   const { user, loading } = useAuth();
-  const params = useLocalSearchParams<{ section?: string | string[] }>();
+  const params = useLocalSearchParams<{ section?: string | string[]; listingId?: string | string[] }>();
   const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
+  const requestedListingId = Array.isArray(params.listingId) ? params.listingId[0] : params.listingId;
   const [section, setSection] = useState<AdminOperationsSection>('bookings');
   const isAdministrator = Boolean(user?.roles.includes('administrator'));
 
@@ -133,7 +134,7 @@ export default function AdminOperationsScreen() {
         {section === 'reviews' ? <ReviewsPanel /> : null}
         {section === 'badges' ? <BadgesPanel /> : null}
         {section === 'audit' ? <AuditPanel /> : null}
-        {section === 'property-checks' ? <PropertyVerificationPanel /> : null}
+        {section === 'property-checks' ? <PropertyVerificationPanel initialListingId={requestedListingId} /> : null}
         {section === 'login-security' ? <LoginSecurityPanel /> : null}
         {section === 'recovery' ? <PasswordRecoveryPanel /> : null}
       </ScrollView>
@@ -893,8 +894,8 @@ function AuditPanel() {
   );
 }
 
-function PropertyVerificationPanel() {
-  const [listingIdInput, setListingIdInput] = useState('');
+function PropertyVerificationPanel({ initialListingId }: { initialListingId?: string }) {
+  const [listingIdInput, setListingIdInput] = useState(initialListingId || '');
   const [history, setHistory] = useState<AdminPropertyVerificationHistory | null>(null);
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
@@ -911,8 +912,8 @@ function PropertyVerificationPanel() {
     { key: 'documents_status', label: 'Documents', value: history.listing.documentsStatus },
   ] : [];
   const nextCheck = checks.find((check) => check.value !== 'checked');
-  const load = async () => {
-    const listingId = Number(listingIdInput);
+  const load = async (value = listingIdInput) => {
+    const listingId = Number(value);
     if (!Number.isSafeInteger(listingId) || listingId < 1) {
       setError('Enter a valid listing ID.');
       return;
@@ -928,6 +929,9 @@ function PropertyVerificationPanel() {
       setLoading(false);
     }
   };
+  useEffect(() => {
+    if (initialListingId) void load(initialListingId);
+  }, [initialListingId]);
   const decide = (status: 'checked' | 'rejected') => {
     if (!history || !nextCheck) return;
     if (status === 'rejected' && !reason.trim()) {
@@ -943,7 +947,7 @@ function PropertyVerificationPanel() {
           setBusy(true);
           setError(null);
           void decideAdminPropertyVerification(history.listing.id, nextCheck.key, status, reason)
-            .then(load)
+            .then(() => load())
             .catch((requestError: unknown) => setError(requestError instanceof Error ? requestError.message : 'Property check could not be saved.'))
             .finally(() => setBusy(false));
         },
@@ -972,8 +976,11 @@ function PropertyVerificationPanel() {
         <View style={styles.card}>
           <CardHeading label={history.listing.verificationStatus.replace('_', ' ')} id={`Listing #${history.listing.id}`} />
           <Text style={styles.cardTitle}>{history.listing.title}</Text>
-          {checks.map((check) => (
-            <Text key={check.key} style={styles.bodyText}>{check.label}: {check.value.replace('_', ' ')}</Text>
+          <Text style={styles.bodyText}>Approval progress: {checks.filter((check) => check.value === 'checked').length} of {checks.length} checks complete</Text>
+          {checks.map((check, index) => (
+            <Text key={check.key} style={check.value === 'checked' ? styles.successText : styles.bodyText}>
+              {check.value === 'checked' ? '✓' : `${index + 1}.`} {check.label}: {check.value.replace('_', ' ')}
+            </Text>
           ))}
           {history.listing.verifiedAt ? <Text style={styles.bodyText}>Verified: {history.listing.verifiedAt}</Text> : null}
           {history.listing.expiresAt ? <Text style={styles.bodyText}>Expires: {history.listing.expiresAt}</Text> : null}

@@ -11,11 +11,13 @@ import {
 } from 'react-native';
 import { File as ExpoFile } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
-import { Link } from 'expo-router';
+import { Link, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
+import AnimatedPressable from '@/components/AnimatedPressable';
+import { playHaptic } from '@/constants/haptics';
 import {
   registerAccount,
   type RegistrationIdentityDocuments,
@@ -73,6 +75,14 @@ async function getIdentityPhoto(asset: ImagePicker.ImagePickerAsset): Promise<Id
 }
 
 export default function SignupScreen() {
+  const params = useLocalSearchParams<{ returnTo?: string | string[] }>();
+  const rawReturnTo = Array.isArray(params.returnTo) ? params.returnTo[0] : params.returnTo;
+  const returnTo = rawReturnTo?.startsWith('/')
+    && !rawReturnTo.startsWith('//')
+    && !rawReturnTo.startsWith('/(tabs)/account')
+    && !rawReturnTo.startsWith('/signup')
+    ? rawReturnTo
+    : undefined;
   const [step, setStep] = useState(0);
   const [form, setForm] = useState<RegistrationForm>({
     role: 'tenant',
@@ -286,7 +296,10 @@ export default function SignupScreen() {
   };
 
   const submit = async () => {
-    if (!validateStep(2)) return;
+    if (!validateStep(2)) {
+      void playHaptic('error');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -315,7 +328,9 @@ export default function SignupScreen() {
         };
       }
       setResult(await registerAccount(input, identityDocuments));
+      void playHaptic('success');
     } catch (requestError: unknown) {
+      void playHaptic('error');
       setError(
         requestError instanceof Error
           ? requestError.message
@@ -332,7 +347,9 @@ export default function SignupScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled">
-        <Link href="/account" asChild>
+        <Link
+          href={{ pathname: '/account', params: returnTo ? { returnTo } : undefined }}
+          asChild>
           <Pressable accessibilityRole="button" style={styles.backLink}>
             <Text style={styles.backLinkText}>‹ Back to sign in</Text>
           </Pressable>
@@ -363,7 +380,9 @@ export default function SignupScreen() {
                 Need an update? Contact {result.approvalContact.displayPhone || result.approvalContact.email || 'Makazi Go support'}.
               </Text>
             ) : null}
-            <Link href="/account" asChild>
+            <Link
+              href={{ pathname: '/account', params: returnTo ? { returnTo } : undefined }}
+              asChild>
               <Pressable accessibilityRole="button" style={styles.primaryButton}>
                 <Text style={styles.primaryButtonText}>Continue to sign in</Text>
               </Pressable>
@@ -693,7 +712,7 @@ export default function SignupScreen() {
                   <Text style={styles.primaryButtonText}>Continue</Text>
                 </Pressable>
               ) : (
-                <Pressable
+                <AnimatedPressable
                   accessibilityRole="button"
                   disabled={busy}
                   onPress={submit}
@@ -702,7 +721,7 @@ export default function SignupScreen() {
                   <Text style={styles.primaryButtonText}>
                     {busy ? 'Creating account…' : 'Create account'}
                   </Text>
-                </Pressable>
+                </AnimatedPressable>
               )}
             </View>
           </View>

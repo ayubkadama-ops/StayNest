@@ -13,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import { playHaptic } from '@/constants/haptics';
 import {
   decideAgentBooking,
   archiveAgentListing,
@@ -134,8 +135,10 @@ export default function AgentWorkspaceScreen() {
     setActionError(null);
     try {
       await decideAgentBooking(booking.id, status);
+      void playHaptic(status === 'confirmed' ? 'success' : 'warning');
       setRefreshKey((key) => key + 1);
     } catch (requestError: unknown) {
+      void playHaptic('error');
       setActionError(errorMessage(requestError, 'The booking decision could not be saved.'));
     } finally {
       setBusyBookingId(null);
@@ -144,6 +147,7 @@ export default function AgentWorkspaceScreen() {
 
   const confirmDecision = (booking: AgentBooking, status: AgentBookingDecision) => {
     const action = status === 'confirmed' ? 'approve' : 'decline';
+    void playHaptic('warning');
     Alert.alert(
       `${action === 'approve' ? 'Approve' : 'Decline'} this request?`,
       `${booking.title}${booking.bookingCode ? ` · ${booking.bookingCode}` : ''}`,
@@ -161,6 +165,7 @@ export default function AgentWorkspaceScreen() {
   };
 
   const confirmArchive = (listing: AgentListing) => {
+    void playHaptic('warning');
     Alert.alert(
       'Archive this property?',
       `${listing.title} will be removed from active management and public discovery.`,
@@ -172,8 +177,14 @@ export default function AgentWorkspaceScreen() {
           onPress: () => {
             setBusyListingId(listing.id);
             void archiveAgentListing(listing.id)
-              .then(() => setRefreshKey((key) => key + 1))
-              .catch((requestError: unknown) => setActionError(errorMessage(requestError, 'The property could not be archived.')))
+              .then(() => {
+                void playHaptic('success');
+                setRefreshKey((key) => key + 1);
+              })
+              .catch((requestError: unknown) => {
+                void playHaptic('error');
+                setActionError(errorMessage(requestError, 'The property could not be archived.'));
+              })
               .finally(() => setBusyListingId(null));
           },
         },

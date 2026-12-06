@@ -141,6 +141,11 @@ export default function AgentProfileScreen() {
               {[profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Makazi Go agent'}
             </Text>
             {profile.agencyName ? <Text style={styles.bodyText}>{profile.agencyName}</Text> : null}
+            {profile.badgeLabel ? (
+              <View style={styles.verifiedBadge}>
+                <Text style={styles.verifiedBadgeText}>✓ {profile.badgeLabel}</Text>
+              </View>
+            ) : null}
             {profile.agentRating !== null ? (
               <Text style={styles.rating}>★ {profile.agentRating.toFixed(1)} · {profile.agentReviewCount} verified reviews</Text>
             ) : (
@@ -244,6 +249,8 @@ const styles = StyleSheet.create({
   messageButtonText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   avatar: { width: 76, height: 76, borderRadius: 38, backgroundColor: '#e8f3ec' },
   name: { color: '#173222', fontSize: 24, fontWeight: '800' },
+  verifiedBadge: { marginTop: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: '#b7dec5', backgroundColor: '#e8f6ed' },
+  verifiedBadgeText: { color: '#087f5b', fontSize: 12, fontWeight: '800' },
   sectionTitle: { marginTop: 6, color: '#173222', fontSize: 20, fontWeight: '800' },
   reviewCard: { padding: 16, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df', gap: 8 },
   reviewHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },

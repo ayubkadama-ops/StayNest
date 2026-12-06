@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import LocationPinPicker from '@/components/LocationPinPicker';
 import {
   createAgentListing,
   getAgentListings,
@@ -40,6 +41,8 @@ const initialForm: ListingForm = {
   rentalMode: 'short_term',
   city: '',
   addressLine1: '',
+  latitude: '',
+  longitude: '',
   region: '',
   district: '',
   neighborhood: '',
@@ -187,6 +190,8 @@ export default function AgentListingScreen() {
               : transaction === 'both' ? 'both' : 'short_term',
             city: listing.city || '',
             addressLine1: listing.addressLine1 || '',
+            latitude: listing.latitude?.toString() || '',
+            longitude: listing.longitude?.toString() || '',
             region: listing.region || '',
             district: listing.district || '',
             neighborhood: listing.neighborhood || '',
@@ -302,6 +307,19 @@ export default function AgentListingScreen() {
     if (form.advertisingAuthorization && !form.authorizationAttested) {
       setError('Confirm that you own or are authorized to advertise this property.');
       return;
+    }
+    if (Boolean(form.latitude.trim()) !== Boolean(form.longitude.trim())) {
+      setError('Enter both coordinates for the optional map pin, or remove both.');
+      return;
+    }
+    if (form.latitude.trim() && form.longitude.trim()) {
+      const latitude = Number(form.latitude);
+      const longitude = Number(form.longitude);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+        || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+        setError('Enter valid latitude and longitude coordinates.');
+        return;
+      }
     }
     if (form.propertyType === 'venue') {
       const details = form.categoryDetails;
@@ -465,6 +483,17 @@ export default function AgentListingScreen() {
           <Field label="Region" value={form.region} onChangeText={(value) => setField('region', value)} />
           <Field label="District" value={form.district} onChangeText={(value) => setField('district', value)} />
           <Field label="Neighborhood" value={form.neighborhood} onChangeText={(value) => setField('neighborhood', value)} />
+          <View style={styles.pinSection}>
+            <Text style={styles.label}>Optional OpenStreetMap pin</Text>
+            <LocationPinPicker
+              latitude={form.latitude}
+              longitude={form.longitude}
+              onChange={(latitude, longitude) => {
+                setForm((current) => ({ ...current, latitude, longitude }));
+                setError(null);
+              }}
+            />
+          </View>
         </Section>
 
         <Section title="3. Price and property details">
@@ -660,6 +689,7 @@ const styles = StyleSheet.create({
   section: { padding: 16, gap: 10, borderWidth: 1, borderColor: 'rgba(255,255,255,0.82)', borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.9)' },
   sectionTitle: { color: '#102b24', fontSize: 17, fontWeight: '800' },
   field: { gap: 5 },
+  pinSection: { gap: 8 },
   label: { color: '#40584e', fontSize: 12, fontWeight: '700' },
   input: { minHeight: 44, paddingHorizontal: 12, borderWidth: 1, borderColor: '#dce6e0', borderRadius: 12, color: '#102b24', backgroundColor: '#fff' },
   multiline: { minHeight: 110, paddingTop: 10, textAlignVertical: 'top' },

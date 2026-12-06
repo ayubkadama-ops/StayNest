@@ -75,9 +75,9 @@ async function recordPostView(id,node){if(!node||node.dataset.viewed==='true')re
 async function togglePostLike(id,node){if(!requireAccount('like posts'))return;try{const liked=node.dataset.liked==='true',csrf=(await apiJson('/api/auth/csrf')).token,result=await apiJson(`/api/listings/${id}/like`,{method:liked?'DELETE':'POST',headers:{'X-CSRF-Token':csrf}});node.dataset.liked=String(result.liked);node.classList.toggle('liked',result.liked);const counter=node.querySelector('[data-post-likes]');if(counter)counter.textContent=`${result.likes} likes`}catch(error){showToast(error.message)}}
 function setupPostEngagement(root){root.querySelectorAll('[data-post-id]').forEach(post=>{recordPostView(post.dataset.postId,post);post.addEventListener('pointerenter',()=>recordPostView(post.dataset.postId,post),{once:true});post.addEventListener('click',()=>recordPostView(post.dataset.postId,post),{once:true});post.querySelector('[data-post-like]')?.addEventListener('click',event=>{event.stopPropagation();togglePostLike(post.dataset.postId,post)})})}
 function updateAgentFollowUI(result){const buttons=document.querySelectorAll('#followAgentAction');buttons.forEach(button=>{button.textContent=result.following?'Unfollow':'Follow agent';button.setAttribute('aria-pressed',String(result.following));button.disabled=false});document.querySelectorAll('#followersStat strong,.agent-profile-stats span:nth-child(2) strong').forEach(stat=>{if(result.followers!==undefined)stat.textContent=String(result.followers)})}
-let currentUser=null;
+let currentUser=null,currentListingDetailId=null;
+function requireAccount(){if(currentUser)return true;if(modal?.classList.contains('open')&&Number.isSafeInteger(Number(currentListingDetailId))&&Number(currentListingDetailId)>0)sessionStorage.setItem('makazigo.pendingListingReturn',String(currentListingDetailId));showMemberGate();return false}
 function showMemberGate(){openModal('<p class="eyebrow">Members only</p><h2>Sign in to request a booking</h2><p>Create a free Makazi Go account or sign in to access profiles, bookings, messaging, saved homes, and personalized features.</p><div class="auth-prompt-actions"><button class="primary" id="promptSignup">Create an account <span>→</span></button><button class="outline-btn" id="promptLogin">Already have an account? Sign in</button></div>');content.querySelector('#promptSignup').onclick=()=>auth('signup');content.querySelector('#promptLogin').onclick=()=>auth('login');}
-function requireAccount(){if(currentUser)return true;showMemberGate();return false}
 const openTenantDeleteAccount=()=>openAccountDeletionRequest();
 const savedIds=new Set(JSON.parse(localStorage.getItem('staynest_saved')||'[]'));
 const bookings=JSON.parse(localStorage.getItem('staynest_bookings')||'[]');
@@ -180,7 +180,7 @@ const safeMarkup=value=>{
 };
 const setSafeMarkup=(element,markup)=>nativeInnerHTML.set.call(element,safeMarkup(markup));
 if(pageMain&&nativeInnerHTML)Object.defineProperty(pageMain,'innerHTML',{configurable:true,get:()=>nativeInnerHTML.get.call(pageMain),set:value=>setSafeMarkup(pageMain,value)});
-function closeModal(){modal.classList.remove('open');modal.querySelector('.modal')?.classList.remove('professional-workspace-modal');document.body.classList.remove('modal-open')}
+function closeModal(){modal.classList.remove('open');modal.querySelector('.modal')?.classList.remove('professional-workspace-modal');document.body.classList.remove('modal-open');currentListingDetailId=null}
 const identityRegistrationFields=`<fieldset class="identity-registration-fields" data-identity-fields hidden disabled><legend>Identity verification (required for owners and agents)</legend><p class="search-note">Submit the front and back of your NIDA or passport and a selfie holding the same document. Files are submitted securely for admin review.</p><div class="form-grid"><label>ID type<select name="documentType" data-identity-required><option value="national_id">Tanzanian NIDA</option><option value="passport">Passport</option></select></label><label>ID number<input name="idNumber" maxlength="40" data-identity-required></label><label>Full name as shown on ID<input name="fullName" maxlength="160" data-identity-required></label><label>Date of birth<input name="dateOfBirth" type="date" data-identity-required></label><label><span data-front-document-label>Front of NIDA (photo or PDF)</span><input name="document" type="file" accept="image/jpeg,image/png,application/pdf"></label><label><span data-back-document-label>Back of NIDA (photo or PDF)</span><input name="backDocument" type="file" accept="image/jpeg,image/png,application/pdf"></label><label>Capture front with camera<input name="documentCamera" type="file" accept="image/jpeg,image/png" capture="environment"></label><label>Capture back with camera<input name="backDocumentCamera" type="file" accept="image/jpeg,image/png" capture="environment"></label><label><span data-selfie-label>Selfie holding the NIDA</span><input name="selfie" type="file" accept="image/jpeg,image/png"></label><label>Take selfie with camera<input name="selfieCamera" type="file" accept="image/jpeg,image/png" capture="user"></label><label class="check-row form-wide"><input name="consent" type="checkbox" value="true" data-identity-required> I consent to secure identity processing and admin review.</label></div></fieldset>`;
 function setupIdentityRegistrationFields(form){
   const fieldset=form.querySelector('[data-identity-fields]');
@@ -275,6 +275,7 @@ async function openListingDetails(x){
   try{
     const result=await apiJson(`/api/listings/${encodeURIComponent(x.id)}/details`);
     const listing=result.listing;
+    currentListingDetailId=Number(listing.id)||null;
     const reviews=Array.isArray(result.reviews)?result.reviews:[];
     const media=Array.isArray(result.media)&&result.media.length?result.media:[{mediaType:'image',mediaUrl:listing.coverUrl}];
     const recent=JSON.parse(localStorage.getItem('staynest.recentListings')||'[]').filter(id=>Number(id)!==Number(listing.id));
@@ -288,6 +289,13 @@ async function openListingDetails(x){
       ?Object.entries(categoryData).map(([name,value])=>`<div><b>+</b><span><strong>${escapeHtml(name.replace(/([A-Z])/g,' $1'))}</strong><small>${escapeHtml(String(value).replaceAll('_',' '))}</small></span></div>`).join('')
       :'';
     const amenities=String(listing.amenities||'').split(',').filter(Boolean);
+    const latitude=listing.locationLatitude;
+    const longitude=listing.locationLongitude;
+    const hasPublicPin=latitude!==null&&latitude!==undefined&&longitude!==null&&longitude!==undefined
+      &&Number.isFinite(Number(latitude))&&Number.isFinite(Number(longitude));
+    const osmUrl=hasPublicPin
+      ?`https://www.openstreetmap.org/?mlat=${encodeURIComponent(latitude)}&mlon=${encodeURIComponent(longitude)}#map=13/${encodeURIComponent(latitude)}/${encodeURIComponent(longitude)}`
+      :null;
     const reviewMarkup=reviews.length?reviews.map(review=>`<article class="review-item" data-property-review="${Number(review.id)}">
       <strong>${escapeHtml(`${review.firstName||''} ${review.lastName||''}`.trim()||'Makazi Go member')}</strong>
       <span>★ ${Number(review.rating).toFixed(1)}</span>
@@ -296,10 +304,10 @@ async function openListingDetails(x){
       ${review.hostReply?`<div class="review-response"><strong>Host response</strong><p>${escapeHtml(review.hostReply)}</p></div>`:''}
       ${currentUser?`<button class="outline-btn" type="button" data-report-property-review="${Number(review.id)}">Report review</button>`:''}
     </article>`).join(''):'<p class="empty-copy">No reviews yet. Be the first guest to share your experience.</p>';
-    openModal(`<p class="eyebrow">Listing details</p><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml(listing.city||'')} ${listing.neighborhood?`· ${escapeHtml(listing.neighborhood)}`:''}${rating?` · ★ ${rating.toFixed(1)} (${listing.reviewCount||0} reviews)`: ' · New listing'}</p><div class="listing-detail-media-grid">${mediaMarkup}</div>${Number.isFinite(Number(listing.latitude))&&Number.isFinite(Number(listing.longitude))?`<h3>Estate location</h3><div id="tenantListingMap" class="tenant-listing-map"></div><p class="map-status">Approximate map location for this estate.</p>`:`<p class="empty-copy">Location map is not available for this listing yet.</p>`}<p>${escapeHtml(listing.description||'')}</p>${categoryDetailsMarkup?`<div class="feature-list">${categoryDetailsMarkup}</div><small class="listing-detail-note">Category details are advertiser-provided and have not been independently verified.</small>`:''}<div class="feature-list"><div><b>01</b><span><strong>${listing.currency} ${Number(listing.nightlyPrice||listing.monthlyPrice||listing.yearlyPrice||0).toLocaleString()} ${listing.nightlyPrice?'/ night':listing.monthlyPrice?'/ month':'/ year'}</strong><small>${escapeHtml(listing.rentalMode||'Flexible stay')} · ${escapeHtml(listing.propertyType||'Home')} · ${bedroomSummary(listing)} · ${listing.bathrooms||0} bathrooms · Up to ${listing.maxGuests||'—'} guests</small></span></div></div>${amenities.length?`<h3>Amenities</h3><p>${amenities.map(item=>`<span class="amenity-pill">${escapeHtml(item)}</span>`).join(' ')}</p>`:''}<h3>Host</h3><p>${escapeHtml(`${listing.firstName||''} ${listing.lastName||''}`.trim()||listing.agencyName||'Makazi Go host')}${listing.verifiedAgent?' · Verified agent':''}</p><div class="listing-actions"><button class="primary" id="detailBook">Request booking <span>→</span></button><button class="outline-btn" id="detailSave">${listing.saved?'Saved':'Save favorite'}</button><button class="outline-btn" id="detailMessage">Contact agent</button><button class="outline-btn" id="detailCompare">Compare</button><button class="outline-btn" id="detailShare">Share</button><button class="outline-btn" id="detailReport">Report listing</button></div><h3>Reviews</h3>${reviewMarkup}<h3>Similar listings</h3>${result.similar.length?result.similar.map(item=>`<button class="search-result" data-similar-id="${item.id}"><img src="${safeMediaUrl(item.coverUrl||DEFAULT_AGENT_AVATAR)}" alt=""><span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.city)} · ${item.currency} ${item.nightlyPrice||item.monthlyPrice||'Contact agent'}</small></span></button>`).join(''):'<p class="empty-copy">No similar listings found yet.</p>'}`);
+    openModal(`<p class="eyebrow">Listing details</p><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml(listing.city||'')} ${listing.neighborhood?`· ${escapeHtml(listing.neighborhood)}`:''}${rating?` · ★ ${rating.toFixed(1)} (${listing.reviewCount||0} reviews)`: ' · New listing'}</p><div class="listing-detail-media-grid">${mediaMarkup}</div>${hasPublicPin?`<h3>Estate location</h3><div id="tenantListingMap" class="tenant-listing-map"></div><p class="map-status">Approximate map location selected by the advertiser.</p><a class="outline-btn" href="${osmUrl}" target="_blank" rel="noopener noreferrer">View approximate location on OpenStreetMap</a>`:''}<p>${escapeHtml(listing.description||'')}</p>${categoryDetailsMarkup?`<div class="feature-list">${categoryDetailsMarkup}</div><small class="listing-detail-note">Category details are advertiser-provided and have not been independently verified.</small>`:''}<div class="feature-list"><div><b>01</b><span><strong>${listing.currency} ${Number(listing.nightlyPrice||listing.monthlyPrice||listing.yearlyPrice||0).toLocaleString()} ${listing.nightlyPrice?'/ night':listing.monthlyPrice?'/ month':'/ year'}</strong><small>${escapeHtml(listing.rentalMode||'Flexible stay')} · ${escapeHtml(listing.propertyType||'Home')} · ${bedroomSummary(listing)} · ${listing.bathrooms||0} bathrooms · Up to ${listing.maxGuests||'—'} guests</small></span></div></div>${amenities.length?`<h3>Amenities</h3><p>${amenities.map(item=>`<span class="amenity-pill">${escapeHtml(item)}</span>`).join(' ')}</p>`:''}<h3>Host</h3><p>${escapeHtml(`${listing.firstName||''} ${listing.lastName||''}`.trim()||listing.agencyName||'Makazi Go host')}${listing.verifiedAgent?' · Verified agent':''}</p><div class="listing-actions"><button class="primary" id="detailBook">Request booking <span>→</span></button><button class="outline-btn" id="detailSave">${listing.saved?'Saved':'Save favorite'}</button><button class="outline-btn" id="detailMessage">Contact agent</button><button class="outline-btn" id="detailCompare">Compare</button><button class="outline-btn" id="detailShare">Share</button><button class="outline-btn" id="detailReport">Report listing</button></div><h3>Reviews</h3>${reviewMarkup}<h3>Similar listings</h3>${result.similar.length?result.similar.map(item=>`<button class="search-result" data-similar-id="${item.id}"><img src="${safeMediaUrl(item.coverUrl||DEFAULT_AGENT_AVATAR)}" alt=""><span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.city)} · ${item.currency} ${item.nightlyPrice||item.monthlyPrice||'Contact agent'}</small></span></button>`).join(''):'<p class="empty-copy">No similar listings found yet.</p>'}`);
     const tenantMapHost=content.querySelector('#tenantListingMap');
     if(tenantMapHost){
-      const latitude=Number(listing.latitude),longitude=Number(listing.longitude);
+      const latitude=Number(listing.locationLatitude),longitude=Number(listing.locationLongitude);
       try{
         const tenantMap=L.map(tenantMapHost,{scrollWheelZoom:false}).setView([latitude,longitude],16);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(tenantMap);
@@ -654,9 +662,9 @@ openAgentListingForm = function openAgentListingFormV2(){
     <label>City<input name="city" maxlength="100" required></label>
     <div class="form-grid"><label>Region<input name="region" maxlength="100"></label><label>District<input name="district" maxlength="100"></label></div>
     <label>Neighborhood<input name="neighborhood" maxlength="120"></label>
-    <div class="location-search-row"><button class="outline-btn" type="button" id="findListingLocation">Find on map</button></div>
+    <div class="location-search-row"><button class="outline-btn" type="button" id="findListingLocation">Find on map</button><button class="outline-btn" type="button" id="clearListingLocation">Remove pin</button></div>
     <input type="hidden" name="latitude"><input type="hidden" name="longitude">
-    <div class="listing-map-wrap"><div id="listingMap" aria-label="OpenStreetMap listing location"></div><p id="listingMapStatus" class="map-status">Search for the exact property address to place it on the map.</p></div>
+    <div class="listing-map-wrap"><div id="listingMap" aria-label="Optional OpenStreetMap listing location"></div><p id="listingMapStatus" class="map-status">Optional: add a map pin so guests can view the approximate location on OpenStreetMap.</p></div>
     <div data-price="sale" hidden><label>Sale price (TZS)<input name="salePrice" type="number" min="1" step="any"></label></div>
     <div data-price="nightly"><label>Nightly price (TZS)<input name="nightlyPrice" type="number" min="1" step="any"></label></div>
     <div data-price="monthly" hidden><label>Monthly price (TZS)<input name="monthlyPrice" type="number" min="1" step="any"></label></div>
@@ -753,6 +761,13 @@ openAgentListingForm = function openAgentListingFormV2(){
     status.textContent=`${label} (${Number(latitude).toFixed(6)}, ${Number(longitude).toFixed(6)})`;
     status.classList.add('map-status-success');
   };
+  content.querySelector('#clearListingLocation').onclick=()=>{
+    form.elements.latitude.value='';
+    form.elements.longitude.value='';
+    if(marker){map.removeLayer(marker);marker=null}
+    status.textContent='No map pin set. Guests will not see an OpenStreetMap location link.';
+    status.classList.remove('map-status-success');
+  };
   map.on('click',event=>setLocation(event.latlng.lat,event.latlng.lng));
   setTimeout(()=>map.invalidateSize(),0);
   content.querySelector('#findListingLocation').onclick=async()=>{
@@ -776,7 +791,6 @@ openAgentListingForm = function openAgentListingFormV2(){
     try{
       const media=Array.from(form.elements.media.files||[]);
       if(media.length<5||media.length>10)throw new Error('Choose between five and ten property photos or videos.');
-      if(!form.elements.latitude.value)throw new Error('Search and confirm the listing location on the map first.');
       if(transactionType.value==='rent'&&!form.elements.monthlyPrice.value&&!form.elements.yearlyPrice.value)throw new Error('Enter a monthly or yearly rental price.');
       if(transactionType.value==='both'&&!form.elements.monthlyPrice.value&&!form.elements.yearlyPrice.value)throw new Error('Enter a monthly or yearly rental price for the long-term option.');
       const details={};
@@ -1146,9 +1160,11 @@ updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.
         ? { ...result.user, impersonating: result.impersonating }
         : null,
     );
-    if(!result.user&&!sharedListingLink&&!requestedAuth&&sessionStorage.getItem('stayNest.memberGateShown')!=='true'){
-      sessionStorage.setItem('stayNest.memberGateShown','true');
-      setTimeout(showMemberGate,0);
+    const pendingListingReturn=Number(sessionStorage.getItem('makazigo.pendingListingReturn'));
+    if(result.user&&Number.isSafeInteger(pendingListingReturn)&&pendingListingReturn>0){
+      sessionStorage.removeItem('makazigo.pendingListingReturn');
+      await openListingDetails({id:pendingListingReturn});
+      return;
     }
     if (requestedAuth === "login" || requestedAuth === "signup") {
       auth(requestedAuth);
@@ -2196,6 +2212,12 @@ async function openOwnerTeamWorkspace(){
 
 const existingShowRoleDashboard=showRoleDashboard;
 showRoleDashboard=async roles=>{
+  const pendingListingReturn=Number(sessionStorage.getItem('makazigo.pendingListingReturn'));
+  if(Number.isSafeInteger(pendingListingReturn)&&pendingListingReturn>0){
+    sessionStorage.removeItem('makazigo.pendingListingReturn');
+    await openListingDetails({id:pendingListingReturn});
+    return;
+  }
   if(roles.includes('property_owner')&&!roles.includes('administrator'))return openOwnerWorkspace();
   return existingShowRoleDashboard(roles);
 };

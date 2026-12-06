@@ -12,8 +12,11 @@ import {
 import { Link, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 
 import { Text, View } from '@/components/Themed';
+import AnimatedPressable from '@/components/AnimatedPressable';
+import { playHaptic } from '@/constants/haptics';
 import {
   discoverListings,
   resolveMediaUrl,
@@ -184,6 +187,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
     );
   };
   const applyFilters = () => {
+    void playHaptic('tap');
     setFilters({
       ...draft,
       propertyType: selectedCategory?.value ?? draft.propertyType,
@@ -198,6 +202,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
     setFiltersVisible(false);
   };
   const clearFilters = () => {
+    void playHaptic('tap');
     const reset = createFilters(selectedCategory?.value ?? '');
     setDraft(reset);
     setFilters(reset);
@@ -216,6 +221,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
         listing.id === item.id ? { ...listing, saved: !item.saved } : listing
       )));
     } catch (requestError: unknown) {
+      void playHaptic('error');
       setSaveError(requestError instanceof Error ? requestError.message : 'The property could not be saved.');
     } finally {
       setSavingListingIds((current) => ({ ...current, [item.id]: false }));
@@ -286,13 +292,13 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
               {results ? `${results.pagination.total} properties · ` : ''}{filtersVisible ? 'Filters are open' : 'Filters are hidden'}
             </Text>
           </View>
-          <Pressable
+          <AnimatedPressable
             accessibilityRole="button"
             accessibilityState={{ expanded: filtersVisible }}
             onPress={() => setFiltersVisible((current) => !current)}
             style={styles.filterToggleButton}>
             <Text style={styles.filterToggleButtonText}>{filtersVisible ? 'Hide filters' : 'Show filters'}</Text>
-          </Pressable>
+          </AnimatedPressable>
         </View>
         {filtersVisible ? <View style={styles.filterCard}>
           <Text style={styles.cardTitle}>Search filters</Text>
@@ -658,9 +664,18 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
           </View>
         ) : null}
         {loading ? (
-          <View style={styles.stateCard}>
-            <ActivityIndicator color="#087f5b" size="large" />
-            <Text style={styles.resultCount}>Finding properties…</Text>
+          <View style={styles.listingList}>
+            {[0, 1, 2].map((item) => (
+              <View key={item} accessibilityLabel="Loading property" style={styles.skeletonCard}>
+                <View style={styles.skeletonImage} />
+                <View style={styles.skeletonCopy}>
+                  <View style={styles.skeletonTitle} />
+                  <View style={styles.skeletonLine} />
+                  <View style={styles.skeletonPrice} />
+                  <View style={styles.skeletonLineShort} />
+                </View>
+              </View>
+            ))}
           </View>
         ) : error ? (
           <View style={styles.stateCard}>
@@ -671,7 +686,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
           </View>
         ) : listings.length ? (
           <View style={styles.listingList}>
-            {listings.map((item) => {
+            {listings.map((item, index) => {
               const listingHref = { pathname: '/listing' as const, params: { id: String(item.id) } };
               const agentName = [item.agentFirstName, item.agentLastName].filter(Boolean).join(' ')
                 || item.agencyName
@@ -683,13 +698,17 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
                 item.maxGuests ? `Up to ${item.maxGuests} guests` : null,
               ].filter(Boolean).join(' · ');
               return (
-                <View key={item.id} style={styles.listingCard}>
+                <Animated.View
+                  entering={FadeInDown.delay(Math.min(index, 6) * 55).duration(340)}
+                  key={item.id}
+                  style={styles.listingCard}>
                   <View style={styles.listingPhotoWrap}>
                     <Link href={listingHref} asChild>
                       <Pressable accessibilityRole="link">
                         {item.coverUrl ? (
-                          <Image
+                          <Animated.Image
                             accessibilityLabel={`${item.title} property`}
+                            sharedTransitionTag={`listing-image-${item.id}`}
                             source={{ uri: resolveMediaUrl(item.coverUrl, 600) ?? undefined }}
                             style={styles.listingImage}
                           />
@@ -703,7 +722,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
                     <View style={styles.listingTypeBadge}>
                       <Text style={styles.listingTypeText}>{item.propertyType || 'Property'}</Text>
                     </View>
-                    <Pressable
+                    <AnimatedPressable
                       accessibilityRole="button"
                       accessibilityLabel={item.saved ? `Remove ${item.title} from saved properties` : `Save ${item.title}`}
                       accessibilityState={{ disabled: Boolean(savingListingIds[item.id]), selected: Boolean(item.saved) }}
@@ -713,7 +732,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
                       <Text style={[styles.saveButtonText, item.saved && styles.saveButtonActive]}>
                         {savingListingIds[item.id] ? '…' : item.saved ? '♥' : '♡'}
                       </Text>
-                    </Pressable>
+                    </AnimatedPressable>
                   </View>
                   <Link href={listingHref} asChild>
                     <Pressable accessibilityRole="link" style={styles.listingCopy}>
@@ -734,7 +753,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
                       <Text numberOfLines={1} style={styles.postedBy}>Posted by {agentName}</Text>
                     </Pressable>
                   </Link>
-                </View>
+                </Animated.View>
               );
             })}
           </View>
@@ -862,6 +881,13 @@ const styles = StyleSheet.create({
   errorText: { color: '#a12622', fontSize: 13, lineHeight: 19, textAlign: 'center' },
   saveErrorCard: { padding: 12, borderRadius: 12, backgroundColor: '#fff4f1' },
   listingList: { gap: 10 },
+  skeletonCard: { overflow: 'hidden', borderRadius: 18, borderWidth: 1, borderColor: '#e1e9e3', backgroundColor: '#fff' },
+  skeletonImage: { height: 190, backgroundColor: '#e5eae6' },
+  skeletonCopy: { gap: 10, padding: 15 },
+  skeletonTitle: { width: '72%', height: 18, borderRadius: 9, backgroundColor: '#e5eae6' },
+  skeletonLine: { width: '52%', height: 12, borderRadius: 6, backgroundColor: '#edf0ed' },
+  skeletonPrice: { width: '38%', height: 15, borderRadius: 7, backgroundColor: '#e5eae6' },
+  skeletonLineShort: { width: '68%', height: 12, borderRadius: 6, backgroundColor: '#edf0ed' },
   listingCard: { overflow: 'hidden', borderRadius: 18, borderWidth: 1, borderColor: '#d8e6dc', backgroundColor: '#fff' },
   listingPhotoWrap: { position: 'relative' },
   listingImage: { width: '100%', height: 190, backgroundColor: '#dfe9e2' },

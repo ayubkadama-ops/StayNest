@@ -14,16 +14,28 @@ import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import AnimatedPressable from '@/components/AnimatedPressable';
+import { playHaptic } from '@/constants/haptics';
 import { requestPasswordReset, resolveMediaUrl } from '@/constants/marketplaceApi';
 import { isListingCategory } from '@/constants/listingCategories';
 
 export default function AccountScreen() {
   const { user, loading, error: sessionError, signIn, signInAdminGate, signOut, stopImpersonation } = useAuth();
-  const params = useLocalSearchParams<{ returnListingCategory?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    returnListingCategory?: string | string[];
+    returnTo?: string | string[];
+  }>();
   const rawReturnCategory = Array.isArray(params.returnListingCategory)
     ? params.returnListingCategory[0]
     : params.returnListingCategory;
   const returnListingCategory = isListingCategory(rawReturnCategory) ? rawReturnCategory : null;
+  const rawReturnTo = Array.isArray(params.returnTo) ? params.returnTo[0] : params.returnTo;
+  const returnTo = rawReturnTo?.startsWith('/')
+    && !rawReturnTo.startsWith('//')
+    && !rawReturnTo.startsWith('/(tabs)/account')
+    && !rawReturnTo.startsWith('/signup')
+    ? rawReturnTo
+    : null;
   const router = useRouter();
   const [adminMode, setAdminMode] = useState(false);
   const [loginIdentifier, setLoginIdentifier] = useState('');
@@ -79,6 +91,7 @@ export default function AccountScreen() {
     try {
       if (adminMode) {
         await signInAdminGate(username, password);
+        void playHaptic('success');
         setPassword('');
         setMfaCode('');
         setAwaitingMfa(false);
@@ -87,10 +100,12 @@ export default function AccountScreen() {
       } else {
         const result = await signIn(loginIdentifier, password, rememberMe, awaitingMfa ? mfaCode : undefined);
         if (result.mfaRequired) {
+          void playHaptic('tap');
           setAwaitingMfa(true);
           setFormError(null);
           return;
         }
+        void playHaptic('success');
         if (result.user.roles.includes('administrator')) {
           setPassword('');
           setMfaCode('');
@@ -113,11 +128,19 @@ export default function AccountScreen() {
           }
           setFormError('You signed in, but this account is not allowed to host listings. Use an active agent, owner, agency, or developer account.');
         }
+        if (returnTo) {
+          setPassword('');
+          setMfaCode('');
+          setAwaitingMfa(false);
+          router.replace(returnTo as Href);
+          return;
+        }
       }
       setPassword('');
       setMfaCode('');
       setAwaitingMfa(false);
     } catch (requestError: unknown) {
+      void playHaptic('error');
       setFormError(
         requestError instanceof Error
           ? requestError.message
@@ -137,6 +160,7 @@ export default function AccountScreen() {
       setMfaCode('');
       setAwaitingMfa(false);
     } catch (requestError: unknown) {
+      void playHaptic('error');
       setFormError(
         requestError instanceof Error
           ? requestError.message
@@ -469,7 +493,7 @@ export default function AccountScreen() {
                 </Pressable>
               </>
             ) : (
-              <Pressable
+              <AnimatedPressable
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={submit}
@@ -483,7 +507,7 @@ export default function AccountScreen() {
                         ? 'Sign in to admin'
                         : 'Sign in'}
                 </Text>
-              </Pressable>
+              </AnimatedPressable>
             )}
 
             {!adminMode && !recoveryOpen ? (
@@ -503,7 +527,12 @@ export default function AccountScreen() {
                 </Pressable>
                 <View style={styles.signupRow}>
                   <Text style={styles.bodyText}>New to Makazi Go?</Text>
-                  <Link href="/signup" asChild>
+                  <Link
+                    href={{
+                      pathname: '/signup',
+                      params: returnTo ? { returnTo } : undefined,
+                    }}
+                    asChild>
                     <Pressable accessibilityRole="button" style={styles.signupLink}>
                       <Text style={styles.modeButtonText}>Create an account</Text>
                     </Pressable>

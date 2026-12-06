@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   ActivityIndicator,
   Alert,
   Image,
   Linking,
+  Modal,
   Pressable,
   ScrollView,
   Share,
@@ -13,10 +15,14 @@ import {
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Reanimated, { runOnJS, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import CalendarDateField from '@/components/CalendarDateField';
+import AnimatedPressable from '@/components/AnimatedPressable';
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import { playHaptic } from '@/constants/haptics';
 import {
   createBookingRequest,
   getListingDetails,
@@ -57,10 +63,34 @@ export default function ListingScreen() {
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingSubmitting, setBookingSubmitting] = useState(false);
   const [bookingReceipt, setBookingReceipt] = useState<BookingRequestReceipt | null>(null);
+  const [confirmationDismissed, setConfirmationDismissed] = useState(false);
   const [savingListing, setSavingListing] = useState(false);
   const [updatingLike, setUpdatingLike] = useState(false);
   const idempotencyKey = useRef<string | null>(null);
   const bookingInFlight = useRef(false);
+  const confirmationScale = useRef(new Animated.Value(0)).current;
+  const likeScale = useRef(new Animated.Value(1)).current;
+  const galleryScale = useSharedValue(1);
+  const galleryBaseScale = useSharedValue(1);
+
+  useEffect(() => {
+    if (!bookingReceipt) return;
+    setConfirmationDismissed(false);
+    confirmationScale.setValue(0);
+    Animated.spring(confirmationScale, {
+      toValue: 1,
+      damping: 12,
+      stiffness: 180,
+      useNativeDriver: true,
+    }).start();
+    void playHaptic('success');
+  }, [bookingReceipt, confirmationScale]);
+  const promptSignIn = () => {
+    router.push({
+      pathname: '/(tabs)/account',
+      params: { returnTo: `/listing?id=${encodeURIComponent(String(id || ''))}` },
+    });
+  };
 
   useEffect(() => {
     let active = true;
@@ -122,7 +152,10 @@ export default function ListingScreen() {
   }, [id, retryKey, user?.id]);
 
   const listing = details?.listing;
-  const mediaItems = details?.media.filter((item) => item.mediaType !== 'video') ?? [];
+  const mediaItems = useMemo(
+    () => details?.media.filter((item) => item.mediaType !== 'video') ?? [],
+    [details?.media],
+  );
   const selectedImage = resolveMediaUrl(selectedMedia, 1200);
   const price = listing?.salePrice ?? listing?.nightlyPrice ?? listing?.monthlyPrice ?? listing?.yearlyPrice ?? null;
   const period = listing?.salePrice !== null && listing?.salePrice !== undefined
@@ -135,6 +168,30 @@ export default function ListingScreen() {
           ? 'year'
           : null;
   const amenities = listing?.amenities?.split(',').map((amenity) => amenity.trim()).filter(Boolean) ?? [];
+  const galleryImageStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: galleryScale.value }],
+  }));
+  const stepGallery = useCallback((direction: number) => {
+    if (mediaItems.length < 2) return;
+    const activeIndex = mediaItems.findIndex((item) => item.mediaUrl === selectedMedia);
+    const nextIndex = (Math.max(0, activeIndex) + direction + mediaItems.length) % mediaItems.length;
+    setSelectedMedia(mediaItems[nextIndex].mediaUrl);
+  }, [mediaItems, selectedMedia]);
+  const galleryGesture = useMemo(() => Gesture.Simultaneous(
+    Gesture.Pinch()
+      .onUpdate((event) => {
+        galleryScale.value = Math.max(1, Math.min(4, galleryBaseScale.value * event.scale));
+      })
+      .onEnd(() => { galleryBaseScale.value = galleryScale.value; }),
+    Gesture.Pan().onEnd((event) => {
+      if (galleryScale.value > 1.05 || Math.abs(event.translationX) < 70) return;
+      runOnJS(stepGallery)(event.translationX < 0 ? 1 : -1);
+    }),
+  ), [galleryBaseScale, galleryScale, stepGallery]);
+  useEffect(() => {
+    galleryScale.value = withSpring(1);
+    galleryBaseScale.value = 1;
+  }, [galleryBaseScale, galleryScale, selectedMedia]);
   const agentName = [listing?.agentFirstName, listing?.agentLastName].filter(Boolean).join(' ');
   const canRequestStay = ['stay', 'both'].includes(listing?.transactionType || '');
   const canRequestRental = ['rent', 'both'].includes(listing?.transactionType || '')
@@ -176,7 +233,7 @@ export default function ListingScreen() {
         'A tenant account is required to send a booking or viewing request. Your property will remain open when you return.',
         [
           { text: 'Not now', style: 'cancel' },
-          { text: 'Sign in', onPress: () => router.push('/(tabs)/account') },
+          { text: 'Sign in', onPress: promptSignIn },
         ],
       );
       return;
@@ -232,6 +289,7 @@ export default function ListingScreen() {
       setBookingReceipt(receipt);
       idempotencyKey.current = null;
     } catch (requestError: unknown) {
+      void playHaptic('error');
       setBookingError(
         requestError instanceof Error ? requestError.message : 'The request could not be sent. Please try again.',
       );
@@ -248,7 +306,7 @@ export default function ListingScreen() {
         'A tenant account is required to manage saved properties.',
         [
           { text: 'Not now', style: 'cancel' },
-          { text: 'Sign in', onPress: () => router.push('/(tabs)/account') },
+          { text: 'Sign in', onPress: promptSignIn },
         ],
       );
       return;
@@ -262,6 +320,7 @@ export default function ListingScreen() {
         ? { ...current, listing: { ...current.listing, saved } }
         : current);
     } catch (requestError: unknown) {
+      void playHaptic('error');
       Alert.alert(
         'Could not update saved properties',
         requestError instanceof Error ? requestError.message : 'Please try again.',
@@ -274,7 +333,10 @@ export default function ListingScreen() {
   const toggleLikedListing = async () => {
     if (!listing) return;
     if (!user) {
-      Alert.alert('Sign in to like properties', 'A signed-in account is required.');
+      Alert.alert('Sign in to like properties', 'A signed-in account is required.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Sign in', onPress: promptSignIn },
+      ]);
       return;
     }
     if (updatingLike) return;
@@ -285,7 +347,14 @@ export default function ListingScreen() {
       setDetails((current) => current
         ? { ...current, listing: { ...current.listing, liked } }
         : current);
+      if (liked) {
+        Animated.sequence([
+          Animated.spring(likeScale, { toValue: 1.28, damping: 7, stiffness: 260, useNativeDriver: true }),
+          Animated.spring(likeScale, { toValue: 1, damping: 8, stiffness: 220, useNativeDriver: true }),
+        ]).start();
+      }
     } catch (requestError: unknown) {
+      void playHaptic('error');
       Alert.alert('Could not update like', requestError instanceof Error ? requestError.message : 'Please try again.');
     } finally {
       setUpdatingLike(false);
@@ -305,9 +374,13 @@ export default function ListingScreen() {
   const reportListingAction = () => {
     if (!listing) return;
     if (!user) {
-      Alert.alert('Sign in to report', 'A signed-in account is required.');
+      Alert.alert('Sign in to report', 'A signed-in account is required.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Sign in', onPress: promptSignIn },
+      ]);
       return;
     }
+    void playHaptic('warning');
     Alert.alert(
       'Report this property?',
       'The Makazi Go safety team will assess the listing.',
@@ -331,7 +404,7 @@ export default function ListingScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
-      <Stack.Screen options={{ title: 'Property details', headerShown: true }} />
+      <Stack.Screen options={{ title: 'Property details', headerShown: true, animation: 'slide_from_right' }} />
       <StatusBar style="dark" />
       {loading ? (
         <View style={styles.centered}>
@@ -344,12 +417,12 @@ export default function ListingScreen() {
           <Text style={styles.errorText}>{error}</Text>
           <View style={styles.errorActions}>
             {id ? (
-              <Pressable
+              <AnimatedPressable
                 accessibilityRole="button"
                 onPress={() => setRetryKey((key) => key + 1)}
                 style={styles.backButton}>
                 <Text style={styles.backButtonText}>Try again</Text>
-              </Pressable>
+              </AnimatedPressable>
             ) : null}
             <Pressable accessibilityRole="button" onPress={() => router.back()} style={styles.secondaryButton}>
               <Text style={styles.secondaryButtonText}>Go back</Text>
@@ -359,7 +432,17 @@ export default function ListingScreen() {
       ) : listing ? (
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           {selectedImage ? (
-            <Image source={{ uri: selectedImage }} style={styles.heroImage} />
+            <View style={[styles.heroImage, styles.heroImageClip]}>
+              <GestureDetector gesture={galleryGesture}>
+                <Reanimated.Image
+                  accessibilityLabel={`${listing.title} property photo`}
+                  resizeMode="cover"
+                  sharedTransitionTag={`listing-image-${listing.id}`}
+                  source={{ uri: selectedImage }}
+                  style={[StyleSheet.absoluteFill, galleryImageStyle]}
+                />
+              </GestureDetector>
+            </View>
           ) : (
             <View style={[styles.heroImage, styles.imagePlaceholder]}>
               <Text style={styles.placeholderText}>Makazi Go</Text>
@@ -412,7 +495,7 @@ export default function ListingScreen() {
                 ? `${listing.currency || 'TZS'} ${price.toLocaleString()} / ${period}`
                 : 'Contact agent for pricing'}
             </Text>
-            <Pressable
+            <AnimatedPressable
               accessibilityRole="button"
               accessibilityState={{ selected: listing.saved === true, disabled: savingListing }}
               disabled={savingListing}
@@ -421,24 +504,28 @@ export default function ListingScreen() {
               <Text style={styles.savePropertyText}>
                 {savingListing ? 'Saving…' : listing.saved === true ? 'Remove from saved properties' : 'Save property'}
               </Text>
-            </Pressable>
+            </AnimatedPressable>
             <View style={styles.propertyActions}>
-              <Pressable
+              <AnimatedPressable
                 accessibilityRole="button"
                 accessibilityState={{ selected: listing.liked === true, disabled: updatingLike }}
                 disabled={updatingLike}
                 onPress={() => void toggleLikedListing()}
                 style={styles.propertyActionButton}>
-                <Text style={styles.propertyActionText}>
+                <Animated.Text style={[
+                  styles.propertyActionText,
+                  listing.liked === true && styles.likedActionText,
+                  { transform: [{ scale: likeScale }] },
+                ]}>
                   {updatingLike ? 'Saving…' : listing.liked === true ? '♥ Liked' : '♡ Like'}
-                </Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => void shareListing()} style={styles.propertyActionButton}>
+                </Animated.Text>
+              </AnimatedPressable>
+              <AnimatedPressable accessibilityRole="button" onPress={() => void shareListing()} style={styles.propertyActionButton}>
                 <Text style={styles.propertyActionText}>Share</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={reportListingAction} style={styles.propertyActionButton}>
+              </AnimatedPressable>
+              <AnimatedPressable accessibilityRole="button" onPress={reportListingAction} style={styles.propertyActionButton}>
                 <Text style={styles.propertyActionText}>Report</Text>
-              </Pressable>
+              </AnimatedPressable>
             </View>
 
             <View style={styles.factsCard}>
@@ -713,7 +800,7 @@ export default function ListingScreen() {
                   </Text>
                 </View>
               ) : (
-                <Pressable
+                <AnimatedPressable
                   accessibilityRole="button"
                   disabled={bookingSubmitting
                     || (activeBookingKind === 'stay' && (!stayQuote || !guestCountValid))
@@ -735,7 +822,7 @@ export default function ListingScreen() {
                         : activeBookingKind === 'rental' ? 'Send rental request'
                         : activeBookingKind === 'venue' ? 'Send venue request' : 'Send viewing request'}
                   </Text>
-                </Pressable>
+                </AnimatedPressable>
               )}
             </Section>
 
@@ -886,6 +973,39 @@ export default function ListingScreen() {
           </View>
         </ScrollView>
       ) : null}
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setConfirmationDismissed(true)}
+        transparent
+        visible={Boolean(bookingReceipt && !confirmationDismissed)}>
+        {bookingReceipt ? (
+          <View style={styles.confirmationOverlay}>
+            <Animated.View style={[styles.confirmationCard, { transform: [{ scale: confirmationScale }] }]}>
+              <View accessibilityLabel="Request submitted" accessible style={styles.confirmationCheck}>
+                <Text style={styles.confirmationCheckText}>✓</Text>
+              </View>
+              <Text accessibilityRole="header" style={styles.confirmationTitle}>Request submitted</Text>
+              <Text style={styles.confirmationCode}>Confirmation · {bookingReceipt.bookingCode}</Text>
+              <Text style={styles.bodyText}>
+                {bookingReceipt.bookingKind === 'viewing'
+                  ? 'Your viewing request was sent to the property host.'
+                  : `Your ${bookingReceipt.bookingKind} request was sent to the property host. No payment has been charged.`}
+              </Text>
+              {bookingReceipt.amount > 0 ? (
+                <Text style={styles.confirmationAmount}>
+                  Estimated total · {listing?.currency || 'TZS'} {bookingReceipt.amount.toLocaleString()}
+                </Text>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setConfirmationDismissed(true)}
+                style={styles.confirmationButton}>
+                <Text style={styles.confirmationButtonText}>Continue</Text>
+              </Pressable>
+            </Animated.View>
+          </View>
+        ) : null}
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1145,6 +1265,73 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '800',
   },
+  confirmationOverlay: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 22,
+    backgroundColor: 'rgba(5, 28, 20, 0.62)',
+  },
+  confirmationCard: {
+    width: '100%',
+    maxWidth: 420,
+    alignItems: 'center',
+    padding: 24,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.7)',
+    backgroundColor: 'rgba(250,255,252,0.96)',
+    shadowColor: '#001c12',
+    shadowOpacity: 0.2,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 14,
+  },
+  confirmationCheck: {
+    width: 64,
+    height: 64,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 32,
+    backgroundColor: '#d9f3e5',
+  },
+  confirmationCheckText: {
+    color: '#087f5b',
+    fontSize: 38,
+    fontWeight: '800',
+  },
+  confirmationTitle: {
+    marginTop: 16,
+    color: '#173222',
+    fontSize: 23,
+    fontWeight: '800',
+  },
+  confirmationCode: {
+    marginTop: 5,
+    color: '#087f5b',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  confirmationAmount: {
+    marginTop: 10,
+    color: '#173222',
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  confirmationButton: {
+    minHeight: 46,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 20,
+    borderRadius: 14,
+    backgroundColor: '#087f5b',
+  },
+  confirmationButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '800',
+  },
   submitBookingButton: {
     minHeight: 48,
     alignItems: 'center',
@@ -1166,6 +1353,9 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 300,
     backgroundColor: '#e8f3ec',
+  },
+  heroImageClip: {
+    overflow: 'hidden',
   },
   imagePlaceholder: {
     alignItems: 'center',
@@ -1276,6 +1466,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  likedActionText: { color: '#c52b55' },
   factsCard: {
     flexDirection: 'row',
     flexWrap: 'wrap',

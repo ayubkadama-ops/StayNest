@@ -65,7 +65,7 @@ export async function notifyUser(userId, { type, title, body, data = {} }) {
   const result = { pushSent: 0, emailSent: false, smsSent: false };
   const failures = [];
   for (const [name, deliver] of [
-    ['push', () => deliverExpoPush(userId, { title, body, data })],
+    ['push', () => deliverExpoPush(userId, { title, body, data: { ...data, type } })],
     ['email', () => users[0].email ? sendBrandedEmail({ to: users[0].email, subject: title, text: body }) : false],
     ['sms', () => users[0].phone ? deliverSms(users[0].phone, body) : false]
   ]) {

@@ -10,7 +10,7 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link, useLocalSearchParams } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
@@ -405,6 +405,7 @@ function AdminListingCard({
   busy: boolean;
   onDecision: (listing: AdminListing, decision: AdminListingDecision) => void;
 }) {
+  const router = useRouter();
   const price = listing.nightlyPrice ?? listing.monthlyPrice;
   const period = listing.nightlyPrice !== null ? 'night' : 'month';
   const cover = resolveMediaUrl(listing.coverUrl, 1200);
@@ -420,9 +421,26 @@ function AdminListingCard({
           <Image accessibilityLabel={`${listing.title} listing photo`} source={{ uri: cover }} style={styles.coverImage} />
         </AdminImagePreview>
       ) : null}
-      <Text style={styles.cardTitle}>{listing.title}</Text>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => router.push(`/admin-operations?section=property-checks&listingId=${listing.id}` as Href)}>
+        <Text style={styles.cardTitle}>{listing.title}</Text>
+      </Pressable>
       <Text style={styles.bodyText}>{listing.city || 'Location not listed'}</Text>
-      <Text style={styles.bodyText}>Submitted by {listing.ownerName}</Text>
+      <View style={styles.ownerRow}>
+        <Text style={styles.bodyText}>Submitted by</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push(`/admin-user-detail?id=${listing.ownerId}` as Href)}>
+          <Text style={styles.ownerLink}>{listing.ownerName}</Text>
+        </Pressable>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => router.push(`/admin-operations?section=property-checks&listingId=${listing.id}` as Href)}
+        style={styles.reviewChecksButton}>
+        <Text style={styles.reviewChecksText}>Review approval checks →</Text>
+      </Pressable>
       <Text style={styles.price}>
         {price !== null
           ? `${listing.currency || 'TZS'} ${price.toLocaleString()} / ${period}`
@@ -510,6 +528,29 @@ const styles = StyleSheet.create({
     color: '#53665b',
     fontSize: 13,
     lineHeight: 19,
+  },
+  ownerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  ownerLink: {
+    marginTop: 7,
+    color: '#087f5b',
+    fontSize: 13,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+  },
+  reviewChecksButton: {
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    paddingVertical: 5,
+  },
+  reviewChecksText: {
+    color: '#087f5b',
+    fontSize: 13,
+    fontWeight: '700',
   },
   statusRow: {
     gap: 8,

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -7,12 +7,14 @@ import {
   ScrollView,
   StyleSheet,
 } from 'react-native';
+import Animated, { BounceIn, FadeInDown } from 'react-native-reanimated';
 import { Link, Stack, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import { playHaptic } from '@/constants/haptics';
 import {
   getSystemNotifications,
   getNotificationDeviceStatus,
@@ -69,6 +71,7 @@ export default function NotificationsScreen() {
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState<string | null>(null);
+  const previousUnread = useRef<number | null>(null);
 
   const loadNotifications = useCallback(async () => {
     setLoading(true);
@@ -78,6 +81,10 @@ export default function NotificationsScreen() {
       const result = await getSystemNotifications();
       setNotifications(result.notifications);
       setUnread(result.unread);
+      if (previousUnread.current !== null && result.unread > previousUnread.current) {
+        void playHaptic('tap');
+      }
+      previousUnread.current = result.unread;
       try {
         const pushStatus = await getNotificationDeviceStatus();
         setPushEnabled(pushStatus.enabled);
@@ -92,6 +99,7 @@ export default function NotificationsScreen() {
           const readAt = new Date().toISOString();
           setNotifications((current) => current.map((item) => ({ ...item, readAt: item.readAt ?? readAt })));
           setUnread(0);
+          previousUnread.current = 0;
         } catch (requestError: unknown) {
           setReadError(
             requestError instanceof Error
@@ -189,9 +197,9 @@ export default function NotificationsScreen() {
               <Text style={styles.bodyText}>Account, booking, and marketplace activity appears here. Messages stay in your separate inbox.</Text>
             </View>
             {unread > 0 ? (
-              <View accessibilityLabel={`${unread} unread notifications`} style={styles.unreadBadge}>
+              <Animated.View entering={BounceIn.springify()} accessibilityLabel={`${unread} unread notifications`} style={styles.unreadBadge}>
                 <Text style={styles.unreadText}>{unread > 99 ? '99+' : unread}</Text>
-              </View>
+              </Animated.View>
             ) : null}
           </View>
           <Link href="/messages" asChild>
@@ -238,12 +246,12 @@ export default function NotificationsScreen() {
               </Pressable>
             </View>
           ) : null}
-          {notifications.length ? notifications.map((notification) => {
+          {notifications.length ? notifications.map((notification, index) => {
             const data = notificationData(notification.data);
             const bookingId = safeId(data?.bookingId);
             const listingId = safeId(data?.listingId);
             return (
-              <View key={notification.id} style={[styles.card, !notification.readAt && styles.unreadCard]}>
+              <Animated.View entering={FadeInDown.delay(Math.min(index, 6) * 45).duration(280)} key={notification.id} style={[styles.card, !notification.readAt && styles.unreadCard]}>
                 <Text style={styles.category}>{categoryFor(notification.type)}</Text>
                 <Text style={styles.notificationTitle}>{notification.title}</Text>
                 {notification.body ? <Text style={styles.bodyText}>{notification.body}</Text> : null}
@@ -262,7 +270,7 @@ export default function NotificationsScreen() {
                     </Pressable>
                   </Link>
                 ) : null}
-              </View>
+              </Animated.View>
             );
           }) : !error ? (
             <View style={styles.emptyCard}>

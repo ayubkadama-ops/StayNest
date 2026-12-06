@@ -2,13 +2,17 @@ import { useFonts } from 'expo-font';
 import { DefaultTheme, Stack, ThemeProvider, usePathname, useRouter, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
-import { useEffect, useRef } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
 import { AuthProvider, useAuth } from '@/components/AuthProvider';
 import PersistentNavigation from '@/components/PersistentNavigation';
+import WelcomeExperience from '@/components/WelcomeExperience';
+import { playHaptic } from '@/constants/haptics';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -55,15 +59,66 @@ export default function RootLayout() {
   }
 
   return (
-    <SafeAreaProvider>
-      <AuthProvider>
-        <RootLayoutNav />
-      </AuthProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <SafeAreaProvider>
+        <AuthProvider>
+          <RootLayoutNav />
+        </AuthProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 
 function RootLayoutNav() {
+  const router = useRouter();
+  const { user, loading } = useAuth();
+  const [welcomeDismissed, setWelcomeDismissed] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void AsyncStorage.getItem('makazigo.welcome.completed')
+      .then((value) => {
+        if (active) setWelcomeDismissed(value === 'true');
+      })
+      .catch((storageError: unknown) => {
+        if (active) {
+          setWelcomeDismissed(false);
+          console.error('Welcome state could not be loaded:', storageError);
+        }
+      });
+    return () => { active = false; };
+  }, []);
+
+  const finishWelcome = async (destination: '/(tabs)/account' | '/signup' | null) => {
+    try {
+      await AsyncStorage.setItem('makazigo.welcome.completed', 'true');
+      setWelcomeDismissed(true);
+      if (destination) router.push(destination);
+    } catch (storageError: unknown) {
+      console.error('Welcome state could not be saved:', storageError);
+      setWelcomeDismissed(true);
+      if (destination) router.push(destination);
+    }
+  };
+
+  if (welcomeDismissed === null || loading) {
+    return (
+      <View style={styles.loadingRoot}>
+        <ActivityIndicator color="#ffffff" size="large" />
+      </View>
+    );
+  }
+
+  if (!user && !welcomeDismissed) {
+    return (
+      <WelcomeExperience
+        onContinueAsGuest={() => { void finishWelcome(null); }}
+        onCreateAccount={() => { void finishWelcome('/signup'); }}
+        onSignIn={() => { void finishWelcome('/(tabs)/account'); }}
+      />
+    );
+  }
+
   return (
     <ThemeProvider value={DefaultTheme}>
       <View style={styles.root}>
@@ -126,10 +181,25 @@ function NotificationResponseRouter() {
     };
 
     const subscription = Notifications.addNotificationResponseReceivedListener(openNotification);
+    const receivedSubscription = Notifications.addNotificationReceivedListener((notification) => {
+      const type = String(notification.request.content.data?.type || '');
+      if (type === 'payment_completed' || type === 'booking_confirmed') {
+        void playHaptic('success');
+      } else if (type === 'payment_failed') {
+        void playHaptic('error');
+      } else if (type === 'booking_declined') {
+        void playHaptic('warning');
+      } else {
+        void playHaptic('tap');
+      }
+    });
     void Notifications.getLastNotificationResponseAsync().then((response) => {
       if (response) openNotification(response);
     });
-    return () => subscription.remove();
+    return () => {
+      subscription.remove();
+      receivedSubscription.remove();
+    };
   }, [router, user?.roles]);
 
   return null;
@@ -137,4 +207,5 @@ function NotificationResponseRouter() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  loadingRoot: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#062b22' },
 });

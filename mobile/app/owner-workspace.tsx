@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import { playHaptic } from '@/constants/haptics';
 import {
   getAgentDirectory,
   getOwnerDashboard,
@@ -185,6 +186,7 @@ export default function OwnerWorkspaceScreen() {
   };
 
   const revokeAgent = (listingId: number, title: string) => {
+    void playHaptic('warning');
     Alert.alert('Remove this agent?', `They will lose management access to "${title}".`, [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -195,10 +197,14 @@ export default function OwnerWorkspaceScreen() {
           setError(null);
           void revokeAgentFromOwnerListing(listingId)
             .then(() => {
+              void playHaptic('success');
               setMessage('Agent access removed.');
               setRefreshKey((key) => key + 1);
             })
-            .catch((requestError: unknown) => setError(messageOf(requestError, 'Agent access could not be removed.')))
+            .catch((requestError: unknown) => {
+              void playHaptic('error');
+              setError(messageOf(requestError, 'Agent access could not be removed.'));
+            })
             .finally(() => setBusyListingId(null));
         },
       },
