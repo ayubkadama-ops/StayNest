@@ -56,7 +56,7 @@ export default function GoogleAuthButton({ label, disabled = false, onCode, onEr
       {busy ? (
         <ActivityIndicator color="#4285f4" size="small" />
       ) : (
-        <Svg accessibilityElementsHidden width={24} height={24} viewBox="0 0 24 24">
+        <Svg width={24} height={24} viewBox="0 0 24 24">
           <Path
             fill="#4285F4"
             d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
