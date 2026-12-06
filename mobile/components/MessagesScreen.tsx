@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { SymbolView } from 'expo-symbols';
 import Animated, { BounceIn } from 'react-native-reanimated';
 import {
+  AppState,
   ActivityIndicator,
   Pressable,
   RefreshControl,
@@ -37,9 +38,12 @@ export default function MessagesScreen() {
   const [unreadError, setUnreadError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const previousUnread = useRef<number | null>(null);
+  const requestInFlight = useRef(false);
 
-  const loadInbox = useCallback(async () => {
-    setLoading(true);
+  const loadInbox = useCallback(async (silent = false) => {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
+    if (!silent) setLoading(true);
     setError(null);
     setUnreadError(null);
     try {
@@ -58,17 +62,28 @@ export default function MessagesScreen() {
     } catch (requestError: unknown) {
       setError(requestError instanceof Error ? requestError.message : 'Your inbox could not be loaded.');
     } finally {
-      setLoading(false);
+      requestInFlight.current = false;
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useFocusEffect(useCallback(() => {
-    if (sessionLoading) return;
+    if (sessionLoading) return undefined;
     if (!user) {
       setLoading(false);
-      return;
+      return undefined;
     }
     void loadInbox();
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void loadInbox(true);
+    }, 10_000);
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void loadInbox(true);
+    });
+    return () => {
+      clearInterval(interval);
+      appState.remove();
+    };
   }, [loadInbox, retryKey, sessionLoading, user?.id]));
 
   const refreshInbox = async () => {

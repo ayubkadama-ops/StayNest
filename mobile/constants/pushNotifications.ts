@@ -30,15 +30,16 @@ async function registerPushDevice(requestPermission: boolean): Promise<boolean> 
   }
 
   if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('default', {
+    await Notifications.setNotificationChannelAsync('makazi-go-updates', {
       name: 'Makazi Go updates',
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: [0, 250, 250, 250],
       lightColor: '#087f5b',
+      sound: 'default',
     });
   }
   let permission = await Notifications.getPermissionsAsync();
-  if (!permission.granted && (requestPermission || permission.status === 'undetermined')) {
+  if (!permission.granted && requestPermission) {
     permission = await Notifications.requestPermissionsAsync();
   }
   if (!permission.granted && !requestPermission) return false;

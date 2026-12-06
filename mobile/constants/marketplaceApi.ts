@@ -1750,6 +1750,12 @@ export async function getUnreadMessageCount(): Promise<number> {
   return requiredCount(payload.unread, 'unread messages');
 }
 
+export async function getUnreadNotificationCount(): Promise<number> {
+  const payload = await getJson('/api/notifications/unread-count');
+  if (!isRecord(payload)) throw new Error('The server returned an invalid unread notification count.');
+  return requiredCount(payload.unread, 'unread notifications');
+}
+
 export async function sendMessage(recipientId: number, body: string): Promise<{ conversationId: number; messageId: number }> {
   const message = body.trim();
   if (!Number.isInteger(recipientId) || recipientId < 1) throw new Error('Choose a valid message recipient.');

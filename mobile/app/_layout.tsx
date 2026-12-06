@@ -166,10 +166,18 @@ function NotificationResponseRouter() {
       if (lastResponse.current === request.identifier) return;
       lastResponse.current = request.identifier;
       const data = request.content.data || {};
+      const conversationId = Number(data.conversationId);
+      const senderId = Number(data.senderId);
       const bookingId = Number(data.bookingId);
       const listingId = Number(data.listingId);
       const businessId = Number(data.businessId);
-      if (Number.isSafeInteger(bookingId) && bookingId > 0) {
+      if (Number.isSafeInteger(conversationId) && conversationId > 0
+        && Number.isSafeInteger(senderId) && senderId > 0) {
+        router.push({
+          pathname: '/conversation',
+          params: { id: String(conversationId), recipientId: String(senderId) },
+        });
+      } else if (Number.isSafeInteger(bookingId) && bookingId > 0) {
         router.push({ pathname: '/bookings', params: { bookingId: String(bookingId) } });
       } else if (Number.isSafeInteger(listingId) && listingId > 0) {
         router.push({ pathname: '/listing', params: { id: String(listingId) } });
@@ -193,9 +201,13 @@ function NotificationResponseRouter() {
         void playHaptic('tap');
       }
     });
-    void Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (response) openNotification(response);
-    });
+    void Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        if (response) openNotification(response);
+      })
+      .catch((notificationError: unknown) => {
+        console.error('The last notification response could not be read:', notificationError);
+      });
     return () => {
       subscription.remove();
       receivedSubscription.remove();

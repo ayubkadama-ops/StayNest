@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   Alert,
   ActivityIndicator,
   Image,
@@ -9,7 +10,7 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link, useRouter } from 'expo-router';
+import { Link, useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -149,6 +150,51 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
       });
     return () => { active = false; };
   }, [filters, retryKey]);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    let requestInFlight = false;
+    const refreshLatestListings = async () => {
+      if (!active || requestInFlight || AppState.currentState !== 'active') return;
+      requestInFlight = true;
+      try {
+        const latest = await discoverListings(filters);
+        if (!active) return;
+        const latestIds = new Set(latest.listings.map((item) => item.id));
+        setListings((current) => [
+          ...latest.listings,
+          ...current.filter((item) => !latestIds.has(item.id)),
+        ]);
+        setResults((current) => {
+          if (!current) return latest;
+          const page = current.pagination.page;
+          return {
+            ...current,
+            pagination: {
+              ...latest.pagination,
+              page,
+              hasPrevious: page > 1,
+              hasNext: page < latest.pagination.totalPages,
+            },
+          };
+        });
+      } catch (requestError: unknown) {
+        if (active) console.warn('Live property updates could not be loaded:', requestError);
+      } finally {
+        requestInFlight = false;
+      }
+    };
+
+    const interval = setInterval(() => { void refreshLatestListings(); }, 30_000);
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshLatestListings();
+    });
+    return () => {
+      active = false;
+      clearInterval(interval);
+      appState.remove();
+    };
+  }, [filters]));
 
   const patchFilter = <K extends keyof DiscoveryFilters>(key: K, value: DiscoveryFilters[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));

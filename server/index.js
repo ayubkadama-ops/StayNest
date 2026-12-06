@@ -1814,6 +1814,19 @@ app.get('/api/notifications', requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.get('/api/notifications/unread-count', requireAuth, async (req, res, next) => {
+  try {
+    const [[row]] = await pool.query(
+      `SELECT COUNT(*) unread
+       FROM notifications
+       WHERE user_id=? AND type<>"new_message"
+       AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY AND read_at IS NULL`,
+      [req.session.user.id]
+    );
+    res.json({ unread: Number(row?.unread || 0) });
+  } catch (error) { next(error); }
+});
+
 app.post('/api/notifications/read', requireAuth, async (req, res, next) => {
   try {
     await pool.execute('UPDATE notifications SET read_at=COALESCE(read_at, UTC_TIMESTAMP()) WHERE user_id=? AND type<>"new_message" AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY', [req.session.user.id]);

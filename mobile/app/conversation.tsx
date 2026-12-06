@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
+  AppState,
   ActivityIndicator,
   Alert,
   Pressable,
@@ -8,7 +9,7 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link, Stack, useLocalSearchParams } from 'expo-router';
+import { Link, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -53,6 +54,7 @@ export default function ConversationScreen() {
   const [blocked, setBlocked] = useState(false);
   const [moderationBusy, setModerationBusy] = useState(false);
   const [moderationError, setModerationError] = useState<string | null>(null);
+  const historyRequestInFlight = useRef(false);
 
   const loadBlockStatus = useCallback(async () => {
     if (recipientId === null) return;
@@ -64,35 +66,61 @@ export default function ConversationScreen() {
     }
   }, [recipientId]);
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (silent = false) => {
     if (conversationId === null) {
       setError('Choose a valid conversation.');
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError(null);
+    if (historyRequestInFlight.current) return;
+    historyRequestInFlight.current = true;
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const result = await getConversationMessages(conversationId);
-      setMessages(result.messages);
-      setHasOlderMessages(result.messages.length === result.limit);
-      setNextPage(2);
+      const recentIds = new Set(result.messages.map((message) => message.id));
+      setMessages((current) => {
+        const olderMessages = current.filter((message) => !recentIds.has(message.id));
+        return [...olderMessages, ...result.messages].sort((left, right) => (
+          left.createdAt.localeCompare(right.createdAt) || left.id - right.id
+        ));
+      });
+      setHasOlderMessages((current) => current || result.messages.length === result.limit);
+      setError(null);
+      if (silent) setHistoryError(null);
     } catch (requestError: unknown) {
-      setError(requestError instanceof Error ? requestError.message : 'Conversation history could not be loaded.');
+      const message = requestError instanceof Error
+        ? requestError.message
+        : 'Conversation history could not be loaded.';
+      if (silent) setHistoryError(`Live messages could not be refreshed: ${message}`);
+      else setError(message);
     } finally {
-      setLoading(false);
+      historyRequestInFlight.current = false;
+      if (!silent) setLoading(false);
     }
   }, [conversationId]);
 
-  useEffect(() => {
-    if (sessionLoading) return;
+  useFocusEffect(useCallback(() => {
+    if (sessionLoading) return undefined;
     if (!user) {
       setLoading(false);
-      return;
+      return undefined;
     }
     void loadHistory();
     void loadBlockStatus();
-  }, [loadBlockStatus, loadHistory, sessionLoading, user?.id]);
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void loadHistory(true);
+    }, 7_000);
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void loadHistory(true);
+    });
+    return () => {
+      clearInterval(interval);
+      appState.remove();
+    };
+  }, [loadBlockStatus, loadHistory, sessionLoading, user?.id]));
 
   const refreshHistory = async () => {
     setRefreshing(true);

@@ -34,7 +34,8 @@ async function deliverExpoPush(userId, { title, body, data }) {
         body,
         data,
         sound: 'default',
-        priority: 'high'
+        priority: 'high',
+        channelId: 'makazi-go-updates'
       })))
     });
     if (!response.ok) throw new Error(`Expo push service returned ${response.status}`);

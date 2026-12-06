@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import {
+  AppState,
   ActivityIndicator,
   Pressable,
   Platform,
@@ -72,9 +73,12 @@ export default function NotificationsScreen() {
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState<string | null>(null);
   const previousUnread = useRef<number | null>(null);
+  const requestInFlight = useRef(false);
 
-  const loadNotifications = useCallback(async () => {
-    setLoading(true);
+  const loadNotifications = useCallback(async (silent = false) => {
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
+    if (!silent) setLoading(true);
     setError(null);
     setReadError(null);
     try {
@@ -85,13 +89,15 @@ export default function NotificationsScreen() {
         void playHaptic('tap');
       }
       previousUnread.current = result.unread;
-      try {
-        const pushStatus = await getNotificationDeviceStatus();
-        setPushEnabled(pushStatus.enabled);
-      } catch (requestError: unknown) {
-        setPushMessage(requestError instanceof Error
-          ? requestError.message
-          : 'Push notification status could not be checked.');
+      if (!silent) {
+        try {
+          const pushStatus = await getNotificationDeviceStatus();
+          setPushEnabled(pushStatus.enabled);
+        } catch (requestError: unknown) {
+          setPushMessage(requestError instanceof Error
+            ? requestError.message
+            : 'Push notification status could not be checked.');
+        }
       }
       if (result.unread > 0) {
         try {
@@ -111,17 +117,28 @@ export default function NotificationsScreen() {
     } catch (requestError: unknown) {
       setError(requestError instanceof Error ? requestError.message : 'Notifications could not be loaded.');
     } finally {
-      setLoading(false);
+      requestInFlight.current = false;
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useFocusEffect(useCallback(() => {
-    if (sessionLoading) return;
+    if (sessionLoading) return undefined;
     if (!user) {
       setLoading(false);
-      return;
+      return undefined;
     }
     void loadNotifications();
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void loadNotifications(true);
+    }, 10_000);
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void loadNotifications(true);
+    });
+    return () => {
+      clearInterval(interval);
+      appState.remove();
+    };
   }, [loadNotifications, retryKey, sessionLoading, user?.id]));
 
   const refreshNotifications = async () => {

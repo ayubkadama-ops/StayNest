@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { Modal, Pressable, StyleSheet } from 'react-native';
 
 import { Text, View } from '@/components/Themed';
 import AnimatedPressable from '@/components/AnimatedPressable';
@@ -81,66 +81,88 @@ export default function CalendarDateField({
         </Text>
         <Text style={styles.calendarIcon}>▦</Text>
       </AnimatedPressable>
-      {open ? (
-        <View style={styles.calendar}>
-          <View style={styles.monthHeader}>
-            <Pressable
-              accessibilityLabel="Previous month"
-              accessibilityRole="button"
-              disabled={!canGoBack}
-              onPress={() => {
-                void playHaptic('tap');
-                moveMonth(-1);
-              }}
-              style={[styles.monthButton, !canGoBack && styles.disabledButton]}>
-              <Text style={styles.monthButtonText}>‹</Text>
-            </Pressable>
-            <Text accessibilityRole="header" style={styles.monthLabel}>{monthLabel}</Text>
-            <Pressable
-              accessibilityLabel="Next month"
-              accessibilityRole="button"
-              onPress={() => {
-                void playHaptic('tap');
-                moveMonth(1);
-              }}
-              style={styles.monthButton}>
-              <Text style={styles.monthButtonText}>›</Text>
-            </Pressable>
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setOpen(false)}
+        transparent
+        visible={open}>
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            accessibilityLabel="Close calendar"
+            accessibilityRole="button"
+            onPress={() => setOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.calendar}>
+            <View style={styles.calendarTitleRow}>
+              <Text accessibilityRole="header" style={styles.calendarTitle}>Choose {label.toLowerCase()}</Text>
+              <Pressable
+                accessibilityLabel="Close calendar"
+                accessibilityRole="button"
+                onPress={() => setOpen(false)}
+                style={styles.closeButton}>
+                <Text style={styles.closeButtonText}>×</Text>
+              </Pressable>
+            </View>
+            <View style={styles.monthHeader}>
+              <Pressable
+                accessibilityLabel="Previous month"
+                accessibilityRole="button"
+                disabled={!canGoBack}
+                onPress={() => {
+                  void playHaptic('tap');
+                  moveMonth(-1);
+                }}
+                style={[styles.monthButton, !canGoBack && styles.disabledButton]}>
+                <Text style={styles.monthButtonText}>‹</Text>
+              </Pressable>
+              <Text accessibilityRole="header" style={styles.monthLabel}>{monthLabel}</Text>
+              <Pressable
+                accessibilityLabel="Next month"
+                accessibilityRole="button"
+                onPress={() => {
+                  void playHaptic('tap');
+                  moveMonth(1);
+                }}
+                style={styles.monthButton}>
+                <Text style={styles.monthButtonText}>›</Text>
+              </Pressable>
+            </View>
+            <View style={styles.grid}>
+              {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, index) => (
+                <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>
+              ))}
+              {Array.from({ length: firstWeekday }, (_, index) => (
+                <View key={`empty-${index}`} style={styles.dayCell} />
+              ))}
+              {days.map((day) => {
+                const date = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), day);
+                const dateValue = localDateValue(date);
+                const disabled = dateValue < minimumDate;
+                const selected = dateValue === value;
+                return (
+                  <AnimatedPressable
+                    accessibilityLabel={date.toLocaleDateString()}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected, disabled }}
+                    disabled={disabled}
+                    key={dateValue}
+                    onPress={() => {
+                      onChange(dateValue);
+                      setOpen(false);
+                    }}
+                    style={[styles.dayCell, selected && styles.selectedDay, disabled && styles.disabledDay]}>
+                    <Text style={[styles.dayText, selected && styles.selectedDayText, disabled && styles.disabledDayText]}>
+                      {day}
+                    </Text>
+                  </AnimatedPressable>
+                );
+              })}
+            </View>
+            <Text style={styles.hint}>Dates before {minimumDate} are unavailable.</Text>
           </View>
-          <View style={styles.grid}>
-            {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, index) => (
-              <Text key={`${day}-${index}`} style={styles.weekday}>{day}</Text>
-            ))}
-            {Array.from({ length: firstWeekday }, (_, index) => (
-              <View key={`empty-${index}`} style={styles.dayCell} />
-            ))}
-            {days.map((day) => {
-              const date = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), day);
-              const dateValue = localDateValue(date);
-              const disabled = dateValue < minimumDate;
-              const selected = dateValue === value;
-              return (
-                <AnimatedPressable
-                  accessibilityLabel={date.toLocaleDateString()}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected, disabled }}
-                  disabled={disabled}
-                  key={dateValue}
-                  onPress={() => {
-                    onChange(dateValue);
-                    setOpen(false);
-                  }}
-                  style={[styles.dayCell, selected && styles.selectedDay, disabled && styles.disabledDay]}>
-                  <Text style={[styles.dayText, selected && styles.selectedDayText, disabled && styles.disabledDayText]}>
-                    {day}
-                  </Text>
-                </AnimatedPressable>
-              );
-            })}
-          </View>
-          <Text style={styles.hint}>Dates before {minimumDate} are unavailable.</Text>
         </View>
-      ) : null}
+      </Modal>
     </View>
   );
 }
@@ -152,7 +174,12 @@ const styles = StyleSheet.create({
   dateText: { color: '#102b24', fontSize: 14 },
   placeholder: { color: '#718176', fontSize: 14 },
   calendarIcon: { color: '#087f5b', fontSize: 17, fontWeight: '800' },
-  calendar: { marginTop: 4, padding: 12, borderWidth: 1, borderColor: '#dce6e0', borderRadius: 14, backgroundColor: '#fff' },
+  modalBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20, backgroundColor: 'rgba(8,31,24,0.5)' },
+  calendar: { width: '100%', maxWidth: 380, padding: 16, borderWidth: 1, borderColor: '#dce6e0', borderRadius: 20, backgroundColor: '#fff', elevation: 12 },
+  calendarTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  calendarTitle: { color: '#173222', fontSize: 18, fontWeight: '800' },
+  closeButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: '#edf5ef' },
+  closeButtonText: { color: '#365347', fontSize: 22, lineHeight: 25, fontWeight: '700' },
   monthHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   monthButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#edf5ef' },
   disabledButton: { opacity: 0.4 },

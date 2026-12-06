@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
+  KeyboardAvoidingView,
   Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -209,7 +212,13 @@ export default function AccountScreen() {
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.keyboardAvoidingView}>
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode="on-drag">
         <Text style={styles.eyebrow}>MAKAZI GO</Text>
         <Text accessibilityRole="header" style={styles.title}>
           {user ? 'Your account' : adminMode ? 'Administrator access' : 'Welcome back'}
@@ -376,8 +385,10 @@ export default function AccountScreen() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   onChangeText={setUsername}
+                  onSubmitEditing={() => Keyboard.dismiss()}
                   placeholder="Administrator username"
                   placeholderTextColor="#52655a"
+                  returnKeyType="done"
                   style={styles.input}
                   value={username}
                 />
@@ -390,8 +401,10 @@ export default function AccountScreen() {
                   autoComplete="username"
                   autoCorrect={false}
                   onChangeText={setLoginIdentifier}
+                  onSubmitEditing={() => Keyboard.dismiss()}
                   placeholder="Email or username"
                   placeholderTextColor="#52655a"
+                  returnKeyType="done"
                   style={styles.input}
                   textContentType="username"
                   value={loginIdentifier}
@@ -403,9 +416,14 @@ export default function AccountScreen() {
                 accessibilityLabel="Password"
                 autoCapitalize="none"
                 autoComplete={adminMode ? 'off' : 'current-password'}
+                onSubmitEditing={() => {
+                  Keyboard.dismiss();
+                  void submit();
+                }}
                 onChangeText={setPassword}
                 placeholder="Password"
                 placeholderTextColor="#52655a"
+                returnKeyType="go"
                 secureTextEntry
                 style={styles.input}
                 textContentType="password"
@@ -421,8 +439,13 @@ export default function AccountScreen() {
                 keyboardType="number-pad"
                 maxLength={8}
                 onChangeText={setMfaCode}
+                onSubmitEditing={() => {
+                  Keyboard.dismiss();
+                  void submit();
+                }}
                 placeholder="Authenticator code"
                 placeholderTextColor="#52655a"
+                returnKeyType="go"
                 style={styles.input}
                 textContentType="oneTimeCode"
                 value={mfaCode}
@@ -565,7 +588,8 @@ export default function AccountScreen() {
           </View>
         )}
 
-      </ScrollView>
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -574,6 +598,9 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: '#f5f7f5',
+  },
+  keyboardAvoidingView: {
+    flex: 1,
   },
   content: {
     flexGrow: 1,

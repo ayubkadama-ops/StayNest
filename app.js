@@ -118,25 +118,39 @@ if(initialHomeFilters.propertyType&&initialHomePropertyType)initialHomePropertyT
 if(initialHomeFilters.q||initialHomeFilters.location)document.querySelector('#locationInput').value=initialHomeFilters.q||initialHomeFilters.location;
 if(initialHomeFilters.rentalMode)document.querySelector('#dateInput').value=initialHomeFilters.rentalMode;
 let homeListingController;
-async function loadListings(filters=initialHomeFilters){
+let homeListingRequestActive=false;
+let activeHomeFilters=initialHomeFilters;
+async function loadListings(filters=initialHomeFilters,{silent=false}={}){
   if(!grid)return;
+  activeHomeFilters=filters;
   homeListingController?.abort();
   const controller=new AbortController();
   homeListingController=controller;
-  grid.innerHTML='<div class="feed-empty">Finding published homes…</div>';
+  homeListingRequestActive=true;
+  if(!silent)grid.innerHTML='<div class="feed-empty">Finding published homes…</div>';
   try{
     const params=new URLSearchParams(filters);
     const result=await apiJson(`/api/listings/discover?${params}`,{signal:controller.signal});
     if(controller.signal.aborted)return;
     const live=Array.isArray(result.listings)?result.listings:[];
     const hasFilters=Object.keys(filters).length>0;
-    currentListings=hasFilters?live:(live.length?live:listings).slice(0,8);
+    const updatedListings=hasFilters?live:(live.length?live:listings).slice(0,8);
+    const changed=JSON.stringify(updatedListings)!==JSON.stringify(currentListings);
+    currentListings=updatedListings;
+    if(silent&&!changed)return;
     render(document.querySelector('.chip.active')?.dataset.filter||'all');
   }catch(error){
     if(controller.signal.aborted||error.name==='AbortError')return;
+    if(silent){console.warn('Live home listing updates could not be loaded:',error);return}
     currentListings=listings;
     render(document.querySelector('.chip.active')?.dataset.filter||'all');
+  }finally{
+    if(homeListingController===controller)homeListingRequestActive=false;
   }
+}
+if(grid){
+  setInterval(()=>{if(!document.hidden&&!homeListingRequestActive)void loadListings(activeHomeFilters,{silent:true})},30_000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!homeListingRequestActive)void loadListings(activeHomeFilters,{silent:true})});
 }
 let toastTimer;
 function showToast(message,type='success'){
@@ -180,7 +194,8 @@ const safeMarkup=value=>{
 };
 const setSafeMarkup=(element,markup)=>nativeInnerHTML.set.call(element,safeMarkup(markup));
 if(pageMain&&nativeInnerHTML)Object.defineProperty(pageMain,'innerHTML',{configurable:true,get:()=>nativeInnerHTML.get.call(pageMain),set:value=>setSafeMarkup(pageMain,value)});
-function closeModal(){modal.classList.remove('open');modal.querySelector('.modal')?.classList.remove('professional-workspace-modal');document.body.classList.remove('modal-open');currentListingDetailId=null}
+function stopLiveDialogRefresh(){clearInterval(window.stayNestDialogRefreshTimer);window.stayNestDialogRefreshTimer=null;window.stayNestOpenConversationId=null}
+function closeModal(){stopLiveDialogRefresh();modal.classList.remove('open');modal.querySelector('.modal')?.classList.remove('professional-workspace-modal');document.body.classList.remove('modal-open');currentListingDetailId=null}
 const identityRegistrationFields=`<fieldset class="identity-registration-fields" data-identity-fields hidden disabled><legend>Identity verification (required for owners and agents)</legend><p class="search-note">Submit the front and back of your NIDA or passport and a selfie holding the same document. Files are submitted securely for admin review.</p><div class="form-grid"><label>ID type<select name="documentType" data-identity-required><option value="national_id">Tanzanian NIDA</option><option value="passport">Passport</option></select></label><label>ID number<input name="idNumber" maxlength="40" data-identity-required></label><label>Full name as shown on ID<input name="fullName" maxlength="160" data-identity-required></label><label>Date of birth<input name="dateOfBirth" type="date" data-identity-required></label><label><span data-front-document-label>Front of NIDA (photo or PDF)</span><input name="document" type="file" accept="image/jpeg,image/png,application/pdf"></label><label><span data-back-document-label>Back of NIDA (photo or PDF)</span><input name="backDocument" type="file" accept="image/jpeg,image/png,application/pdf"></label><label>Capture front with camera<input name="documentCamera" type="file" accept="image/jpeg,image/png" capture="environment"></label><label>Capture back with camera<input name="backDocumentCamera" type="file" accept="image/jpeg,image/png" capture="environment"></label><label><span data-selfie-label>Selfie holding the NIDA</span><input name="selfie" type="file" accept="image/jpeg,image/png"></label><label>Take selfie with camera<input name="selfieCamera" type="file" accept="image/jpeg,image/png" capture="user"></label><label class="check-row form-wide"><input name="consent" type="checkbox" value="true" data-identity-required> I consent to secure identity processing and admin review.</label></div></fieldset>`;
 function setupIdentityRegistrationFields(form){
   const fieldset=form.querySelector('[data-identity-fields]');
@@ -242,6 +257,7 @@ function validateIdentityRegistration(form){
   return {submission};
 }
 function openModal(html){
+  stopLiveDialogRefresh();
   modal.querySelector('.modal')?.classList.remove('professional-workspace-modal');
   setSafeMarkup(content,html);
   modal.classList.add('open');
@@ -268,6 +284,68 @@ function openModal(html){
     recovery.addEventListener('click',()=>openPasswordReset());
     form.after(recovery);
   }
+  if(content.querySelector('.message-list,.conversation-list,.live-notification-list'))startLiveDialogRefresh();
+}
+function liveMessageMarkup(message){
+  const isMine=Number(message.senderId)===Number(currentUser?.id);
+  return `<div class="conversation-message ${isMine?'mine':''}"><p>${escapeHtml(message.body)}</p><small>${escapeHtml(new Date(message.createdAt).toLocaleString())}</small></div>`;
+}
+function liveNotificationMarkup(notification){
+  const data=(()=>{try{return typeof notification.data==='string'?JSON.parse(notification.data):(notification.data||{})}catch{return {}}})();
+  const type=String(notification.type||'');
+  const category=type.startsWith('booking_')||type==='booking_request'?'Booking update':type==='listing_review_received'?'Review update':type.startsWith('verification_')||type.startsWith('agent_')?'Account update':'Important update';
+  const bookingId=Number(data.bookingId)||0,listingId=Number(data.listingId)||0;
+  const action=type.startsWith('booking_')||type==='booking_request'
+    ?`<button class="outline-btn notification-action" data-booking-id="${bookingId}">View booking</button>`
+    :type==='listing_review_received'&&listingId?`<button class="outline-btn notification-action" data-listing-id="${listingId}">View listing</button>`:'';
+  return `<article class="notification-item ${notification.readAt?'':'unread'}"><span class="notification-category">${escapeHtml(category)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body||'')}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${action}</article>`;
+}
+function wireLiveNotificationActions(root){
+  root.querySelectorAll('[data-booking-id]').forEach(button=>button.onclick=()=>openBookingDetails(Number(button.dataset.bookingId)));
+  root.querySelectorAll('[data-listing-id]').forEach(button=>button.onclick=()=>{location.href=`/listing-detail.html?listing=${encodeURIComponent(button.dataset.listingId)}`});
+}
+async function refreshLiveDialog(){
+  if(!modal.classList.contains('open'))return;
+  const conversationList=content.querySelector('.conversation-list');
+  if(conversationList){
+    const id=conversationList.dataset.conversationId;
+    if(!id)return;
+    const result=await apiJson(`/api/messages/${encodeURIComponent(id)}`);
+    if(content.querySelector('.conversation-list')!==conversationList)return;
+    const nearBottom=conversationList.scrollHeight-conversationList.scrollTop-conversationList.clientHeight<100;
+    conversationList.innerHTML=result.messages.map(liveMessageMarkup).join('');
+    if(nearBottom)conversationList.scrollTop=conversationList.scrollHeight;
+    void refreshMessageBadge();
+    return;
+  }
+  const messageList=content.querySelector('.message-list');
+  if(messageList){
+    const result=await apiJson('/api/messages');
+    if(content.querySelector('.message-list')!==messageList)return;
+    messageList.innerHTML=result.conversations.length?result.conversations.map(item=>`<button class="message-thread ${Number(item.unread)>0?'unread':''}" data-conversation-id="${item.conversationId}" data-recipient-id="${item.otherUserId}"><span><strong>${escapeHtml(item.otherDisplayName||[item.otherFirstName,item.otherLastName].filter(Boolean).join(' ')||'Makazi Go member')}</strong><small>${escapeHtml(item.lastMessage||'No messages yet')}</small></span><time>${item.lastMessageAt?new Date(item.lastMessageAt).toLocaleString():''}</time></button>`).join(''):'<p class="empty-copy">Your inbox is empty. Open an agent profile to start a secure conversation.</p>';
+    messageList.querySelectorAll('[data-conversation-id]').forEach(thread=>thread.addEventListener('click',()=>openConversation(thread.dataset.conversationId,thread.querySelector('strong').textContent,thread.dataset.recipientId)));
+    void refreshMessageBadge();
+    return;
+  }
+  const notificationList=content.querySelector('.live-notification-list');
+  if(notificationList){
+    const result=await apiJson('/api/notifications');
+    if(content.querySelector('.live-notification-list')!==notificationList)return;
+    notificationList.innerHTML=result.notifications.length?result.notifications.map(liveNotificationMarkup).join(''):'<p class="empty-copy">You are all caught up. New updates will appear here.</p>';
+    wireLiveNotificationActions(notificationList);
+    if(result.unread){
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      await apiJson('/api/notifications/read',{method:'POST',headers:{'X-CSRF-Token':csrf}});
+      const badge=document.querySelector('#notificationBadge');
+      if(badge){badge.hidden=true;badge.textContent='0'}
+    }
+  }
+}
+function startLiveDialogRefresh(){
+  stopLiveDialogRefresh();
+  window.stayNestDialogRefreshTimer=setInterval(()=>{
+    if(!document.hidden)void refreshLiveDialog().catch(error=>console.warn('Live dialog update failed:',error.message));
+  },8000);
 }
 function showAgentApproval(result){const contact=result?.approvalContact||{email:'cleysir54@gmail.com',whatsapp:'255794442907',displayPhone:'0794 442 907'};openModal(`<div class="approval-message"><div class="approval-icon" aria-hidden="true">✓</div><p class="eyebrow">Application received</p><h2>Your agent account is awaiting approval</h2><p>Thank you for applying to join Makazi Go in Tanzania. An administrator must approve your profile before you can sign in, publish homes, or manage bookings. We will review your application as soon as possible.</p><div class="approval-contact"><a href="mailto:${contact.email}"><span aria-hidden="true">✉</span><span><strong>Email support</strong><small>${contact.email}</small></span></a><a href="https://wa.me/${contact.whatsapp}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">◉</span><span><strong>WhatsApp support</strong><small>${contact.displayPhone}</small></span></a></div><button class="primary" id="approvalSignIn">Continue to sign in</button></div>`);content.querySelector('#approvalSignIn').onclick=()=>auth('login','Your application is pending administrator approval. You can sign in after the admin approves your account.')}
 function showHostApproval(){const contact={email:'cleysir54@gmail.com',whatsapp:'255794442907',displayPhone:'0794 442 907'};openModal(`<div class="approval-message"><div class="approval-icon" aria-hidden="true">i</div><p class="eyebrow">Hosting requires approval</p><h2>Become a Makazi Go agent</h2><p>To start hosting, your account must be reviewed and approved by a Makazi Go administrator. Your tenant account and bookings remain unchanged while the hosting request is reviewed.</p><p class="search-note">Please provide accurate identity and property information. Do not publish or accept bookings outside Makazi Go before approval.</p><div class="approval-contact"><a href="mailto:${contact.email}"><span aria-hidden="true">✉</span><span><strong>Admin email</strong><small>${contact.email}</small></span></a><a href="https://wa.me/${contact.whatsapp}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">◉</span><span><strong>WhatsApp</strong><small>${contact.displayPhone}</small></span></a></div><button class="primary" id="hostApprovalContinue">Apply for agent access <span>→</span></button></div>`);content.querySelector('#hostApprovalContinue').onclick=()=>auth('host')}
@@ -894,6 +972,8 @@ async function openConversation(id,name='',recipientId=''){
     name=name||[otherMessage?.firstName,otherMessage?.lastName].filter(Boolean).join(' ')||'Makazi Go member';
     recipientId=recipientId||otherMessage?.senderId;
     openModal(`<p class="eyebrow">Conversation</p><h2>${escapeHtml(name)}</h2><p class="conversation-participants"><strong>From:</strong> ${escapeHtml(name)} <span>↔</span> <strong>To:</strong> ${escapeHtml(currentUser?.firstName||'You')} ${escapeHtml(currentUser?.lastName||'')}</p><div class="conversation-list">${result.messages.map(message=>`<div class="conversation-message ${Number(message.senderId)===Number(currentUser?.id)?'mine':''}"><p>${escapeHtml(message.body)}</p><small>${new Date(message.createdAt).toLocaleString()}</small></div>`).join('')}</div><form id="replyMessageForm"><textarea name="body" maxlength="2000" required placeholder="Write a reply to ${escapeHtml(name)}"></textarea><p class="form-error" role="alert" aria-live="polite"></p><button class="primary" type="submit">Send reply <span>→</span></button></form>`);
+    const conversationList=content.querySelector('.conversation-list');
+    if(conversationList)conversationList.dataset.conversationId=String(id);
     void refreshMessageBadge();
     content.querySelector('#replyMessageForm').addEventListener('submit',async event=>{
       event.preventDefault();
@@ -930,6 +1010,13 @@ async function openNotifications(){
       return '';
     };
     openModal(`<p class="eyebrow">Makazi Go updates</p><h2>Notifications</h2><p class="modal-intro">Important account, booking, and marketplace activity appears here. Messages stay in your separate inbox.</p>${result.notifications.length?result.notifications.map(notification=>`<article class="notification-item ${notification.readAt?'':'unread'}"><span class="notification-category">${categoryFor(notification)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body)}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${actionFor(notification)}</article>`).join(''):'<p class="empty-copy">You are all caught up. New updates will appear here.</p>'}`);
+    const notificationList=document.createElement('div');
+    notificationList.className='live-notification-list';
+    content.querySelector('.modal-intro')?.after(notificationList);
+    notificationList.append(...content.querySelectorAll('.notification-item'));
+    const emptyNotificationState=content.querySelector('.empty-copy');
+    if(emptyNotificationState)notificationList.append(emptyNotificationState);
+    startLiveDialogRefresh();
     content.querySelectorAll('[data-booking-id]').forEach(button=>button.onclick=()=>openBookingDetails(Number(button.dataset.bookingId)));
     content.querySelectorAll('[data-listing-id]').forEach(button=>button.onclick=()=>{location.href=`/listing-detail.html?listing=${encodeURIComponent(button.dataset.listingId)}`});
     if(result.unread){

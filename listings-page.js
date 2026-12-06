@@ -135,23 +135,27 @@ function cardMarkup(listing) {
 }
 let searchTimer;
 let searchController;
+let searchRequestActive = false;
 let detailController;
-async function loadListings(event, { historyMode = 'replace' } = {}) {
+async function loadListings(event, { historyMode = 'replace', silent = false } = {}) {
   event?.preventDefault();
   clearTimeout(searchTimer);
+  searchTimer = null;
   searchController?.abort();
   const controller = new AbortController();
   searchController = controller;
+  searchRequestActive = true;
   if (event) filters.elements.page.value = '1';
   const values = new FormData(filters);
   const query = new URLSearchParams([...values.entries()].map(([name, value]) => [name, String(value).trim()]).filter(([, value]) => value));
   updateCategoryHeading();
   if (historyMode !== 'none') history[`${historyMode}State`]({ filters: query.toString() }, '', `${location.pathname}${query.size ? `?${query}` : ''}`);
-  grid.innerHTML = '<p class="feed-empty">Finding Makazi Go properties...</p>';
+  if (!silent) grid.innerHTML = '<p class="feed-empty">Finding Makazi Go properties...</p>';
   try {
     const result = await api(`/api/listings/discover?${query}`, { signal: controller.signal });
     if (controller.signal.aborted) return;
     const listings = Array.isArray(result.listings) ? result.listings : [];
+    const changed = JSON.stringify(listings) !== JSON.stringify(currentListings);
     currentListings = listings;
     const page = result.pagination || { page: Number(filters.elements.page.value) || 1, total: listings.length, totalPages: 0, hasPrevious: false, hasNext: false };
     filters.elements.page.value = String(page.page);
@@ -165,6 +169,7 @@ async function loadListings(event, { historyMode = 'replace' } = {}) {
     pageStatus.textContent = `Page ${page.page} of ${page.totalPages}`;
     document.querySelector('#listingsPrevious').disabled = !page.hasPrevious;
     document.querySelector('#listingsNext').disabled = !page.hasNext;
+    if (silent && !changed) return;
     grid.innerHTML = listings.length ? listings.map(cardMarkup).join('') : '<p class="feed-empty">No listings match these filters yet.</p>';
     renderDiscoveryMap(listings);
     grid.querySelectorAll('[data-listing-id]').forEach(card => card.addEventListener('click', event => {
@@ -214,13 +219,29 @@ async function loadListings(event, { historyMode = 'replace' } = {}) {
     }));
   } catch (error) {
     if (error.name === 'AbortError') return;
+    if (silent) {
+      console.warn('Live listing updates could not be loaded:', error);
+      return;
+    }
     currentListings = [];
     renderDiscoveryMap(currentListings);
     resultNote.textContent = '';
     pagination.hidden = true;
     grid.innerHTML = `<p class="feed-empty">${escapeHtml(error.message)}</p>`;
+  } finally {
+    if (searchController === controller) searchRequestActive = false;
   }
 }
+setInterval(() => {
+  if (document.visibilityState === 'visible' && (!detail || detail.hidden) && !searchRequestActive && !searchTimer) {
+    void loadListings(null, { historyMode: 'none', silent: true });
+  }
+}, 30_000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && (!detail || detail.hidden) && !searchRequestActive && !searchTimer) {
+    void loadListings(null, { historyMode: 'none', silent: true });
+  }
+});
 mapToggle.addEventListener('click', () => {
   const showMap = map.hidden;
   map.hidden = !showMap;
@@ -327,7 +348,10 @@ filters.addEventListener('submit', event => loadListings(event, { historyMode: '
 filters.elements.q.addEventListener('input', () => {
   filters.elements.page.value = '1';
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => void loadListings(null), 280);
+  searchTimer = setTimeout(() => {
+    searchTimer = null;
+    void loadListings(null);
+  }, 280);
 });
 filters.querySelectorAll('select').forEach(select => select.addEventListener('change', () => {
   filters.elements.page.value = '1';

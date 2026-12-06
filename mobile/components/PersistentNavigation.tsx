@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react';
 import { SymbolView } from 'expo-symbols';
 import { Href, useLocalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
-import { Image, StyleSheet, View } from 'react-native';
+import { AppState, Image, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import AnimatedPressable from '@/components/AnimatedPressable';
-import { resolveMediaUrl } from '@/constants/marketplaceApi';
+import {
+  getUnreadMessageCount,
+  getUnreadNotificationCount,
+  resolveMediaUrl,
+} from '@/constants/marketplaceApi';
 
 type NavigationKey = 'home' | 'messages' | 'search' | 'agents' | 'listings' | 'account';
 
@@ -85,11 +89,56 @@ export default function PersistentNavigation() {
   const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
   const activeKey = activeNavigationKey(pathname);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 96);
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.avatarUrl, user?.profileImageUrl]);
+
+  useEffect(() => {
+    let active = true;
+    let requestInFlight = false;
+    if (!user) {
+      setUnreadMessages(0);
+      setUnreadNotifications(0);
+      return () => { active = false; };
+    }
+
+    const refreshCounts = async () => {
+      if (!active || requestInFlight) return;
+      requestInFlight = true;
+      const [messageCount, notificationCount] = await Promise.all([
+        getUnreadMessageCount().catch((error: unknown) => {
+          console.warn('Unread message count could not be refreshed:', error);
+          return null;
+        }),
+        getUnreadNotificationCount().catch((error: unknown) => {
+          console.warn('Unread notification count could not be refreshed:', error);
+          return null;
+        }),
+      ]);
+      if (active) {
+        if (messageCount !== null) setUnreadMessages(messageCount);
+        if (notificationCount !== null) setUnreadNotifications(notificationCount);
+      }
+      requestInFlight = false;
+    };
+
+    void refreshCounts();
+    const interval = setInterval(() => {
+      if (AppState.currentState === 'active') void refreshCounts();
+    }, 10_000);
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshCounts();
+    });
+    return () => {
+      active = false;
+      clearInterval(interval);
+      appState.remove();
+    };
+  }, [user?.id]);
 
   const isAdminRoute = pathname.startsWith('/admin')
     || segments.some((segment) => segment === 'admin' || segment.startsWith('admin-'));
@@ -146,28 +195,38 @@ export default function PersistentNavigation() {
       <View accessibilityRole="tablist" style={styles.bar}>
         {navigationItems.map((item) => {
           const selected = activeKey === item.key;
+          const badgeCount = item.key === 'messages'
+            ? unreadMessages
+            : item.key === 'account' ? unreadNotifications : 0;
           return (
             <AnimatedPressable
-              accessibilityLabel={item.label}
+              accessibilityLabel={badgeCount > 0 ? `${item.label}, ${badgeCount} unread` : item.label}
               accessibilityRole="tab"
               accessibilityState={{ selected }}
               key={item.key}
               onPress={() => navigate(item.key)}
               style={[styles.item, selected && styles.selectedItem]}>
-              {item.key === 'account' && avatarUrl && !avatarFailed ? (
-                <Image
-                  accessible={false}
-                  onError={() => setAvatarFailed(true)}
-                  source={{ uri: avatarUrl }}
-                  style={styles.accountAvatar}
-                />
-              ) : (
-                <SymbolView
-                  name={item.icon}
-                  size={25}
-                  tintColor={selected ? '#ffffff' : '#34483e'}
-                />
-              )}
+              <View style={styles.navIconWrap}>
+                {item.key === 'account' && avatarUrl && !avatarFailed ? (
+                  <Image
+                    accessible={false}
+                    onError={() => setAvatarFailed(true)}
+                    source={{ uri: avatarUrl }}
+                    style={styles.accountAvatar}
+                  />
+                ) : (
+                  <SymbolView
+                    name={item.icon}
+                    size={25}
+                    tintColor={selected ? '#ffffff' : '#34483e'}
+                  />
+                )}
+                {badgeCount > 0 ? (
+                  <View style={styles.unreadBadge}>
+                    <Text style={styles.unreadBadgeText}>{badgeCount > 99 ? '99+' : badgeCount}</Text>
+                  </View>
+                ) : null}
+              </View>
             </AnimatedPressable>
           );
         })}
@@ -221,6 +280,22 @@ const styles = StyleSheet.create({
     borderColor: '#ffffff',
     backgroundColor: '#e5eee8',
   },
+  navIconWrap: { position: 'relative', alignItems: 'center', justifyContent: 'center' },
+  unreadBadge: {
+    position: 'absolute',
+    top: -8,
+    right: -14,
+    minWidth: 17,
+    height: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: '#ffffff',
+    backgroundColor: '#d9364f',
+  },
+  unreadBadgeText: { color: '#ffffff', fontSize: 9, lineHeight: 12, fontWeight: '900' },
   selectedItem: {
     backgroundColor: '#087f5b',
   },
