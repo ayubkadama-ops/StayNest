@@ -136,6 +136,11 @@ function RootLayoutNav() {
         />
         <Stack>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="auth/google" options={{ headerShown: false }} />
+          <Stack.Screen name="account-settings" options={{ headerShown: false }} />
+          <Stack.Screen name="agent-profile-edit" options={{ headerShown: false }} />
+          <Stack.Screen name="agent-profile" options={{ headerShown: false }} />
+          <Stack.Screen name="tenant-profile" options={{ headerShown: false }} />
           <Stack.Screen name="admin-agent-verifications" options={{ headerShown: false }} />
           <Stack.Screen name="admin-operations" options={{ headerShown: false }} />
           <Stack.Screen name="admin-posts" options={{ headerShown: false }} />
@@ -145,9 +150,24 @@ function RootLayoutNav() {
           <Stack.Screen name="owner-workspace" options={{ headerShown: false }} />
         </Stack>
         <PersistentNavigation />
+        <TemporaryPasswordRedirect />
       </View>
     </ThemeProvider>
   );
+}
+
+function TemporaryPasswordRedirect() {
+  const { user, loading } = useAuth();
+  const pathname = usePathname();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (!loading && user?.requirePasswordChange && pathname !== '/account') {
+      router.replace('/account');
+    }
+  }, [loading, pathname, router, user?.requirePasswordChange]);
+
+  return null;
 }
 
 function AdministratorRouteRedirect() {

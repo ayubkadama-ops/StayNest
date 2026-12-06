@@ -16,6 +16,9 @@ import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import {
   changeAccountPassword,
+  beginTwoFactorSetup,
+  disableTwoFactor,
+  enableTwoFactor,
   getNotificationPreferences,
   requestAccountDeletion,
   updateNotificationPreferences,
@@ -44,6 +47,12 @@ export default function AccountSettingsScreen() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpauth: string } | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaPassword, setMfaPassword] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaError, setMfaError] = useState<string | null>(null);
+  const [mfaMessage, setMfaMessage] = useState<string | null>(null);
   const [deletionPassword, setDeletionPassword] = useState('');
   const [deletionReason, setDeletionReason] = useState('');
   const [deletionSubmitting, setDeletionSubmitting] = useState(false);
@@ -112,6 +121,52 @@ export default function AccountSettingsScreen() {
       );
     } finally {
       setPasswordSaving(false);
+    }
+  };
+
+  const startMfaSetup = async () => {
+    setMfaBusy(true);
+    setMfaError(null);
+    setMfaMessage(null);
+    try {
+      setMfaSetup(await beginTwoFactorSetup());
+    } catch (requestError: unknown) {
+      setMfaError(requestError instanceof Error ? requestError.message : 'Authenticator setup could not be started.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const confirmMfaSetup = async () => {
+    setMfaBusy(true);
+    setMfaError(null);
+    try {
+      await enableTwoFactor(mfaCode);
+      setMfaSetup(null);
+      setMfaCode('');
+      setMfaMessage('Two-factor authentication is enabled.');
+      await refresh();
+    } catch (requestError: unknown) {
+      setMfaError(requestError instanceof Error ? requestError.message : 'Two-factor authentication could not be enabled.');
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const confirmMfaDisable = async () => {
+    setMfaBusy(true);
+    setMfaError(null);
+    setMfaMessage(null);
+    try {
+      await disableTwoFactor(mfaPassword, mfaCode);
+      setMfaPassword('');
+      setMfaCode('');
+      setMfaMessage('Two-factor authentication is disabled.');
+      await refresh();
+    } catch (requestError: unknown) {
+      setMfaError(requestError instanceof Error ? requestError.message : 'Two-factor authentication could not be disabled.');
+    } finally {
+      setMfaBusy(false);
     }
   };
 
@@ -234,6 +289,80 @@ export default function AccountSettingsScreen() {
             ) : null}
 
             <View style={styles.card}>
+              <Text style={styles.cardTitle}>Two-factor authentication</Text>
+              <Text style={styles.intro}>
+                Add an authenticator app as a second check when signing in. Keep your setup key private.
+              </Text>
+              {user.mfaEnabled ? (
+                <>
+                  <Text style={styles.securityStatus}>Enabled · your sign-ins require an authenticator code.</Text>
+                  <TextInput
+                    accessibilityLabel="Current authenticator code"
+                    autoComplete="one-time-code"
+                    keyboardType="number-pad"
+                    maxLength={8}
+                    onChangeText={setMfaCode}
+                    placeholder="Current authenticator code"
+                    style={styles.input}
+                    value={mfaCode}
+                  />
+                  <TextInput
+                    accessibilityLabel="Password to disable two-factor authentication"
+                    autoComplete="current-password"
+                    onChangeText={setMfaPassword}
+                    placeholder="Confirm with your password"
+                    secureTextEntry
+                    style={styles.input}
+                    value={mfaPassword}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={mfaBusy}
+                    onPress={() => void confirmMfaDisable()}
+                    style={[styles.secondaryButton, mfaBusy && styles.disabled]}>
+                    <Text style={styles.secondaryText}>{mfaBusy ? 'Updating…' : 'Disable two-factor authentication'}</Text>
+                  </Pressable>
+                </>
+              ) : mfaSetup ? (
+                <>
+                  <Text style={styles.setupInstructions}>
+                    In your authenticator app, add an account using this setup key:
+                  </Text>
+                  <Text selectable style={styles.setupKey}>{mfaSetup.secret}</Text>
+                  <Text style={styles.setupInstructions}>Then enter the code generated by the app.</Text>
+                  <TextInput
+                    accessibilityLabel="Authenticator verification code"
+                    autoComplete="one-time-code"
+                    keyboardType="number-pad"
+                    maxLength={8}
+                    onChangeText={setMfaCode}
+                    onSubmitEditing={() => void confirmMfaSetup()}
+                    placeholder="6-digit code"
+                    style={styles.input}
+                    value={mfaCode}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={mfaBusy}
+                    onPress={() => void confirmMfaSetup()}
+                    style={[styles.primaryButton, mfaBusy && styles.disabled]}>
+                    <Text style={styles.primaryText}>{mfaBusy ? 'Verifying…' : 'Verify and enable'}</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={mfaBusy}
+                  onPress={() => void startMfaSetup()}
+                  style={[styles.primaryButton, mfaBusy && styles.disabled]}>
+                  <Text style={styles.primaryText}>{mfaBusy ? 'Preparing setup…' : 'Set up authenticator'}</Text>
+                </Pressable>
+              )}
+              {mfaMessage ? <Text accessibilityRole="status" style={styles.success}>{mfaMessage}</Text> : null}
+              {mfaError ? <Text accessibilityRole="alert" style={styles.error}>{mfaError}</Text> : null}
+            </View>
+
+            <View style={styles.card}>
               <Text style={styles.cardTitle}>Change password</Text>
               <TextInput
                 accessibilityLabel="Current password"
@@ -333,6 +462,9 @@ const styles = StyleSheet.create({
   dangerButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 14, paddingHorizontal: 14, borderRadius: 999, backgroundColor: '#a12622' },
   dangerText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   success: { marginTop: 10, color: '#176b48', fontSize: 13, lineHeight: 19 },
+  securityStatus: { marginTop: 12, color: '#176b48', fontSize: 13, lineHeight: 19, fontWeight: '700' },
+  setupInstructions: { marginTop: 12, color: '#53665b', fontSize: 13, lineHeight: 19 },
+  setupKey: { marginTop: 10, padding: 12, borderRadius: 10, backgroundColor: '#eef5ef', color: '#173222', fontFamily: 'monospace', fontSize: 15, fontWeight: '800', letterSpacing: 1.1 },
   error: { marginTop: 10, color: '#a12622', fontSize: 13, lineHeight: 19 },
   disabled: { opacity: 0.6 },
   centered: { alignItems: 'center', padding: 30 },

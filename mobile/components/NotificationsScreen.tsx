@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import AnimatedPressable from '@/components/AnimatedPressable';
 import { playHaptic } from '@/constants/haptics';
 import {
   getSystemNotifications,
@@ -220,9 +221,9 @@ export default function NotificationsScreen() {
             ) : null}
           </View>
           <Link href="/messages" asChild>
-            <Pressable accessibilityRole="button" style={styles.secondaryButton}>
+            <AnimatedPressable accessibilityRole="button" style={styles.secondaryButton}>
               <Text style={styles.secondaryText}>Open secure inbox</Text>
-            </Pressable>
+            </AnimatedPressable>
           </Link>
           {Platform.OS !== 'web' ? (
             <View style={styles.pushCard}>
@@ -232,7 +233,7 @@ export default function NotificationsScreen() {
                   ? 'This device is registered for booking, owner verification, property, and team alerts.'
                   : 'Enable device alerts for booking updates, organization decisions, direct-publishing access, and agent invitations.'}
               </Text>
-              <Pressable
+              <AnimatedPressable
                 accessibilityRole="button"
                 disabled={pushBusy}
                 onPress={() => void togglePushNotifications()}
@@ -242,7 +243,7 @@ export default function NotificationsScreen() {
                 ) : (
                   <Text style={styles.primaryText}>{pushEnabled ? 'Disable push alerts' : 'Enable push alerts'}</Text>
                 )}
-              </Pressable>
+              </AnimatedPressable>
               {pushMessage ? (
                 <Text accessibilityRole="alert" style={styles.pushMessage}>{pushMessage}</Text>
               ) : null}
@@ -251,16 +252,16 @@ export default function NotificationsScreen() {
           ) : null}
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
           {error && !notifications.length ? (
-            <Pressable accessibilityRole="button" onPress={() => setRetryKey((key) => key + 1)} style={styles.primaryButton}>
+            <AnimatedPressable accessibilityRole="button" onPress={() => setRetryKey((key) => key + 1)} style={styles.primaryButton}>
               <Text style={styles.primaryText}>Retry</Text>
-            </Pressable>
+            </AnimatedPressable>
           ) : null}
           {readError ? (
             <View style={styles.readError}>
               <Text accessibilityRole="alert" style={styles.error}>{readError}</Text>
-              <Pressable accessibilityRole="button" onPress={() => void retryMarkRead()} style={styles.retryReadButton}>
+              <AnimatedPressable accessibilityRole="button" onPress={() => void retryMarkRead()} style={styles.retryReadButton}>
                 <Text style={styles.retryReadText}>Retry marking read</Text>
-              </Pressable>
+              </AnimatedPressable>
             </View>
           ) : null}
           {notifications.length ? notifications.map((notification, index) => {
@@ -275,16 +276,16 @@ export default function NotificationsScreen() {
                 <Text style={styles.date}>{formatNotificationDate(notification.createdAt)}</Text>
                 {bookingId && (notification.type.startsWith('booking_') || notification.type === 'booking_request') ? (
                   <Link href={{ pathname: '/bookings', params: { bookingId: String(bookingId) } }} asChild>
-                    <Pressable accessibilityRole="button" style={styles.actionButton}>
+                    <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
                       <Text style={styles.actionText}>View booking</Text>
-                    </Pressable>
+                    </AnimatedPressable>
                   </Link>
                 ) : null}
                 {listingId && notification.type === 'listing_review_received' ? (
                   <Link href={{ pathname: '/listing', params: { id: String(listingId) } }} asChild>
-                    <Pressable accessibilityRole="button" style={styles.actionButton}>
+                    <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
                       <Text style={styles.actionText}>View property</Text>
-                    </Pressable>
+                    </AnimatedPressable>
                   </Link>
                 ) : null}
               </Animated.View>

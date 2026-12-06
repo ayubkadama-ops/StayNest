@@ -8,7 +8,6 @@ import { useAuth } from '@/components/AuthProvider';
 import AnimatedPressable from '@/components/AnimatedPressable';
 import {
   getUnreadMessageCount,
-  getUnreadNotificationCount,
   resolveMediaUrl,
 } from '@/constants/marketplaceApi';
 
@@ -90,7 +89,6 @@ export default function PersistentNavigation() {
   const activeKey = activeNavigationKey(pathname);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 96);
 
   useEffect(() => {
@@ -102,26 +100,18 @@ export default function PersistentNavigation() {
     let requestInFlight = false;
     if (!user) {
       setUnreadMessages(0);
-      setUnreadNotifications(0);
       return () => { active = false; };
     }
 
     const refreshCounts = async () => {
       if (!active || requestInFlight) return;
       requestInFlight = true;
-      const [messageCount, notificationCount] = await Promise.all([
-        getUnreadMessageCount().catch((error: unknown) => {
-          console.warn('Unread message count could not be refreshed:', error);
-          return null;
-        }),
-        getUnreadNotificationCount().catch((error: unknown) => {
-          console.warn('Unread notification count could not be refreshed:', error);
-          return null;
-        }),
-      ]);
+      const messageCount = await getUnreadMessageCount().catch((error: unknown) => {
+        console.warn('Unread message count could not be refreshed:', error);
+        return null;
+      });
       if (active) {
         if (messageCount !== null) setUnreadMessages(messageCount);
-        if (notificationCount !== null) setUnreadNotifications(notificationCount);
       }
       requestInFlight = false;
     };
@@ -195,9 +185,7 @@ export default function PersistentNavigation() {
       <View accessibilityRole="tablist" style={styles.bar}>
         {navigationItems.map((item) => {
           const selected = activeKey === item.key;
-          const badgeCount = item.key === 'messages'
-            ? unreadMessages
-            : item.key === 'account' ? unreadNotifications : 0;
+          const badgeCount = item.key === 'messages' ? unreadMessages : 0;
           return (
             <AnimatedPressable
               accessibilityLabel={badgeCount > 0 ? `${item.label}, ${badgeCount} unread` : item.label}

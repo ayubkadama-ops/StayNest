@@ -422,6 +422,8 @@ export type SessionUser = {
   isSubAgent: boolean;
   permissions: string[];
   isImpersonating: boolean;
+  requirePasswordChange: boolean;
+  mfaEnabled: boolean;
   avatarUrl: string | null;
   profileImageUrl: string | null;
   professionalApprovalStatus: 'pending' | 'approved' | 'rejected' | null;
@@ -1521,6 +1523,8 @@ function parseSessionUser(value: unknown): SessionUser {
     roles,
     isSubAgent: value.isSubAgent === true,
     isImpersonating: false,
+    requirePasswordChange: value.requirePasswordChange === true,
+    mfaEnabled: nullableBoolean(value.mfaEnabled, 'multi-factor authentication status') === true,
     permissions,
     avatarUrl: nullableString(value.avatarUrl, 'account avatar'),
     profileImageUrl: nullableString(value.profileImageUrl, 'account profile photo'),
@@ -1985,13 +1989,52 @@ export async function updateNotificationPreferences(
   return parseNotificationPreferences(payload.preferences);
 }
 
-export async function changeAccountPassword(currentPassword: string, password: string): Promise<void> {
-  if (!currentPassword || password.length < 12) {
-    throw new Error('Enter your current password and a new password with at least 12 characters.');
+export async function changeAccountPassword(
+  currentPassword: string,
+  password: string,
+  requireCurrentPassword = true,
+): Promise<void> {
+  const characterTypes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/]
+    .filter((pattern) => pattern.test(password)).length;
+  if ((requireCurrentPassword && !currentPassword)
+    || password.length < 12
+    || password.length > 200
+    || characterTypes < 3) {
+    throw new Error(requireCurrentPassword
+      ? 'Enter your current password and a new password with at least 12 characters using three character types.'
+      : 'Use a new password with at least 12 characters and three character types.');
   }
   const payload = await postJson('/api/account/change-password', { currentPassword, password }, true);
   if (!isRecord(payload) || payload.ok !== true) {
     throw new Error('The server did not confirm the password change.');
+  }
+}
+
+export async function beginTwoFactorSetup(): Promise<{ secret: string; otpauth: string }> {
+  const payload = await postJson('/api/auth/mfa/setup', {}, true);
+  if (!isRecord(payload) || typeof payload.secret !== 'string' || typeof payload.otpauth !== 'string') {
+    throw new Error('The server returned an invalid authenticator setup response.');
+  }
+  return { secret: payload.secret, otpauth: payload.otpauth };
+}
+
+export async function enableTwoFactor(code: string): Promise<void> {
+  if (!/^\d{6,8}$/.test(code.trim())) throw new Error('Enter the current 6–8 digit authenticator code.');
+  const payload = await postJson('/api/auth/mfa/enable', { code: code.trim() }, true);
+  if (!isRecord(payload) || payload.ok !== true) {
+    throw new Error('The server did not confirm two-factor authentication.');
+  }
+}
+
+export async function disableTwoFactor(password: string, code: string): Promise<void> {
+  if (!password) throw new Error('Enter your password to disable two-factor authentication.');
+  if (!/^\d{6,8}$/.test(code.trim())) throw new Error('Enter the current 6–8 digit authenticator code.');
+  const payload = await postJson('/api/auth/mfa/disable', {
+    currentPassword: password,
+    code: code.trim(),
+  }, true);
+  if (!isRecord(payload) || payload.ok !== true) {
+    throw new Error('The server did not confirm the two-factor change.');
   }
 }
 

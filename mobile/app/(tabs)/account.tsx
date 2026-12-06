@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -21,7 +21,12 @@ import { useAuth } from '@/components/AuthProvider';
 import AnimatedPressable from '@/components/AnimatedPressable';
 import GoogleAuthButton from '@/components/GoogleAuthButton';
 import { playHaptic } from '@/constants/haptics';
-import { exchangeGoogleAuth, requestPasswordReset, resolveMediaUrl } from '@/constants/marketplaceApi';
+import {
+  changeAccountPassword,
+  exchangeGoogleAuth,
+  requestPasswordReset,
+  resolveMediaUrl,
+} from '@/constants/marketplaceApi';
 import type { SessionUser } from '@/constants/marketplaceApi';
 import { isListingCategory } from '@/constants/listingCategories';
 
@@ -30,12 +35,16 @@ export default function AccountScreen() {
   const params = useLocalSearchParams<{
     returnListingCategory?: string | string[];
     returnTo?: string | string[];
+    googleAuthCode?: string | string[];
+    googleAuthError?: string | string[];
   }>();
   const rawReturnCategory = Array.isArray(params.returnListingCategory)
     ? params.returnListingCategory[0]
     : params.returnListingCategory;
   const returnListingCategory = isListingCategory(rawReturnCategory) ? rawReturnCategory : null;
   const rawReturnTo = Array.isArray(params.returnTo) ? params.returnTo[0] : params.returnTo;
+  const callbackCode = Array.isArray(params.googleAuthCode) ? params.googleAuthCode[0] : params.googleAuthCode;
+  const callbackError = Array.isArray(params.googleAuthError) ? params.googleAuthError[0] : params.googleAuthError;
   const returnTo = rawReturnTo?.startsWith('/')
     && !rawReturnTo.startsWith('//')
     && !rawReturnTo.startsWith('/(tabs)/account')
@@ -47,6 +56,10 @@ export default function AccountScreen() {
   const [loginIdentifier, setLoginIdentifier] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordUpdating, setPasswordUpdating] = useState(false);
+  const handledGoogleCode = useRef<string | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [googleAuthCode, setGoogleAuthCode] = useState<string | null>(null);
   const [recoveryEmail, setRecoveryEmail] = useState('');
@@ -72,6 +85,13 @@ export default function AccountScreen() {
 
   const finishSignIn = async (signedInUser: SessionUser) => {
     void playHaptic('success');
+    if (signedInUser.requirePasswordChange) {
+      setPassword('');
+      setMfaCode('');
+      setAwaitingMfa(false);
+      setGoogleAuthCode(null);
+      return;
+    }
     if (signedInUser.roles.includes('administrator')) {
       setPassword('');
       setMfaCode('');
@@ -132,8 +152,42 @@ export default function AccountScreen() {
   };
 
   useEffect(() => {
+    if (callbackError) {
+      setFormError(callbackError);
+      return;
+    }
+    if (!callbackCode || handledGoogleCode.current === callbackCode) return;
+    handledGoogleCode.current = callbackCode;
+    setFormError(null);
+    void handleGoogleCode(callbackCode).catch((requestError: unknown) => {
+      setFormError(requestError instanceof Error ? requestError.message : 'Google sign-in could not be completed.');
+    });
+  }, [callbackCode, callbackError]);
+
+  useEffect(() => {
     setAvatarFailed(false);
   }, [user?.avatarUrl, user?.profileImageUrl]);
+
+  const submitTemporaryPassword = async () => {
+    setFormError(null);
+    if (newPassword !== confirmNewPassword) {
+      setFormError('The new passwords do not match.');
+      return;
+    }
+    setPasswordUpdating(true);
+    try {
+      await changeAccountPassword('', newPassword, false);
+      setNewPassword('');
+      setConfirmNewPassword('');
+      await refresh();
+      void playHaptic('success');
+    } catch (requestError: unknown) {
+      void playHaptic('error');
+      setFormError(requestError instanceof Error ? requestError.message : 'The password could not be updated.');
+    } finally {
+      setPasswordUpdating(false);
+    }
+  };
 
   const submit = async () => {
     if (adminMode && !username.trim()) {
@@ -274,7 +328,57 @@ export default function AccountScreen() {
             <Text style={styles.bodyText}>Checking your session…</Text>
           </View>
         ) : user ? (
-          <View style={styles.card}>
+          user.requirePasswordChange ? (
+            <View style={styles.card}>
+              <Text style={styles.eyebrow}>SECURITY REQUIRED</Text>
+              <Text accessibilityRole="header" style={styles.name}>Set a new password</Text>
+              <Text style={styles.bodyText}>
+                Your administrator issued a temporary password. Create a private password to finish signing in and continue to your account.
+              </Text>
+              <TextInput
+                accessibilityLabel="New password"
+                autoComplete="new-password"
+                onChangeText={setNewPassword}
+                placeholder="New password"
+                placeholderTextColor="#718176"
+                secureTextEntry
+                style={styles.input}
+                textContentType="newPassword"
+                value={newPassword}
+              />
+              <TextInput
+                accessibilityLabel="Confirm new password"
+                autoComplete="new-password"
+                onChangeText={setConfirmNewPassword}
+                onSubmitEditing={() => void submitTemporaryPassword()}
+                placeholder="Confirm new password"
+                placeholderTextColor="#718176"
+                returnKeyType="done"
+                secureTextEntry
+                style={styles.input}
+                textContentType="newPassword"
+                value={confirmNewPassword}
+              />
+              <Text style={styles.bodyText}>At least 12 characters with three character types.</Text>
+              {formError ? <Text accessibilityRole="alert" style={styles.errorText}>{formError}</Text> : null}
+              <AnimatedPressable
+                accessibilityRole="button"
+                disabled={passwordUpdating}
+                onPress={() => void submitTemporaryPassword()}
+                style={[styles.primaryButton, passwordUpdating && styles.disabled]}>
+                {passwordUpdating
+                  ? <ActivityIndicator color="#fff" />
+                  : <Text style={styles.primaryButtonText}>Save new password</Text>}
+              </AnimatedPressable>
+              <AnimatedPressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={() => void handleSignOut()}
+                style={[styles.secondaryButton, busy && styles.disabled]}>
+                <Text style={styles.secondaryButtonText}>Sign out</Text>
+              </AnimatedPressable>
+            </View>
+          ) : <View style={styles.card}>
             {user.isImpersonating ? (
               <View accessibilityRole="alert" style={styles.impersonationNotice}>
                 <Text style={styles.impersonationText}>You are viewing the app as another account. Actions are performed as that user.</Text>
@@ -360,7 +464,7 @@ export default function AccountScreen() {
             </Link>
 
             {hasProfessionalRole ? (
-              <Link href="/(tabs)/agent" asChild>
+              <Link href="/agent" asChild>
                 <Pressable accessibilityRole="button" style={styles.primaryButton}>
                   <Text style={styles.primaryButtonText}>
                     {user.roles.includes('agent') ? 'Open agent workspace' : 'Open property workspace'}
@@ -376,7 +480,7 @@ export default function AccountScreen() {
               </Link>
             ) : null}
             {canManageProfessionalProfile ? (
-              <Link href="./agent-profile-edit" asChild>
+              <Link href={'/agent-profile-edit' as Href} asChild>
                 <Pressable accessibilityRole="button" style={styles.primaryButton}>
                   <Text style={styles.primaryButtonText}>
                     {user.roles.includes('agent') ? 'Manage agent profile' : 'Manage owner profile'}
@@ -389,7 +493,7 @@ export default function AccountScreen() {
               <>
                 <Link href="/tenant-profile" asChild>
                   <Pressable accessibilityRole="button" style={styles.primaryButton}>
-                    <Text style={styles.primaryButtonText}>Your profile</Text>
+                    <Text style={styles.primaryButtonText}>Manage your profile</Text>
                   </Pressable>
                 </Link>
                 <Link href="/account-settings" asChild>

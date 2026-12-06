@@ -228,21 +228,21 @@ export default function AgentWorkspaceScreen() {
               </Link>
             ) : null}
             {(!user.isSubAgent || user.permissions.includes('profile.manage')) ? (
-              <Link href="./agent-profile-edit" asChild>
+              <Link href={'/agent-profile-edit' as Href} asChild>
                 <Pressable accessibilityRole="button" style={styles.workspaceLink}>
                   <Text style={styles.workspaceLinkText}>Edit professional profile</Text>
                 </Pressable>
               </Link>
             ) : null}
             {(!user.isSubAgent && user.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) ? (
-              <Link href="./agent-team" asChild>
+              <Link href={'/agent-team' as Href} asChild>
                 <Pressable accessibilityRole="button" style={styles.workspaceLink}>
                   <Text style={styles.workspaceLinkText}>Manage team</Text>
                 </Pressable>
               </Link>
             ) : null}
             {(!user.isSubAgent || user.permissions.includes('listings.create')) ? (
-              <Link href="./agent-post" asChild>
+              <Link href={'/agent-post' as Href} asChild>
                 <Pressable accessibilityRole="button" style={styles.workspaceLink}>
                   <Text style={styles.workspaceLinkText}>Create showcase post</Text>
                 </Pressable>

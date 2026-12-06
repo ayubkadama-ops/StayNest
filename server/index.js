@@ -1470,6 +1470,7 @@ app.get('/api/auth/me', (req, res, next) => req.session.user?.id ? requireAuth(r
     if (!sessionUser?.id) return res.json({ user: sessionUser || null, impersonating: Boolean(req.session.impersonator) });
     const [[fresh]] = await pool.query(
       `SELECT u.id, p.first_name firstName, p.last_name lastName, p.avatar_url avatarUrl,
+              u.mfa_enabled mfaEnabled,
               COALESCE(ap.profile_image_url, p.avatar_url) profileImageUrl,
               ap.approval_status professionalApprovalStatus,
               GROUP_CONCAT(r.name ORDER BY r.name SEPARATOR ',') roles
@@ -1479,7 +1480,7 @@ app.get('/api/auth/me', (req, res, next) => req.session.user?.id ? requireAuth(r
        LEFT JOIN user_roles ur ON ur.user_id=u.id
        LEFT JOIN roles r ON r.id=ur.role_id
        WHERE u.id=? AND u.status='active'
-       GROUP BY u.id, p.first_name, p.last_name, p.avatar_url, ap.profile_image_url, ap.approval_status`,
+       GROUP BY u.id, p.first_name, p.last_name, p.avatar_url, u.mfa_enabled, ap.profile_image_url, ap.approval_status`,
       [sessionUser.id]
     );
     if (!fresh) return res.json({ user: null, impersonating: Boolean(req.session.impersonator) });
@@ -4120,6 +4121,35 @@ app.post('/api/auth/mfa/enable', requireAuth, async (req, res, next) => {
     if (!req.session.mfaSecret || !(await verify({ token: req.body.code, secret: req.session.mfaSecret })).valid) return res.status(400).json({ error: 'Invalid MFA code' });
     await pool.execute('UPDATE users SET mfa_enabled=TRUE, mfa_secret_encrypted=? WHERE id=?', [encryptSecret(req.session.mfaSecret), req.session.user.id]);
     delete req.session.mfaSecret;
+    req.session.user.mfaEnabled = true;
+    await audit(req, 'mfa_enabled', 'user', req.session.user.id);
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/auth/mfa/disable', requireAuth, async (req, res, next) => {
+  try {
+    const currentPassword = String(req.body.currentPassword || '');
+    const code = String(req.body.code || '');
+    const [[account]] = await pool.query(
+      'SELECT password_hash passwordHash, mfa_enabled mfaEnabled, mfa_secret_encrypted mfaSecretEncrypted FROM users WHERE id=?',
+      [req.session.user.id]
+    );
+    if (!account?.mfaEnabled || !account.mfaSecretEncrypted) {
+      return res.status(409).json({ error: 'Two-factor authentication is not enabled for this account.' });
+    }
+    if (!account.passwordHash || !(await bcrypt.compare(currentPassword, account.passwordHash))) {
+      return res.status(400).json({ error: 'Current password is incorrect.' });
+    }
+    if (!(await verify({ token: code, secret: decryptSecret(account.mfaSecretEncrypted) })).valid) {
+      return res.status(400).json({ error: 'Invalid authenticator code.' });
+    }
+    await pool.execute(
+      'UPDATE users SET mfa_enabled=FALSE, mfa_secret_encrypted=NULL WHERE id=?',
+      [req.session.user.id]
+    );
+    req.session.user.mfaEnabled = false;
+    await audit(req, 'mfa_disabled', 'user', req.session.user.id);
     res.json({ ok: true });
   } catch (error) { next(error); }
 });
