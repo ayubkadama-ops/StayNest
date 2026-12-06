@@ -126,7 +126,7 @@ export default function AdminImagePreview({
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, padding: 18, backgroundColor: 'rgba(7, 17, 12, 0.96)' },
+  overlay: { flex: 1, padding: 18, backgroundColor: 'rgba(7, 17, 12, 0.84)' },
   toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 52 },
   title: { flex: 1, color: '#ffffff', fontSize: 16, fontWeight: '800' },
   closeButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 13, borderRadius: 999, backgroundColor: '#ffffff' },

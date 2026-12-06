@@ -240,7 +240,7 @@ const styles = StyleSheet.create({
     paddingTop: 7,
     paddingHorizontal: 12,
     paddingBottom: 4,
-    backgroundColor: '#f4f8f6',
+    backgroundColor: 'rgba(244,248,246,0.52)',
   },
   bar: {
     height: 58,
@@ -248,10 +248,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#cbd8d0',
-    backgroundColor: '#fff',
+    borderColor: 'rgba(203,216,208,0.72)',
+    backgroundColor: 'rgba(255,255,255,0.68)',
     shadowColor: '#06372b',
-    shadowOpacity: 0.16,
+    shadowOpacity: 0.10,
     shadowRadius: 22,
     shadowOffset: { width: 0, height: 8 },
     elevation: 12,
@@ -297,6 +297,6 @@ const styles = StyleSheet.create({
   },
   unreadBadgeText: { color: '#ffffff', fontSize: 9, lineHeight: 12, fontWeight: '900' },
   selectedItem: {
-    backgroundColor: '#087f5b',
+    backgroundColor: 'rgba(8,127,91,0.82)',
   },
 });

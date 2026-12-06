@@ -32,6 +32,19 @@ test('restricted administrators receive only explicitly granted features', () =>
   assert.equal(canAccessAdminFeature(permissions, 'unknown'), false);
 });
 
+test('administrator profile photo updates require admin access and persist to the active admin profile', async () => {
+  const api = await readFile(new URL('../server/index.js', import.meta.url), 'utf8');
+  const start = api.indexOf("app.post('/api/admin/profile/photo'");
+  const end = api.indexOf("app.get('/api/admin/settings'", start);
+  assert.ok(start >= 0 && end > start);
+  const route = api.slice(start, end);
+
+  assert.match(route, /requireAuth,\s*requireAdminProfileAccess,\s*upload\.single\('profilePic'\)/);
+  assert.match(route, /storeUserProfileImage\(req\.file,\s*userId \|\| 'founder-admin'\)/);
+  assert.match(route, /persistProfileImageUrl\(connection,\s*userId,\s*stored\.url\)/);
+  assert.match(route, /UPDATE admin_founder_profile SET avatar_url=\? WHERE id=1/);
+});
+
 test('administrator account details avoid SQL-mode-sensitive role grouping', async () => {
   const api = await readFile(new URL('../server/index.js', import.meta.url), 'utf8');
   const start = api.indexOf("app.get('/api/admin/users/:id'");
@@ -86,7 +99,7 @@ test('signup timestamps email as verified and sign-in has no verification gate',
   assert.match(api, /INSERT INTO users \(email,phone,password_hash,status,email_verified_at\)\s+VALUES \(\?,\?,\?,\?,UTC_TIMESTAMP\(\)\)/);
   assert.doesNotMatch(api, /emailVerificationRequired|requiresEmailVerification|require_email_verification/);
   assert.match(api, /app\.post\('\/api\/auth\/register', signupLimiter, identityDocumentUpload/);
-  assert.match(api, /app\.post\('\/api\/auth\/google\/complete', identityDocumentUpload/);
+  assert.match(api, /app\.post\('\/api\/auth\/google\/complete', requireCsrf, identityDocumentUpload/);
   assert.match(application, /Identity verification \(required for owners and agents\)/);
   assert.match(application, /name="document" type="file"/);
 });

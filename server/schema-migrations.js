@@ -32,6 +32,7 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'property-verification-migration.sql',
   'agent-ecosystem-migration.sql',
   'agent-profile-columns-repair-migration.sql',
+  'professional-approval-google-handoff-migration.sql',
   'listing-category-details-migration.sql',
   'listing-category-details-repair-migration.sql',
   'listing-duplicate-triage-migration.sql',

@@ -4,6 +4,7 @@ import {
   Image,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Pressable,
   Platform,
   ScrollView,
@@ -18,12 +19,14 @@ import { StatusBar } from 'expo-status-bar';
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
 import AnimatedPressable from '@/components/AnimatedPressable';
+import GoogleAuthButton from '@/components/GoogleAuthButton';
 import { playHaptic } from '@/constants/haptics';
-import { requestPasswordReset, resolveMediaUrl } from '@/constants/marketplaceApi';
+import { exchangeGoogleAuth, requestPasswordReset, resolveMediaUrl } from '@/constants/marketplaceApi';
+import type { SessionUser } from '@/constants/marketplaceApi';
 import { isListingCategory } from '@/constants/listingCategories';
 
 export default function AccountScreen() {
-  const { user, loading, error: sessionError, signIn, signInAdminGate, signOut, stopImpersonation } = useAuth();
+  const { user, loading, error: sessionError, signIn, signInAdminGate, signOut, stopImpersonation, refresh } = useAuth();
   const params = useLocalSearchParams<{
     returnListingCategory?: string | string[];
     returnTo?: string | string[];
@@ -45,6 +48,7 @@ export default function AccountScreen() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [mfaCode, setMfaCode] = useState('');
+  const [googleAuthCode, setGoogleAuthCode] = useState<string | null>(null);
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
@@ -66,6 +70,67 @@ export default function AccountScreen() {
     .join('')
     .toUpperCase() || 'MG';
 
+  const finishSignIn = async (signedInUser: SessionUser) => {
+    void playHaptic('success');
+    if (signedInUser.roles.includes('administrator')) {
+      setPassword('');
+      setMfaCode('');
+      setAwaitingMfa(false);
+      setGoogleAuthCode(null);
+      router.replace('/admin?section=dashboard');
+      return;
+    }
+    if (returnListingCategory) {
+      const hasHostRole = signedInUser.roles.some((role) => (
+        ['agent', 'property_owner', 'agency', 'developer'].includes(role)
+      ));
+      const canCreateListing = hasHostRole
+        && (!signedInUser.isSubAgent || signedInUser.permissions.includes('listings.create'));
+      if (canCreateListing) {
+        setPassword('');
+        setMfaCode('');
+        setAwaitingMfa(false);
+        setGoogleAuthCode(null);
+        router.replace(`../agent-listing?category=${returnListingCategory}`);
+        return;
+      }
+      setFormError('You signed in, but this account is not allowed to host listings. Use an active agent, owner, agency, or developer account.');
+    } else if (returnTo) {
+      setPassword('');
+      setMfaCode('');
+      setAwaitingMfa(false);
+      setGoogleAuthCode(null);
+      router.replace(returnTo as Href);
+      return;
+    }
+    setPassword('');
+    setMfaCode('');
+    setAwaitingMfa(false);
+    setGoogleAuthCode(null);
+  };
+
+  const handleGoogleCode = async (code: string) => {
+    const result = await exchangeGoogleAuth(code);
+    if ('mfaRequired' in result && result.mfaRequired) {
+      setGoogleAuthCode(code);
+      setAwaitingMfa(true);
+      setFormError('Enter your authenticator code to finish Google sign-in.');
+      return;
+    }
+    if ('signupRequired' in result) {
+      router.push({
+        pathname: '/signup',
+        params: {
+          googleAuthCode: code,
+          ...(returnTo ? { returnTo } : {}),
+        },
+      });
+      return;
+    }
+    await refresh();
+    await finishSignIn(result.user);
+  };
+
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.avatarUrl, user?.profileImageUrl]);
@@ -75,13 +140,13 @@ export default function AccountScreen() {
       setFormError('Enter your administrator username.');
       return;
     }
-    if (!adminMode
+    if (!adminMode && !googleAuthCode
       && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginIdentifier.trim())
       && !/^[A-Za-z0-9._-]{3,120}$/.test(loginIdentifier.trim())) {
       setFormError('Enter a valid email address or username.');
       return;
     }
-    if (!password) {
+    if (!password && !googleAuthCode) {
       setFormError('Enter your password.');
       return;
     }
@@ -101,43 +166,22 @@ export default function AccountScreen() {
         router.replace('/admin?section=dashboard');
         return;
       } else {
-        const result = await signIn(loginIdentifier, password, rememberMe, awaitingMfa ? mfaCode : undefined);
-        if (result.mfaRequired) {
+        const result = googleAuthCode
+          ? await exchangeGoogleAuth(googleAuthCode, awaitingMfa ? mfaCode : undefined)
+          : await signIn(loginIdentifier, password, rememberMe, awaitingMfa ? mfaCode : undefined);
+        if ('signupRequired' in result) {
+          setFormError('No Makazi Go account is linked to this Google profile. Create an account with Google to continue.');
+          return;
+        }
+        if ('mfaRequired' in result && result.mfaRequired) {
           void playHaptic('tap');
           setAwaitingMfa(true);
           setFormError(null);
           return;
         }
-        void playHaptic('success');
-        if (result.user.roles.includes('administrator')) {
-          setPassword('');
-          setMfaCode('');
-          setAwaitingMfa(false);
-          router.replace('/admin?section=dashboard');
-          return;
-        }
-        if (returnListingCategory) {
-          const hasHostRole = result.user.roles.some((role) => (
-            ['agent', 'property_owner', 'agency', 'developer'].includes(role)
-          ));
-          const canCreateListing = hasHostRole
-            && (!result.user.isSubAgent || result.user.permissions.includes('listings.create'));
-          if (canCreateListing) {
-            setPassword('');
-            setMfaCode('');
-            setAwaitingMfa(false);
-            router.replace(`../agent-listing?category=${returnListingCategory}`);
-            return;
-          }
-          setFormError('You signed in, but this account is not allowed to host listings. Use an active agent, owner, agency, or developer account.');
-        }
-        if (returnTo) {
-          setPassword('');
-          setMfaCode('');
-          setAwaitingMfa(false);
-          router.replace(returnTo as Href);
-          return;
-        }
+        if (!('user' in result)) throw new Error('The server could not complete sign-in.');
+        if (googleAuthCode) await refresh();
+        await finishSignIn(result.user);
       }
       setPassword('');
       setMfaCode('');
@@ -266,6 +310,43 @@ export default function AccountScreen() {
             {user.isSubAgent ? (
               <Text style={styles.bodyText}>Sub-agent access follows your assigned permissions.</Text>
             ) : null}
+            {hasProfessionalRole && user.professionalApprovalStatus
+              && user.professionalApprovalStatus !== 'approved' ? (
+                <View accessibilityRole="alert" style={styles.approvalNotice}>
+                  <Text style={styles.approvalTitle}>
+                    {user.professionalApprovalStatus === 'rejected' ? 'Administrator review required' : 'Professional profile under review'}
+                  </Text>
+                  <Text style={styles.bodyText}>
+                    {user.professionalApprovalStatus === 'rejected'
+                      ? 'Some professional features remain unavailable. Contact an administrator to discuss your review.'
+                      : 'You can sign in and prepare your profile. Listing management, bookings, team access, and professional messaging will unlock after approval.'}
+                  </Text>
+                  {user.professionalApprovalContact?.email ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void Linking.openURL(`mailto:${user.professionalApprovalContact?.email}`)
+                          .catch((linkError: unknown) => setFormError(linkError instanceof Error ? linkError.message : 'Support email could not be opened.'));
+                      }}
+                      style={styles.approvalContactButton}>
+                      <Text style={styles.approvalContactText}>Email administrator</Text>
+                    </Pressable>
+                  ) : null}
+                  {user.professionalApprovalContact?.whatsapp ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void Linking.openURL(`https://wa.me/${user.professionalApprovalContact?.whatsapp}`)
+                          .catch((linkError: unknown) => setFormError(linkError instanceof Error ? linkError.message : 'WhatsApp support could not be opened.'));
+                      }}
+                      style={styles.approvalContactButton}>
+                      <Text style={styles.approvalContactText}>
+                        WhatsApp support{user.professionalApprovalContact.displayPhone ? ` · ${user.professionalApprovalContact.displayPhone}` : ''}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
 
             <Link href="/messages" asChild>
               <Pressable accessibilityRole="button" style={styles.primaryButton}>
@@ -534,6 +615,15 @@ export default function AccountScreen() {
             )}
 
             {!adminMode && !recoveryOpen ? (
+              <GoogleAuthButton
+                disabled={busy}
+                label="Continue with Google"
+                onCode={handleGoogleCode}
+                onError={setFormError}
+              />
+            ) : null}
+
+            {!adminMode && !recoveryOpen ? (
               <>
                 <Pressable
                   accessibilityRole="button"
@@ -661,6 +751,17 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
   },
+  approvalNotice: {
+    marginTop: 16,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#ead8a8',
+    backgroundColor: '#fff9e9',
+  },
+  approvalTitle: { color: '#705714', fontSize: 14, fontWeight: '800' },
+  approvalContactButton: { alignSelf: 'flex-start', marginTop: 9, paddingVertical: 5 },
+  approvalContactText: { color: '#087f5b', fontSize: 13, fontWeight: '700' },
   impersonationNotice: {
     marginBottom: 14,
     padding: 12,

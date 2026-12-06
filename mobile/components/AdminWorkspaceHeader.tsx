@@ -1,23 +1,74 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SymbolView } from 'expo-symbols';
 import { Href, useRouter } from 'expo-router';
-import { Alert, Image, Pressable, StyleSheet } from 'react-native';
+import { ActivityIndicator, Alert, Image, Platform, Pressable, StyleSheet } from 'react-native';
+import { File as ExpoFile } from 'expo-file-system';
+import * as ImagePicker from 'expo-image-picker';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
-import { resolveMediaUrl } from '@/constants/marketplaceApi';
+import { resolveMediaUrl, uploadAdminProfilePhoto } from '@/constants/marketplaceApi';
 
 export default function AdminWorkspaceHeader() {
   const router = useRouter();
-  const { user, signOut } = useAuth();
+  const { user, signOut, refresh } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [updatedAvatarUrl, setUpdatedAvatarUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 96);
+  const avatarUrl = resolveMediaUrl(updatedAvatarUrl ?? user?.profileImageUrl ?? user?.avatarUrl ?? null, 96);
   const initials = [user?.firstName, user?.lastName]
     .map((name) => name?.trim().charAt(0))
     .filter(Boolean)
     .join('')
     .toUpperCase() || 'A';
+
+  useEffect(() => {
+    setUpdatedAvatarUrl(null);
+  }, [user?.avatarUrl, user?.profileImageUrl]);
+
+  const updateProfilePhoto = async () => {
+    setError(null);
+    setUploadingPhoto(true);
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setError('Allow photo library access to choose an administrator profile photo.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (!asset) {
+        setError('No profile photo was selected.');
+        return;
+      }
+      const filename = asset.fileName || `admin-profile-${Date.now()}.jpg`;
+      const mimeType = asset.mimeType || 'image/jpeg';
+      const file = Platform.OS === 'web'
+        ? new globalThis.File(
+          [await fetch(asset.uri).then((response) => {
+            if (!response.ok) throw new Error('The selected profile photo could not be read.');
+            return response.blob();
+          })],
+          filename,
+          { type: mimeType },
+        )
+        : new ExpoFile(asset.uri);
+      const photoUrl = await uploadAdminProfilePhoto(file, filename);
+      setUpdatedAvatarUrl(photoUrl);
+      await refresh();
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The administrator profile photo could not be updated.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const confirmSignOut = () => {
     Alert.alert('Sign out of admin?', 'You will need to sign in again to continue.', [
@@ -54,6 +105,23 @@ export default function AdminWorkspaceHeader() {
               <Image accessibilityLabel="Admin profile photo" source={{ uri: avatarUrl }} style={styles.avatar} />
             ) : (
               <Text style={styles.avatarInitials}>{initials}</Text>
+            )}
+          </Pressable>
+          <Pressable
+            accessibilityHint="Choose and upload a new administrator profile photo"
+            accessibilityLabel="Update admin profile photo"
+            accessibilityRole="button"
+            disabled={uploadingPhoto}
+            onPress={() => { void updateProfilePhoto(); }}
+            style={[styles.actionButton, uploadingPhoto && styles.disabledButton]}>
+            {uploadingPhoto ? (
+              <ActivityIndicator color="#ffffff" size="small" />
+            ) : (
+              <SymbolView
+                name={{ ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' }}
+                size={20}
+                tintColor="#ffffff"
+              />
             )}
           </Pressable>
           <Pressable

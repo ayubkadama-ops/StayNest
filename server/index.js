@@ -22,7 +22,8 @@ import { notifyUser } from './notifications.js';
 import { sendBrandedEmail } from './email.js';
 import { getGa4Analytics } from './google-analytics.js';
 import { OAuth2Client } from 'google-auth-library';
-import { verifyGoogleIdToken } from './google-oauth.js';
+import { googleMobileRedirectUri, isValidGoogleMobileRedirectUri, verifyGoogleIdToken } from './google-oauth.js';
+import { professionalApprovalFailure, requiresProfessionalApproval } from './professional-approval.js';
 import { ADMIN_ACCESS_FEATURES, canAccessAdminFeature } from './admin-access.js';
 import { applySchemaMigrations } from './schema-migrations.js';
 import { buildDiscoveryPaginationSql, createDiscoveryPlan } from './discovery.js';
@@ -155,6 +156,19 @@ const approvalContact = {
   whatsapp: '255794442907',
   displayPhone: '0794 442 907'
 };
+const professionalRoles = ['agent', 'property_owner', 'agency', 'developer'];
+async function createGoogleAuthHandoff(database, profile, userId = null) {
+  const code = crypto.randomBytes(32).toString('base64url');
+  const tokenHash = crypto.createHash('sha256').update(code).digest();
+  await database.execute('DELETE FROM google_auth_handoffs WHERE expires_at<=UTC_TIMESTAMP()');
+  await database.execute(
+    `INSERT INTO google_auth_handoffs
+     (token_hash,google_id,email,first_name,last_name,avatar_url,user_id,expires_at)
+     VALUES (?,?,?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(), INTERVAL 30 MINUTE))`,
+    [tokenHash, profile.googleId, profile.email, profile.firstName, profile.lastName, profile.avatarUrl, userId]
+  );
+  return code;
+}
 const PASSWORD_RESET_TTL_MINUTES = 30;
 const EMAIL_VERIFICATION_TTL_HOURS = 24;
 let runtimeConfig = {
@@ -443,6 +457,14 @@ app.get('/api/ready', async (_req, res) => {
   }
 });
 
+const requireCsrf = (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.originalUrl === '/api/auth/login' || req.originalUrl === '/api/auth/register' || req.originalUrl === '/api/auth/logout' || req.originalUrl === '/api/auth/password-reset/request' || req.originalUrl === '/api/admin/gate') return next();
+  if (req.method === 'POST' && /^\/listings\/\d+\/view$/.test(req.path)) return next();
+  const supplied = req.get('x-csrf-token') || '';
+  if (!req.session.csrfToken || supplied.length !== req.session.csrfToken.length || !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(req.session.csrfToken))) return res.status(403).json({ error: 'Invalid CSRF token' });
+  next();
+};
+
 app.get('/api/auth/csrf', (req, res) => {
   if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(32).toString('hex');
   req.session.save(error => {
@@ -453,8 +475,14 @@ app.get('/api/auth/csrf', (req, res) => {
 
 app.get('/api/auth/google', (req, res) => {
   if (!googleOAuthEnabled) return res.status(503).send('Google sign-in is not configured yet.');
+  const mobileRedirectUri = req.query.mobileRedirectUri;
+  if (mobileRedirectUri !== undefined && !isValidGoogleMobileRedirectUri(mobileRedirectUri)) {
+    return res.status(400).send('The mobile sign-in return address is invalid.');
+  }
   const state = crypto.randomBytes(32).toString('hex');
   req.session.googleOAuthState = state;
+  if (mobileRedirectUri) req.session.googleOAuthMobileRedirectUri = mobileRedirectUri;
+  else delete req.session.googleOAuthMobileRedirectUri;
   const query = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID,
     redirect_uri: googleCallbackUrl,
@@ -471,7 +499,10 @@ app.get('/api/auth/google', (req, res) => {
 });
 
 app.get('/api/auth/google/callback', async (req, res, next) => {
-  const redirectError = (message) => res.redirect(`/index.html?authError=${encodeURIComponent(message)}`);
+  const mobileRedirectUri = req.session.googleOAuthMobileRedirectUri;
+  const redirectError = (message) => mobileRedirectUri && isValidGoogleMobileRedirectUri(mobileRedirectUri)
+    ? res.redirect(googleMobileRedirectUri(mobileRedirectUri, { error: message }))
+    : res.redirect(`/index.html?authError=${encodeURIComponent(message)}`);
   try {
     if (!googleOAuthEnabled) return redirectError('Google sign-in is not configured.');
     const { code, state, error } = req.query;
@@ -518,22 +549,36 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
     try {
       await connection.beginTransaction();
       const [matches] = await connection.execute(
-        `SELECT u.id, u.email, u.status, p.first_name firstName, p.last_name lastName
+        `SELECT u.id, u.email, u.google_id, u.status, p.first_name firstName, p.last_name lastName
          FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
          WHERE u.google_id=? OR u.email=? LIMIT 1 FOR UPDATE`,
         [googleId, email]
       );
       user = matches[0];
+      if (user && (user.email.toLowerCase() !== email || (user.google_id && user.google_id !== googleId))) {
+        await connection.rollback();
+        return redirectError('This Google account could not be safely linked to the Makazi Go account.');
+      }
       if (user?.status === 'suspended' || user?.status === 'deleted') {
         await connection.rollback();
         return redirectError('This Makazi Go account is not active.');
       }
       if (user?.status === 'pending') {
         await connection.rollback();
-        return redirectError('This Makazi Go account is awaiting approval.');
+        return redirectError('This team account is awaiting administrator approval.');
       }
         if (!user) {
           await connection.rollback();
+            if (mobileRedirectUri && isValidGoogleMobileRedirectUri(mobileRedirectUri)) {
+              const code = await createGoogleAuthHandoff(pool, {
+                googleId,
+                email,
+                firstName,
+                lastName,
+                avatarUrl
+              });
+              return res.redirect(googleMobileRedirectUri(mobileRedirectUri, { code }));
+            }
           req.session.googlePending = { email, googleId, firstName, lastName, avatarUrl };
           await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
           return res.redirect('/index.html?auth=google-setup');
@@ -558,6 +603,16 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
         roles.push('tenant');
       }
       await connection.commit();
+      if (mobileRedirectUri && isValidGoogleMobileRedirectUri(mobileRedirectUri)) {
+        const code = await createGoogleAuthHandoff(pool, {
+          googleId,
+          email,
+          firstName: user.firstName || firstName,
+          lastName: user.lastName || lastName,
+          avatarUrl
+        }, user.id);
+        return res.redirect(googleMobileRedirectUri(mobileRedirectUri, { code }));
+      }
       await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
       req.session.cookie.maxAge = 1000 * 60 * 60 * 8;
       req.session.user = { id: user.id, firstName: user.firstName || firstName, lastName: user.lastName || lastName, roles };
@@ -572,7 +627,7 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.post('/api/auth/google/complete', identityDocumentUpload, async (req, res, next) => {
+app.post('/api/auth/google/complete', requireCsrf, identityDocumentUpload, async (req, res, next) => {
   const pending = req.session.googlePending;
   if (!pending) return res.status(400).json({ error: 'Your Google sign-in session expired. Please try again.' });
   const phone = String(req.body.phone || '').trim();
@@ -598,10 +653,9 @@ app.post('/api/auth/google/complete', identityDocumentUpload, async (req, res, n
       delete req.session.googlePending;
       return res.status(409).json({ error: 'This Google account or phone number is already registered. Try signing in instead.' });
     }
-    const status = role === 'agent' ? 'pending' : 'active';
     const [result] = await connection.execute(
       'INSERT INTO users (email, phone, password_hash, google_id, status, email_verified_at) VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP())',
-      [pending.email, phone, await bcrypt.hash(password, 12), pending.googleId, status]
+      [pending.email, phone, await bcrypt.hash(password, 12), pending.googleId, 'active']
     );
     await connection.execute(
       'INSERT INTO user_profiles (user_id, first_name, last_name, display_name, avatar_url, city) VALUES (?, ?, ?, ?, ?, ?)',
@@ -612,12 +666,32 @@ app.post('/api/auth/google/complete', identityDocumentUpload, async (req, res, n
     } else {
       await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name=?', [result.insertId, role]);
     }
-    if (['agent', 'property_owner'].includes(role)) await connection.execute('INSERT INTO agent_profiles (user_id, phone) VALUES (?, ?)', [result.insertId, phone]);
+    if (['agent', 'property_owner'].includes(role)) {
+      await connection.execute(
+        'INSERT INTO agent_profiles (user_id, phone, approval_status) VALUES (?, ?, "pending")',
+        [result.insertId, phone]
+      );
+    }
     if (identity?.value) await saveIdentityVerification(connection, result.insertId, identity.value);
     await connection.commit();
     delete req.session.googlePending;
-    if (role === 'agent') {
-      return res.status(201).json({ ok: true, pendingApproval: true, message: 'Your agent registration is pending founder approval.', approvalContact });
+    if (['agent', 'property_owner'].includes(role)) {
+      const label = role === 'agent' ? 'agent' : 'property owner';
+      void notifyAdministrators({
+        type: 'professional_registration_pending',
+        title: `New ${label} registration needs review`,
+        body: `${pending.firstName} ${pending.lastName} (${pending.email}) submitted a ${label} registration for administrator review.`,
+        data: { userId: result.insertId, role }
+      }).catch(error => console.error('Professional registration notification failed:', error.message));
+      return res.status(201).json({
+        ok: true,
+        role,
+        roles: [role],
+        pendingApproval: true,
+        requiresLogin: true,
+        message: `Your ${label} account is ready to sign in. Professional features remain restricted until an administrator approves your profile.`,
+        approvalContact
+      });
     }
     res.status(201).json({ ok: true, roles: [role], requiresLogin: true, email: pending.email });
   } catch (error) {
@@ -627,14 +701,218 @@ app.post('/api/auth/google/complete', identityDocumentUpload, async (req, res, n
   } finally { connection.release(); }
 });
 
-const requireCsrf = (req, res, next) => {
-  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.originalUrl === '/api/auth/login' || req.originalUrl === '/api/auth/register' || req.originalUrl === '/api/auth/logout' || req.originalUrl === '/api/auth/password-reset/request' || req.originalUrl === '/api/admin/gate') return next();
-  // Listing view analytics is intentionally available to guests and does not change account state.
-  if (req.method === 'POST' && /^\/listings\/\d+\/view$/.test(req.path)) return next();
-  const supplied = req.get('x-csrf-token') || '';
-  if (!req.session.csrfToken || supplied.length !== req.session.csrfToken.length || !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(req.session.csrfToken))) return res.status(403).json({ error: 'Invalid CSRF token' });
-  next();
-};
+app.post('/api/auth/google/mobile/exchange', requireCsrf, async (req, res, next) => {
+  const code = typeof req.body.code === 'string' ? req.body.code : '';
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return res.status(400).json({ error: 'The Google sign-in session is invalid or expired.' });
+  const tokenHash = crypto.createHash('sha256').update(code).digest();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[handoff]] = await connection.query(
+      `SELECT google_id, email, first_name, last_name, avatar_url, user_id
+       FROM google_auth_handoffs
+       WHERE token_hash=? AND consumed_at IS NULL AND expires_at>UTC_TIMESTAMP()
+       FOR UPDATE`,
+      [tokenHash]
+    );
+    if (!handoff) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'The Google sign-in session is invalid or expired. Please try again.' });
+    }
+    if (!handoff.user_id) {
+      await connection.rollback();
+      return res.json({
+        signupRequired: true,
+        profile: {
+          firstName: handoff.first_name,
+          lastName: handoff.last_name,
+          email: handoff.email,
+          avatarUrl: handoff.avatar_url
+        }
+      });
+    }
+    const [[user]] = await connection.query(
+      `SELECT id, email, status, mfa_enabled, mfa_secret_encrypted, require_password_change
+       FROM users WHERE id=? AND google_id=? FOR UPDATE`,
+      [handoff.user_id, handoff.google_id]
+    );
+    if (!user || user.status !== 'active') {
+      await connection.rollback();
+      return res.status(403).json({ error: 'This Makazi Go account is not active.' });
+    }
+    if (user.mfa_enabled) {
+      if (!req.body.mfaCode) {
+        await connection.rollback();
+        return res.json({ mfaRequired: true });
+      }
+      if (!user.mfa_secret_encrypted || !(await verify({
+        token: String(req.body.mfaCode),
+        secret: decryptSecret(user.mfa_secret_encrypted)
+      })).valid) {
+        await connection.rollback();
+        return res.status(401).json({ error: 'Invalid authenticator code.' });
+      }
+    }
+    const [roleRows] = await connection.query(
+      'SELECT r.name FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=?',
+      [user.id]
+    );
+    const roles = roleRows.map(row => row.name).filter(isSupportedRole);
+    if (!roles.length) {
+      await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name="tenant"', [user.id]);
+      roles.push('tenant');
+    }
+    const [[subaccount]] = await connection.query(
+      `SELECT sa.id, sa.main_agent_user_id mainAgentId, sa.label, sa.status, sub.status userStatus
+       FROM agent_subaccounts sa JOIN users sub ON sub.id=sa.subagent_user_id
+       WHERE sa.subagent_user_id=?`,
+      [user.id]
+    );
+    if (subaccount && !isActiveSubAgent(subaccount)) {
+      await connection.rollback();
+      return res.status(403).json({ error: 'Your team account is not active.' });
+    }
+    let permissions = [];
+    if (subaccount) {
+      const [permissionRows] = await connection.query(
+        'SELECT permission_key permission FROM agent_subaccount_permissions WHERE subaccount_id=?',
+        [subaccount.id]
+      );
+      permissions = permissionRows.map(row => row.permission);
+    }
+    await connection.execute(
+      'UPDATE google_auth_handoffs SET consumed_at=UTC_TIMESTAMP() WHERE token_hash=?',
+      [tokenHash]
+    );
+    await connection.execute('UPDATE users SET last_login_at=UTC_TIMESTAMP() WHERE id=?', [user.id]);
+    await connection.commit();
+    await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
+    req.session.cookie.maxAge = 1000 * 60 * 60 * 8;
+    req.session.user = {
+      id: user.id,
+      firstName: handoff.first_name,
+      lastName: handoff.last_name,
+      roles,
+      isSubAgent: Boolean(subaccount),
+      mainAgentId: subaccount?.mainAgentId || null,
+      accountLabel: subaccount?.label || null,
+      permissions,
+      requirePasswordChange: Boolean(user.require_password_change)
+    };
+    res.json({ ok: true });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally { connection.release(); }
+});
+
+app.post('/api/auth/google/mobile/register', signupLimiter, requireCsrf, identityDocumentUpload, async (req, res, next) => {
+  const code = typeof req.body.code === 'string' ? req.body.code : '';
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return res.status(400).json({ error: 'The Google signup session is invalid or expired. Start Google signup again.' });
+  const role = String(req.body.role || '');
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
+  const details = registrationDetails(req.body);
+  const identity = ['agent', 'property_owner'].includes(role)
+    ? validateIdentityDocuments(req.body, req.files)
+    : null;
+  if (!['tenant', 'property_owner', 'agent'].includes(role)) return res.status(400).json({ error: 'Choose Tenant, Property owner, or Agent.' });
+  if (!strongPassword(password)) return res.status(400).json({ error: 'Choose a strong password with at least 12 characters, including three character types.' });
+  if (details.error) return res.status(400).json({ error: details.error });
+  if (identity?.error) return res.status(400).json({ error: identity.error });
+  const firstName = String(req.body.firstName || '').trim();
+  const lastName = String(req.body.lastName || '').trim();
+  if (!firstName || !lastName) return res.status(400).json({ error: 'First name and last name are required.' });
+  const tokenHash = crypto.createHash('sha256').update(code).digest();
+  const connection = await pool.getConnection();
+  try {
+    if (!(await isFeatureEnabled('new_registrations'))) return res.status(503).json({ error: 'New registrations are temporarily paused.' });
+    await connection.beginTransaction();
+    const [[handoff]] = await connection.query(
+      `SELECT google_id, email, first_name, last_name, avatar_url
+       FROM google_auth_handoffs
+       WHERE token_hash=? AND user_id IS NULL AND consumed_at IS NULL AND expires_at>UTC_TIMESTAMP()
+       FOR UPDATE`,
+      [tokenHash]
+    );
+    if (!handoff) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'The Google signup session is invalid or expired. Start Google signup again.' });
+    }
+    const [[existing]] = await connection.query(
+      'SELECT id FROM users WHERE google_id=? OR email=? OR phone=? LIMIT 1 FOR UPDATE',
+      [handoff.google_id, handoff.email, details.phone || null]
+    );
+    if (existing) {
+      await connection.rollback();
+      return res.status(409).json({ error: 'This Google account, email, or phone number is already registered. Try signing in.' });
+    }
+    const [created] = await connection.execute(
+      `INSERT INTO users (email,phone,password_hash,google_id,status,email_verified_at)
+       VALUES (?,?,?,?, 'active', UTC_TIMESTAMP())`,
+      [handoff.email, details.phone || null, await bcrypt.hash(password, 12), handoff.google_id]
+    );
+    await connection.execute(
+      `INSERT INTO user_profiles (user_id,first_name,last_name,display_name,avatar_url,city,bio)
+       VALUES (?,?,?,?,?,?,?)`,
+      [
+        created.insertId,
+        firstName,
+        lastName,
+        `${firstName} ${lastName}`.slice(0, 160),
+        handoff.avatar_url || DEFAULT_PROFILE_AVATAR,
+        details.city || null,
+        details.bio || null
+      ]
+    );
+    if (role === 'property_owner') {
+      await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name IN ("tenant", "property_owner")', [created.insertId]);
+    } else {
+      await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name=?', [created.insertId, role]);
+    }
+    if (['agent', 'property_owner'].includes(role)) {
+      await connection.execute(
+        'INSERT INTO agent_profiles (user_id,phone,bio,agency_name,approval_status) VALUES (?,?,?,?, "pending")',
+        [created.insertId, details.phone || null, details.bio || null, role === 'agent' ? details.agencyName || null : null]
+      );
+    }
+    if (identity?.value) await saveIdentityVerification(connection, created.insertId, identity.value);
+    await connection.execute(
+      'UPDATE google_auth_handoffs SET user_id=?, consumed_at=UTC_TIMESTAMP() WHERE token_hash=?',
+      [created.insertId, tokenHash]
+    );
+    await connection.commit();
+    if (['agent', 'property_owner'].includes(role)) {
+      const label = role === 'agent' ? 'agent' : 'property owner';
+      void notifyAdministrators({
+        type: 'professional_registration_pending',
+        title: `New ${label} registration needs review`,
+        body: `${firstName} ${lastName} (${handoff.email}) submitted a ${label} registration for administrator review.`,
+        data: { userId: created.insertId, role }
+      }).catch(error => console.error('Professional registration notification failed:', error.message));
+      return res.status(201).json({
+        ok: true,
+        role,
+        roles: [role],
+        pendingApproval: true,
+        requiresLogin: true,
+        message: `Your ${label} account is ready to sign in. Professional features remain restricted until an administrator approves your profile.`,
+        approvalContact
+      });
+    }
+    res.status(201).json({
+      ok: true,
+      role,
+      roles: [role],
+      requiresLogin: true,
+      email: handoff.email
+    });
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'That email or phone number is already registered. Try signing in.' });
+    next(error);
+  } finally { connection.release(); }
+});
+
 app.use('/api', requireCsrf);
 
 const requireAuth = async (req, res, next) => {
@@ -668,12 +946,14 @@ const requireAuth = async (req, res, next) => {
   }
   if (req.session.user.id) {
     const [[account]] = await pool.query(
-      `SELECT u.status, GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ',') roles
+      `SELECT u.status, ap.approval_status professionalApprovalStatus,
+              GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ',') roles
        FROM users u
        LEFT JOIN user_roles ur ON ur.user_id=u.id
        LEFT JOIN roles r ON r.id=ur.role_id
+       LEFT JOIN agent_profiles ap ON ap.user_id=u.id
        WHERE u.id=?
-       GROUP BY u.id, u.status`,
+       GROUP BY u.id, u.status, ap.approval_status`,
       [accountUserId]
     );
     if (!account || account.status !== 'active') {
@@ -686,6 +966,13 @@ const requireAuth = async (req, res, next) => {
       return res.status(403).json({ error: 'Your account has no active role' });
     }
     req.session.user.roles = roles;
+    req.session.user.professionalApprovalStatus = roles.some(role => professionalRoles.includes(role))
+      ? account.professionalApprovalStatus || 'approved'
+      : null;
+    req.session.user.professionalApprovalContact = roles.some(role => professionalRoles.includes(role))
+      && req.session.user.professionalApprovalStatus !== 'approved'
+      ? approvalContact
+      : null;
   }
   next();
 };
@@ -723,6 +1010,17 @@ const requireFounderAdminAccess = (req, res, next) => {
   if (req.session.adminGate !== true) return res.status(403).json({ error: 'Founder administrator access required' });
   return requireAdminAccess('access')(req, res, next);
 };
+const requireAdminProfileAccess = async (req, res, next) => {
+  if (!(req.session.user?.roles?.includes('administrator') || req.session.adminGate === true)) {
+    return res.status(403).json({ error: 'Administrator access required' });
+  }
+  try {
+    if (!(await adminIpAllowed(req.ip))) return res.status(403).json({ error: 'This administrator network is not allowed' });
+    return next();
+  } catch (error) {
+    return next(error);
+  }
+};
 async function isAdministratorAccount(userId, executor = pool) {
   const [[row]] = await executor.query(
     `SELECT 1 administrator FROM user_roles ur
@@ -745,10 +1043,20 @@ const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHe
 const signupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
 const recoveryLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
 const requireAgentAccess = (permission) => (req, res, next) => {
-  if (hasAgentPermission(req.session.user, permission)) return next();
-  if (hasListingRolePermission(req.session.user, permission)) return next();
-  if (!req.session.user?.roles?.some(role => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) return res.status(403).json({ error: 'Agent or property-owner permissions required' });
-  return res.status(403).json({ error: `Your sub-agent account is not allowed to perform: ${permission}` });
+  if (!hasAgentPermission(req.session.user, permission) && !hasListingRolePermission(req.session.user, permission)) {
+    if (!req.session.user?.roles?.some(role => professionalRoles.includes(role))) {
+      return res.status(403).json({ error: 'Agent or property-owner permissions required' });
+    }
+    return res.status(403).json({ error: `Your sub-agent account is not allowed to perform: ${permission}` });
+  }
+  if (requiresProfessionalApproval(permission, req.method)) {
+    const approvalError = professionalApprovalFailure(
+      req.session.user.professionalApprovalStatus || 'pending',
+      approvalContact
+    );
+    if (approvalError) return res.status(403).json(approvalError);
+  }
+  return next();
 };
 const requireMessagePermission = (req, res, next) => {
   if (!req.session.user?.roles?.includes('agent')) return next();
@@ -890,11 +1198,10 @@ app.post('/api/auth/register', signupLimiter, identityDocumentUpload, async (req
     if (identity?.error) return res.status(400).json({ error: identity.error });
     if (details.error) return res.status(400).json({ error: details.error });
     await connection.beginTransaction();
-    const initialStatus = role === 'agent' ? 'pending' : 'active';
     const [result] = await connection.execute(
       `INSERT INTO users (email,phone,password_hash,status,email_verified_at)
        VALUES (?,?,?,?,UTC_TIMESTAMP())`,
-      [email, details.phone || null, await bcrypt.hash(password, 12), initialStatus]
+      [email, details.phone || null, await bcrypt.hash(password, 12), 'active']
     );
     await connection.execute('INSERT INTO user_profiles (user_id, first_name, last_name, avatar_url, city, bio) VALUES (?, ?, ?, ?, ?, ?)', [result.insertId, firstName, lastName, DEFAULT_PROFILE_AVATAR, details.city || null, details.bio || null]);
     if (role === 'property_owner') {
@@ -904,20 +1211,29 @@ app.post('/api/auth/register', signupLimiter, identityDocumentUpload, async (req
     }
     if (['agent', 'property_owner'].includes(role)) {
       await connection.execute(
-        'INSERT INTO agent_profiles (user_id, phone, bio, agency_name) VALUES (?, ?, ?, ?)',
+        'INSERT INTO agent_profiles (user_id, phone, bio, agency_name, approval_status) VALUES (?, ?, ?, ?, "pending")',
         [result.insertId, details.phone || null, details.bio || null, role === 'agent' ? details.agencyName || null : null]
       );
     }
     if (identity?.value) await saveIdentityVerification(connection, result.insertId, identity.value);
     await connection.commit();
-    if (role === 'agent') {
+    if (['agent', 'property_owner'].includes(role)) {
+      const label = role === 'agent' ? 'agent' : 'property owner';
       void notifyAdministrators({
-        type: 'agent_registration_pending',
-        title: 'New agent registration needs review',
-        body: `${firstName} ${lastName} (${email}) submitted an agent registration for founder approval.`,
+        type: 'professional_registration_pending',
+        title: `New ${label} registration needs review`,
+        body: `${firstName} ${lastName} (${email}) submitted a ${label} registration for administrator review.`,
         data: { userId: result.insertId, role }
-      }).catch(error => console.error('Agent registration notification failed:', error.message));
-      return res.status(201).json({ ok: true, role, roles: [role], pendingApproval: true, message: 'Your agent registration is pending founder approval.', approvalContact });
+      }).catch(error => console.error('Professional registration notification failed:', error.message));
+      return res.status(201).json({
+        ok: true,
+        role,
+        roles: [role],
+        pendingApproval: true,
+        requiresLogin: true,
+        message: `Your ${label} account is ready to sign in. Professional features remain restricted until an administrator approves your profile.`,
+        approvalContact
+      });
     }
     res.status(201).json({ ok: true, role, roles: [role], requiresLogin: true, email });
   } catch (error) {
@@ -1009,7 +1325,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
       await pool.execute('UPDATE users SET password_hash=? WHERE id=?', [await bcrypt.hash(submittedPassword, 12), user.id]);
     }
     if (user.status === 'pending') {
-      return res.status(403).json({ pendingApproval: true, error: 'Your agent account is awaiting administrator approval. Contact Makazi Go support if you need an update.' });
+      return res.status(403).json({ pendingApproval: true, error: 'Your team account is awaiting administrator approval. Contact Makazi Go support if you need an update.' });
     }
     if (!roles.some(isSupportedRole)) return res.status(403).json({ error: 'This account role is no longer supported. Contact Makazi Go support.' });
     if (user.mfa_enabled) {
@@ -1155,6 +1471,7 @@ app.get('/api/auth/me', (req, res, next) => req.session.user?.id ? requireAuth(r
     const [[fresh]] = await pool.query(
       `SELECT u.id, p.first_name firstName, p.last_name lastName, p.avatar_url avatarUrl,
               COALESCE(ap.profile_image_url, p.avatar_url) profileImageUrl,
+              ap.approval_status professionalApprovalStatus,
               GROUP_CONCAT(r.name ORDER BY r.name SEPARATOR ',') roles
        FROM users u
        LEFT JOIN user_profiles p ON p.user_id=u.id
@@ -1162,13 +1479,25 @@ app.get('/api/auth/me', (req, res, next) => req.session.user?.id ? requireAuth(r
        LEFT JOIN user_roles ur ON ur.user_id=u.id
        LEFT JOIN roles r ON r.id=ur.role_id
        WHERE u.id=? AND u.status='active'
-       GROUP BY u.id, p.first_name, p.last_name, p.avatar_url, ap.profile_image_url`,
+       GROUP BY u.id, p.first_name, p.last_name, p.avatar_url, ap.profile_image_url, ap.approval_status`,
       [sessionUser.id]
     );
     if (!fresh) return res.json({ user: null, impersonating: Boolean(req.session.impersonator) });
     const roles = sessionUser.isSubAgent ? sessionUser.roles : fresh.roles ? fresh.roles.split(',') : [];
     const activeRole = roles[0] || null;
-    req.session.user = { ...sessionUser, ...fresh, roles, activeRole };
+    req.session.user = {
+      ...sessionUser,
+      ...fresh,
+      roles,
+      activeRole,
+      professionalApprovalStatus: roles.some(role => professionalRoles.includes(role))
+        ? fresh.professionalApprovalStatus || 'approved'
+        : null,
+      professionalApprovalContact: roles.some(role => professionalRoles.includes(role))
+        && (fresh.professionalApprovalStatus || 'approved') !== 'approved'
+        ? approvalContact
+        : null
+    };
     delete req.session.activeRole;
     res.json({ user: req.session.user, impersonating: Boolean(req.session.impersonator) });
   } catch (error) { next(error); }
@@ -2106,10 +2435,11 @@ app.get('/api/owner/dashboard', requireAuth, requireRole('property_owner'), asyn
     res.json({
       identity: organization.identity,
       organization: organization.business,
-      canPublishDirectly: canOwnerPublishDirectly({
-        role: 'property_owner',
-        ...organization.publication
-      }),
+      canPublishDirectly: req.session.user.professionalApprovalStatus === 'approved'
+        && canOwnerPublishDirectly({
+          role: 'property_owner',
+          ...organization.publication
+        }),
       summary: Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value || 0)])),
       listings
     });
@@ -2920,7 +3250,9 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     const ownerPublicationData = ownerAuthorized
       ? await getOwnerOrganizationData(pool, ownerId)
       : null;
-    const directPublishing = ownerAuthorized && canOwnerPublishDirectly({
+    const directPublishing = ownerAuthorized
+      && req.session.user.professionalApprovalStatus === 'approved'
+      && canOwnerPublishDirectly({
       role: 'property_owner',
       ...ownerPublicationData.publication
     });
@@ -3826,6 +4158,41 @@ app.post('/api/admin/gate', adminGateLimiter, async (req, res, next) => {
     req.session.csrfToken = crypto.randomBytes(32).toString('hex');
     res.json({ ok: true, redirect: `${djangoAdminUrl}/admin/` });
   } catch (error) { next(error); }
+});
+
+app.post('/api/admin/profile/photo', requireAuth, requireAdminProfileAccess, upload.single('profilePic'), async (req, res, next) => {
+  if (!req.file) return res.status(400).json({ error: 'Choose a JPG, PNG, WebP, or AVIF profile image' });
+  const userId = positiveId(req.session.user?.id);
+  let connection;
+  try {
+    const stored = await storeUserProfileImage(req.file, userId || 'founder-admin');
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    if (userId) {
+      await persistProfileImageUrl(connection, userId, stored.url);
+      await audit(req, 'admin_profile_photo_updated', 'user_profile', userId, {}, connection);
+    } else {
+      const [result] = await connection.execute(
+        'UPDATE admin_founder_profile SET avatar_url=? WHERE id=1',
+        [stored.url]
+      );
+      if (!result.affectedRows) {
+        const error = new Error('The founder administrator profile is not configured in the database.');
+        error.statusCode = 409;
+        throw error;
+      }
+      await audit(req, 'admin_profile_photo_updated', 'admin_founder_profile', 1, {}, connection);
+    }
+    await connection.commit();
+    req.session.user.avatarUrl = stored.url;
+    req.session.user.profileImageUrl = stored.url;
+    return res.json({ avatarUrl: stored.url, profileImageUrl: stored.url });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    return next(error);
+  } finally {
+    if (connection) connection.release();
+  }
 });
 
 app.get('/api/admin/settings', requireAuth, requireAdminAccess('settings'), async (_req, res, next) => {
@@ -4920,19 +5287,21 @@ app.get('/api/admin/verifications/:id/document', async (req, res, next) => {
 app.get('/api/admin/agent-verifications', requireAuth, requireAdminAccess('verifications'), async (_req, res, next) => {
   try {
     const [registrations] = await pool.query(`
-      SELECT u.id, 'agent' verification_type,
-             CASE WHEN u.status='active' THEN 'approved' WHEN u.status='suspended' THEN 'rejected' ELSE u.status END verification_status,
-             u.status, u.email, u.phone, p.city, p.avatar_url avatarUrl, u.created_at,
+      SELECT u.id, CASE WHEN r.name='property_owner' THEN 'owner' ELSE 'agent' END verification_type,
+             ap.approval_status verification_status, ap.approval_status status,
+             u.email, u.phone, p.city, p.avatar_url avatarUrl, u.created_at,
              p.first_name, p.last_name, NULL main_agent_id, NULL main_agent_name, NULL main_agent_email, NULL main_agent_phone,
              NULL main_agent_city, NULL mainAgentAvatar, NULL account_label
       FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
       JOIN user_profiles p ON p.user_id=u.id
-      WHERE r.name='agent' AND u.status IN ('pending','active','suspended')
+      JOIN agent_profiles ap ON ap.user_id=u.id
+      WHERE r.name IN ('agent','property_owner')
+        AND ap.approval_status IN ('pending','approved','rejected')
     `);
     const [subagents] = await pool.query(`
       SELECT u.id, 'subagent' verification_type,
              CASE WHEN sa.status='active' THEN 'approved' WHEN sa.status='revoked' THEN 'rejected' ELSE sa.status END verification_status,
-             u.status, u.email, u.phone, p.city, p.avatar_url avatarUrl, sa.created_at,
+             sa.status, u.email, u.phone, p.city, p.avatar_url avatarUrl, sa.created_at,
              p.first_name, p.last_name, sa.main_agent_user_id main_agent_id,
              mu.email main_agent_email, mu.phone main_agent_phone,
              COALESCE(mp.display_name, CONCAT(mp.first_name, ' ', mp.last_name), mu.email) main_agent_name,
@@ -4956,27 +5325,44 @@ app.post('/api/admin/agent-verifications/:id/decision', requireAuth, requireAdmi
     await connection.beginTransaction();
     const [[user]] = await connection.query(`
       SELECT u.id, u.email, u.status, p.first_name firstName, p.last_name lastName,
-             sa.id subaccount_id, sa.main_agent_user_id mainAgentId, sa.label
+             r.name role, ap.approval_status, sa.id subaccount_id,
+             sa.main_agent_user_id mainAgentId, sa.label
       FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
       JOIN user_profiles p ON p.user_id=u.id
       LEFT JOIN agent_subaccounts sa ON sa.subagent_user_id=u.id
-      WHERE u.id=? AND r.name='agent' AND u.status='pending'
+      LEFT JOIN agent_profiles ap ON ap.user_id=u.id
+      WHERE u.id=? AND (
+        (sa.id IS NOT NULL AND r.name='agent' AND sa.status='pending' AND u.status='pending')
+        OR
+        (sa.id IS NULL AND r.name IN ('agent','property_owner')
+          AND ap.approval_status='pending' AND u.status='active')
+      )
       FOR UPDATE`, [userId]);
-    if (!user) { await connection.rollback(); return res.status(404).json({ error: 'Pending agent or sub-agent not found' }); }
-    const nextUserStatus = status === 'approved' ? 'active' : 'suspended';
-    await connection.execute('UPDATE users SET status=? WHERE id=?', [nextUserStatus, userId]);
-    if (user.subaccount_id) await connection.execute('UPDATE agent_subaccounts SET status=? WHERE id=?', [status === 'approved' ? 'active' : 'revoked', user.subaccount_id]);
-    await connection.commit();
-    await audit(req, `agent_${status}`, user.subaccount_id ? 'agent_subaccount' : 'user', user.subaccount_id || userId);
-    if (status === 'approved') {
-      void notifyUser(userId, {
-        type: user.subaccount_id ? 'subagent_approved' : 'agent_approved',
-        title: 'Your Makazi Go agent account was approved',
-        body: 'Founder verification is complete. You can now sign in and use agent features.',
-        data: { userId, subaccountId: user.subaccount_id || null }
-      }).catch(error => console.error('Agent approval notification failed:', error.message));
+    if (!user) { await connection.rollback(); return res.status(404).json({ error: 'Pending professional or sub-agent review not found' }); }
+    if (user.subaccount_id) {
+      await connection.execute(
+        'UPDATE users SET status=? WHERE id=?',
+        [status === 'approved' ? 'active' : 'suspended', userId]
+      );
+      await connection.execute(
+        'UPDATE agent_subaccounts SET status=? WHERE id=?',
+        [status === 'approved' ? 'active' : 'revoked', user.subaccount_id]
+      );
+    } else {
+      await connection.execute('UPDATE agent_profiles SET approval_status=? WHERE user_id=?', [status, userId]);
     }
-    res.json({ ok: true, status });
+    await connection.commit();
+    await audit(req, `professional_${status}`, user.subaccount_id ? 'agent_subaccount' : 'user', user.subaccount_id || userId);
+    const roleLabel = user.role === 'property_owner' ? 'property owner' : user.subaccount_id ? 'sub-agent' : 'agent';
+    void notifyUser(userId, {
+      type: `professional_${status}`,
+      title: status === 'approved' ? 'Your professional profile was approved' : 'Your professional profile was not approved',
+      body: status === 'approved'
+        ? `Administrator review is complete. You can now use ${roleLabel} features.`
+        : `Please contact Makazi Go support to discuss your ${roleLabel} review.`,
+      data: { userId, status, role: user.role, subaccountId: user.subaccount_id || null, approvalContact }
+    }).catch(error => console.error('Professional approval notification failed:', error.message));
+    res.json({ ok: true, status, professionalApprovalStatus: status });
   } catch (error) { await connection.rollback(); next(error); } finally { connection.release(); }
 });
 

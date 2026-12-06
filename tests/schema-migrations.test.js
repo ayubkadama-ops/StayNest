@@ -37,6 +37,7 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-approximate-location-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('property-verification-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('agent-ecosystem-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('professional-approval-google-handoff-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('agent-profile-columns-repair-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-category-details-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-category-details-repair-migration.sql'));
@@ -46,6 +47,25 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('long-term-rental-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('push-notification-devices-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('owner-workspace-migration.sql'));
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
+      > SCHEMA_MIGRATIONS.indexOf('agent-profile-columns-repair-migration.sql')
+  );
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
+      > SCHEMA_MIGRATIONS.indexOf('sub-agent-migration.sql')
+  );
+});
+
+test('professional approval migration adds account review state and expiring Google handoffs', async () => {
+  const pool = createMigrationPool();
+
+  await applySchemaMigrations(pool, 'database', ['professional-approval-google-handoff-migration.sql']);
+
+  assert.ok(pool.statements.some(statement => statement.includes("approval_status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'approved'")));
+  assert.ok(pool.statements.some(statement => statement.includes('CREATE TABLE IF NOT EXISTS google_auth_handoffs')));
+  assert.ok(pool.statements.some(statement => statement.includes('token_hash BINARY(32) PRIMARY KEY')));
+  assert.ok(pool.statements.some(statement => statement.includes('FOREIGN KEY (user_id) REFERENCES users(id)')));
 });
 
 test('owner workspace migration persists review documents and defaults direct publishing off', async () => {

@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { StatusBar } from 'expo-status-bar';
-import { Link, useRouter } from 'expo-router';
+import { Link, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
@@ -656,7 +656,7 @@ export default function ExploreScreen() {
               Recently listed properties
             </Text>
           </View>
-          <Pressable accessibilityRole="button" onPress={scrollToResults}>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/listings' as Href)}>
             <Text style={styles.textLink}>Browse all →</Text>
           </Pressable>
         </View>
@@ -753,7 +753,7 @@ export default function ExploreScreen() {
             ) : null}
             <HomeFooter
               onAccount={() => router.push('/(tabs)/account')}
-              onBrowse={scrollToResults}
+              onBrowse={() => router.push('/listings' as Href)}
             />
           </View>
         }
@@ -955,38 +955,62 @@ function ListingCard({
                 <Text style={styles.placeholderText}>Makazi Go</Text>
               </View>
             )}
-            <Text style={styles.typeLabel}>{propertyLabel}</Text>
+            <Text style={styles.typeLabel}>{propertyLabel.toUpperCase()}</Text>
           </View>
           <View style={styles.cardBody}>
-            <Text numberOfLines={1} style={styles.location}>
-              {[listing.city, listing.neighborhood].filter(Boolean).join(' · ') || 'Location not listed'}
-            </Text>
+            <View style={styles.locationRow}>
+              <SymbolView
+                name={{ ios: 'mappin.and.ellipse', android: 'location_on', web: 'location_on' }}
+                size={15}
+                tintColor="#71847a"
+              />
+              <Text numberOfLines={1} style={styles.location}>
+                {[listing.city, listing.neighborhood].filter(Boolean).join(' · ') || 'Location not listed'}
+              </Text>
+            </View>
             <Text numberOfLines={2} style={styles.cardTitle}>{listing.title}</Text>
-            <Text numberOfLines={1} style={styles.facts}>
-              {[listing.structureType, listing.bedrooms ? `${listing.bedrooms} bedrooms` : null]
-                .filter(Boolean)
-                .join(' · ') || propertyLabel}
-            </Text>
-            {listing.propertyVerificationStatus === 'verified' ? (
-              <Text style={styles.facts}>Makazi Go property checks complete</Text>
-            ) : null}
-            <Text style={styles.price}>
-              {price !== null && period
-                ? `${listing.currency || 'TZS'} ${price.toLocaleString()} / ${period}`
-                : 'Contact agent'}
-            </Text>
+            <View style={styles.factsRow}>
+              <Text numberOfLines={1} style={styles.facts}>
+                {[listing.structureType, listing.bedrooms ? `${listing.bedrooms} bedrooms` : null]
+                  .filter(Boolean)
+                  .join(' · ') || propertyLabel}
+              </Text>
+              {listing.propertyVerificationStatus === 'verified' ? (
+                <View style={styles.verifiedBadge}>
+                  <SymbolView
+                    name={{ ios: 'checkmark.seal.fill', android: 'verified', web: 'verified' }}
+                    size={13}
+                    tintColor="#16865d"
+                  />
+                  <Text style={styles.verifiedText}>Verified</Text>
+                </View>
+              ) : null}
+            </View>
+            <View style={styles.priceRow}>
+              <Text numberOfLines={1} style={styles.price}>
+                {price !== null ? `${listing.currency || 'TZS'} ${price.toLocaleString()}` : 'Contact agent'}
+              </Text>
+              {price !== null && period ? <Text style={styles.pricePeriod}>{period}</Text> : null}
+            </View>
           </View>
         </Pressable>
       </Link>
       <Pressable
+        accessibilityLabel={saved ? 'Remove property from saved' : 'Save property'}
         accessibilityRole="button"
         accessibilityState={{ selected: saved, disabled: saving }}
         disabled={saving}
         onPress={() => void toggleSaved()}
         style={styles.saveButton}>
-        <Text style={styles.saveButtonText}>
-          {saving ? 'Saving…' : saved ? 'Saved' : 'Save property'}
-        </Text>
+        {saving ? (
+          <ActivityIndicator color="#087f5b" size="small" />
+        ) : (
+          <SymbolView
+            name={{ ios: saved ? 'heart.fill' : 'heart', android: saved ? 'favorite' : 'favorite_border', web: saved ? 'favorite' : 'favorite_border' }}
+            size={20}
+            tintColor={saved ? '#d94a5b' : '#173222'}
+          />
+        )}
       </Pressable>
     </View>
   );
@@ -1045,21 +1069,25 @@ function HomeFooter({ onAccount, onBrowse }: { onAccount: () => void; onBrowse: 
       </View>
 
       <View style={styles.footer}>
-        <View style={styles.footerBrand}>
-          <Image source={require('../../assets/web/makazi-go-icon.png')} style={styles.footerLogo} />
-          <Text style={styles.footerBrandText}>
-            Makazi <Text style={styles.footerAccent}>Go</Text>
-          </Text>
+        <View style={styles.footerTop}>
+          <View style={styles.footerBrand}>
+            <Image source={require('../../assets/web/makazi-go-icon.png')} style={styles.footerLogo} />
+            <Text style={styles.footerBrandText}>
+              Makazi <Text style={styles.footerAccent}>Go</Text>
+            </Text>
+          </View>
+          <Text style={styles.footerDescription}>Find your place. Make your move.</Text>
         </View>
-        <Text style={styles.footerDescription}>Find your place. Make your move.</Text>
         <View style={styles.footerLinks}>
-          <Pressable accessibilityRole="button" onPress={onBrowse}>
+          <Pressable accessibilityRole="button" onPress={onBrowse} style={styles.footerLinkButton}>
             <Text style={styles.footerLink}>Browse properties</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={onAccount}>
+          <Pressable accessibilityRole="button" onPress={onAccount} style={styles.footerLinkButton}>
             <Text style={styles.footerLink}>Sign in</Text>
           </Pressable>
         </View>
+        <View style={styles.footerDivider} />
+        <Text style={styles.footerCopyright}>© {new Date().getFullYear()} Makazi Go · Tanzania</Text>
       </View>
     </View>
   );
@@ -1552,18 +1580,19 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   card: {
+    position: 'relative',
     overflow: 'hidden',
     marginHorizontal: 16,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.82)',
-    borderRadius: 22,
-    backgroundColor: 'rgba(255,255,255,0.88)',
+    borderColor: '#e1e9e4',
+    borderRadius: 24,
+    backgroundColor: '#ffffff',
     shadowColor: '#06372b',
-    shadowOpacity: 0.10,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 6,
+    shadowOpacity: 0.12,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 9 },
+    elevation: 5,
   },
   cardContent: {
     flex: 1,
@@ -1572,21 +1601,22 @@ const styles = StyleSheet.create({
     opacity: 0.9,
   },
   saveButton: {
-    minHeight: 40,
-    alignSelf: 'flex-start',
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 42,
+    height: 42,
+    alignItems: 'center',
     justifyContent: 'center',
-    marginHorizontal: 15,
-    marginBottom: 14,
-    paddingHorizontal: 13,
+    borderRadius: 21,
     borderWidth: 1,
-    borderColor: '#b8d7c2',
-    borderRadius: 10,
-    backgroundColor: '#f4faf6',
-  },
-  saveButtonText: {
-    color: '#176b48',
-    fontSize: 13,
-    fontWeight: '700',
+    borderColor: 'rgba(255,255,255,0.84)',
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    shadowColor: '#062b22',
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
   },
   coverWrap: {
     position: 'relative',
@@ -1594,7 +1624,7 @@ const styles = StyleSheet.create({
   },
   cover: {
     width: '100%',
-    height: 230,
+    height: 238,
   },
   coverPlaceholder: {
     alignItems: 'center',
@@ -1607,58 +1637,115 @@ const styles = StyleSheet.create({
   },
   typeLabel: {
     position: 'absolute',
-    top: 12,
+    bottom: 13,
     left: 12,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 3,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
     overflow: 'hidden',
-    color: '#102b24',
-    backgroundColor: '#ffffff',
-    fontSize: 11,
-    fontWeight: '700',
+    color: '#ffffff',
+    backgroundColor: 'rgba(6,43,34,0.78)',
+    fontSize: 10,
+    letterSpacing: 0.7,
+    fontWeight: '800',
   },
   cardBody: {
-    padding: 15,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 17,
+  },
+  locationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 5,
   },
   location: {
-    marginBottom: 5,
-    color: '#61736c',
-    fontSize: 13,
+    flex: 1,
+    color: '#687a70',
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
   },
   cardTitle: {
-    marginVertical: 5,
+    marginTop: 3,
+    marginBottom: 11,
     color: '#102b24',
-    fontSize: 17,
-    lineHeight: 22,
+    fontSize: 18,
+    lineHeight: 24,
     fontWeight: '800',
+  },
+  factsRow: {
+    minHeight: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   facts: {
-    color: '#61736c',
-    fontSize: 13,
+    flex: 1,
+    color: '#718178',
+    fontSize: 12,
+    lineHeight: 18,
   },
-  price: {
-    marginTop: 12,
-    color: '#062b22',
-    fontSize: 15,
+  verifiedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: '#edf7f0',
+  },
+  verifiedText: {
+    color: '#16865d',
+    fontSize: 10,
     fontWeight: '800',
   },
+  priceRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+    marginTop: 12,
+  },
+  price: {
+    flexShrink: 1,
+    color: '#062b22',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  pricePeriod: {
+    color: '#718178',
+    fontSize: 11,
+    fontWeight: '600',
+  },
   homeFooter: {
-    paddingTop: 20,
+    paddingTop: 24,
+    paddingBottom: 10,
   },
   trustSection: {
     marginHorizontal: 16,
     marginBottom: 30,
-    backgroundColor: '#f1f6f2',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#e1e9e4',
+    borderRadius: 24,
+    backgroundColor: '#ffffff',
+    shadowColor: '#06372b',
+    shadowOpacity: 0.08,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 3,
   },
   trustImage: {
     width: '100%',
-    height: 300,
+    height: 260,
     backgroundColor: '#dce6e0',
   },
   trustCopy: {
     paddingHorizontal: 20,
-    paddingVertical: 28,
+    paddingTop: 23,
+    paddingBottom: 22,
   },
   trustTitle: {
     marginBottom: 22,
@@ -1674,7 +1761,7 @@ const styles = StyleSheet.create({
     marginBottom: 23,
   },
   benefit: {
-    width: '47%',
+    width: '46%',
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 7,
@@ -1707,18 +1794,22 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   footerCta: {
-    minHeight: 43,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 14,
-    borderRadius: 4,
+    borderRadius: 999,
     backgroundColor: '#087f5b',
   },
   howSection: {
     paddingHorizontal: 20,
-    paddingTop: 34,
-    paddingBottom: 40,
-    backgroundColor: '#f3f7f4',
+    marginHorizontal: 16,
+    marginBottom: 20,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: '#e1e9e4',
+    borderRadius: 24,
+    backgroundColor: '#f8fbf9',
   },
   howTitle: {
     marginBottom: 22,
@@ -1728,10 +1819,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   howStep: {
-    paddingTop: 13,
-    paddingBottom: 16,
-    borderTopWidth: 2,
-    borderTopColor: '#087f5b',
+    marginTop: 9,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#e3ece6',
+    borderRadius: 16,
+    backgroundColor: '#ffffff',
   },
   stepNumber: {
     color: '#087f5b',
@@ -1751,9 +1844,15 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   footer: {
-    paddingHorizontal: 20,
-    paddingVertical: 25,
+    paddingHorizontal: 22,
+    paddingTop: 24,
+    paddingBottom: 20,
     backgroundColor: '#062b22',
+  },
+  footerTop: {
+    paddingBottom: 19,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.16)',
   },
   footerBrand: {
     flexDirection: 'row',
@@ -1761,9 +1860,9 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   footerLogo: {
-    width: 32,
-    height: 32,
-    borderRadius: 4,
+    width: 38,
+    height: 38,
+    borderRadius: 10,
   },
   footerBrandText: {
     color: '#ffffff',
@@ -1774,20 +1873,38 @@ const styles = StyleSheet.create({
     color: '#20c98b',
   },
   footerDescription: {
-    marginTop: 12,
-    color: '#e3f1ea',
+    marginTop: 8,
+    color: '#c4d7cc',
     fontSize: 13,
   },
   footerLinks: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 20,
+    gap: 10,
     marginTop: 17,
   },
+  footerLinkButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.22)',
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
   footerLink: {
-    color: '#e3f1ea',
-    fontSize: 13,
-    fontWeight: '600',
+    color: '#f4faf6',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  footerDivider: {
+    height: 1,
+    marginTop: 19,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+  },
+  footerCopyright: {
+    marginTop: 12,
+    color: '#9eb6aa',
+    fontSize: 11,
   },
   pressed: {
     opacity: 0.78,

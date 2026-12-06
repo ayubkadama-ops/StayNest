@@ -22,12 +22,18 @@ import {
   hasPushProjectConfiguration,
   registerPushNotificationsIfPermitted,
 } from '@/constants/pushNotifications';
+import {
+  addProfessionalApprovalNoticeListener,
+  type ProfessionalApprovalNotice,
+} from '@/constants/professionalApprovalEvents';
 
 type AuthContextValue = {
   user: SessionUser | null;
   loading: boolean;
   error: string | null;
   pushError: string | null;
+  professionalApprovalNotice: ProfessionalApprovalNotice | null;
+  dismissProfessionalApprovalNotice: () => void;
   refresh: () => Promise<void>;
   signIn: (
     identifier: string,
@@ -47,6 +53,13 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pushError, setPushError] = useState<string | null>(null);
+  const [professionalApprovalNotice, setProfessionalApprovalNotice] = useState<ProfessionalApprovalNotice | null>(null);
+
+  useEffect(() => {
+    const subscription = addProfessionalApprovalNoticeListener(setProfessionalApprovalNotice);
+    return () => subscription.remove();
+  }, []);
+  const dismissProfessionalApprovalNotice = useCallback(() => setProfessionalApprovalNotice(null), []);
 
   const refreshPushRegistration = useCallback((hasUser: boolean) => {
     if (!hasUser || !hasPushProjectConfiguration()) return;
@@ -133,7 +146,19 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, error, pushError, refresh, signIn, signInAdminGate, signOut, stopImpersonation }}>
+      value={{
+        user,
+        loading,
+        error,
+        pushError,
+        professionalApprovalNotice,
+        dismissProfessionalApprovalNotice,
+        refresh,
+        signIn,
+        signInAdminGate,
+        signOut,
+        stopImpersonation,
+      }}>
       {children}
     </AuthContext.Provider>
   );

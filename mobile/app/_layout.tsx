@@ -11,6 +11,7 @@ import 'react-native-reanimated';
 
 import { AuthProvider, useAuth } from '@/components/AuthProvider';
 import PersistentNavigation from '@/components/PersistentNavigation';
+import ProfessionalApprovalModal from '@/components/ProfessionalApprovalModal';
 import WelcomeExperience from '@/components/WelcomeExperience';
 import { playHaptic } from '@/constants/haptics';
 
@@ -71,7 +72,12 @@ export default function RootLayout() {
 
 function RootLayoutNav() {
   const router = useRouter();
-  const { user, loading } = useAuth();
+  const {
+    user,
+    loading,
+    professionalApprovalNotice,
+    dismissProfessionalApprovalNotice,
+  } = useAuth();
   const [welcomeDismissed, setWelcomeDismissed] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -124,6 +130,10 @@ function RootLayoutNav() {
       <View style={styles.root}>
         <AdministratorRouteRedirect />
         <NotificationResponseRouter />
+        <ProfessionalApprovalModal
+          notice={professionalApprovalNotice}
+          onClose={dismissProfessionalApprovalNotice}
+        />
         <Stack>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="admin-agent-verifications" options={{ headerShown: false }} />

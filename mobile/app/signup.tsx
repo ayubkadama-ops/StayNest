@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Pressable,
   Platform,
   ScrollView,
@@ -11,14 +12,18 @@ import {
 } from 'react-native';
 import { File as ExpoFile } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
-import { Link, useLocalSearchParams } from 'expo-router';
+import { Link, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
 import AnimatedPressable from '@/components/AnimatedPressable';
+import GoogleAuthButton from '@/components/GoogleAuthButton';
+import { useAuth } from '@/components/AuthProvider';
 import { playHaptic } from '@/constants/haptics';
 import {
+  exchangeGoogleAuth,
+  registerGoogleAccount,
   registerAccount,
   type RegistrationIdentityDocuments,
   type RegistrationInput,
@@ -75,7 +80,9 @@ async function getIdentityPhoto(asset: ImagePicker.ImagePickerAsset): Promise<Id
 }
 
 export default function SignupScreen() {
-  const params = useLocalSearchParams<{ returnTo?: string | string[] }>();
+  const params = useLocalSearchParams<{ returnTo?: string | string[]; googleAuthCode?: string | string[] }>();
+  const router = useRouter();
+  const { refresh } = useAuth();
   const rawReturnTo = Array.isArray(params.returnTo) ? params.returnTo[0] : params.returnTo;
   const returnTo = rawReturnTo?.startsWith('/')
     && !rawReturnTo.startsWith('//')
@@ -83,6 +90,7 @@ export default function SignupScreen() {
     && !rawReturnTo.startsWith('/signup')
     ? rawReturnTo
     : undefined;
+  const rawGoogleAuthCode = Array.isArray(params.googleAuthCode) ? params.googleAuthCode[0] : params.googleAuthCode;
   const [step, setStep] = useState(0);
   const [form, setForm] = useState<RegistrationForm>({
     role: 'tenant',
@@ -100,6 +108,8 @@ export default function SignupScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<RegistrationResult | null>(null);
+  const [googleAuthCode, setGoogleAuthCode] = useState<string | null>(null);
+  const [googleMessage, setGoogleMessage] = useState<string | null>(null);
   const [documentType, setDocumentType] = useState<'national_id' | 'passport'>('national_id');
   const [documentCountry, setDocumentCountry] = useState('TZ');
   const [idNumber, setIdNumber] = useState('');
@@ -117,6 +127,63 @@ export default function SignupScreen() {
   useEffect(() => () => {
     cameraPhotoUrls.current.forEach((uri) => URL.revokeObjectURL(uri));
   }, []);
+
+  useEffect(() => {
+    if (!rawGoogleAuthCode || !/^[A-Za-z0-9_-]{43}$/.test(rawGoogleAuthCode)) return;
+    let active = true;
+    setBusy(true);
+    setError(null);
+    void exchangeGoogleAuth(rawGoogleAuthCode)
+      .then(async (authResult) => {
+        if (!active) return;
+        if ('mfaRequired' in authResult && authResult.mfaRequired) {
+          setError('This Google account requires authenticator verification. Sign in from the account screen instead.');
+          return;
+        }
+        if ('signupRequired' in authResult) {
+          setGoogleAuthCode(rawGoogleAuthCode);
+          setForm((current) => ({
+            ...current,
+            firstName: authResult.profile.firstName,
+            lastName: authResult.profile.lastName,
+            email: authResult.profile.email,
+          }));
+          setGoogleMessage('Google verified your email. Add your contact details and secure your account to finish signup.');
+          return;
+        }
+        await refresh();
+        router.replace((returnTo || '/account') as Href);
+      })
+      .catch((requestError: unknown) => {
+        if (active) setError(requestError instanceof Error ? requestError.message : 'Google sign-in could not be completed.');
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => { active = false; };
+  }, [rawGoogleAuthCode, refresh, returnTo, router]);
+
+  const handleGoogleCode = async (code: string) => {
+    const authResult = await exchangeGoogleAuth(code);
+    if ('mfaRequired' in authResult && authResult.mfaRequired) {
+      setError('This Google account requires authenticator verification. Sign in from the account screen instead.');
+      return;
+    }
+    if ('signupRequired' in authResult) {
+      setGoogleAuthCode(code);
+      setForm((current) => ({
+        ...current,
+        firstName: authResult.profile.firstName,
+        lastName: authResult.profile.lastName,
+        email: authResult.profile.email,
+      }));
+      setStep(1);
+      setGoogleMessage('Google verified your email. Add your contact details and secure your account to finish signup.');
+      return;
+    }
+    await refresh();
+    router.replace((returnTo || '/account') as Href);
+  };
 
   const updateText = (field: TextField, value: string) => {
     setForm((current) => ({ ...current, [field]: value }));
@@ -327,7 +394,9 @@ export default function SignupScreen() {
           selfieFilename: selfie.name,
         };
       }
-      setResult(await registerAccount(input, identityDocuments));
+      setResult(googleAuthCode
+        ? await registerGoogleAccount(googleAuthCode, input, identityDocuments)
+        : await registerAccount(input, identityDocuments));
       void playHaptic('success');
     } catch (requestError: unknown) {
       void playHaptic('error');
@@ -367,19 +436,44 @@ export default function SignupScreen() {
           <View style={styles.card}>
             <Text style={styles.resultTitle}>
               {result.pendingApproval
-                ? 'Your agent profile is under review.'
+                ? `Your ${result.role === 'agent' ? 'agent' : 'property owner'} profile is under review.`
                 : 'Your account is ready for sign in.'}
             </Text>
             <Text style={styles.bodyText}>
               {result.pendingApproval
-                ? result.message || 'You can sign in after an administrator approves your agent account.'
+                ? result.message || 'You can sign in now. Professional features become available after administrator approval.'
                 : 'Your account is ready. Sign in with the email address and password you created.'}
             </Text>
             {result.approvalContact ? (
-              <Text style={styles.bodyText}>
-                Need an update? Contact {result.approvalContact.displayPhone || result.approvalContact.email || 'Makazi Go support'}.
-              </Text>
+              <View style={styles.approvalContact}>
+                <Text style={styles.bodyText}>Need an update? Contact an administrator.</Text>
+                {result.approvalContact.email ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void Linking.openURL(`mailto:${result.approvalContact?.email}`)
+                        .catch((linkError: unknown) => setError(linkError instanceof Error ? linkError.message : 'Support email could not be opened.'));
+                    }}
+                    style={styles.approvalLink}>
+                    <Text style={styles.approvalLinkText}>Email support</Text>
+                  </Pressable>
+                ) : null}
+                {result.approvalContact.whatsapp ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      void Linking.openURL(`https://wa.me/${result.approvalContact?.whatsapp}`)
+                        .catch((linkError: unknown) => setError(linkError instanceof Error ? linkError.message : 'WhatsApp support could not be opened.'));
+                    }}
+                    style={styles.approvalLink}>
+                    <Text style={styles.approvalLinkText}>
+                      WhatsApp support{result.approvalContact.displayPhone ? ` · ${result.approvalContact.displayPhone}` : ''}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
             ) : null}
+            {error ? <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text> : null}
             <Link
               href={{ pathname: '/account', params: returnTo ? { returnTo } : undefined }}
               asChild>
@@ -399,6 +493,7 @@ export default function SignupScreen() {
             <Text style={styles.stepLabel}>
               Step {step + 1} of {steps.length} · {steps[step]}
             </Text>
+            {googleMessage ? <Text accessibilityRole="status" style={styles.googleMessage}>{googleMessage}</Text> : null}
 
             {step === 0 ? (
               <>
@@ -433,6 +528,12 @@ export default function SignupScreen() {
                     Advertise your own property and manage enquiries.
                   </Text>
                 </Pressable>
+                <GoogleAuthButton
+                  disabled={busy}
+                  label="Continue with Google"
+                  onCode={handleGoogleCode}
+                  onError={setError}
+                />
                 <View style={styles.nameFields}>
                   <View style={styles.nameField}>
                     <Text style={styles.fieldLabel}>First name</Text>
@@ -791,6 +892,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  googleMessage: {
+    marginBottom: 10,
+    padding: 11,
+    borderRadius: 10,
+    backgroundColor: '#eef7f1',
+    color: '#155b3c',
+    fontSize: 13,
+    lineHeight: 19,
+  },
   fieldLabel: {
     marginTop: 10,
     marginBottom: 5,
@@ -1029,6 +1139,9 @@ const styles = StyleSheet.create({
     lineHeight: 25,
     fontWeight: '800',
   },
+  approvalContact: { marginTop: 10 },
+  approvalLink: { alignSelf: 'flex-start', marginTop: 6, paddingVertical: 5 },
+  approvalLinkText: { color: '#087f5b', fontSize: 13, fontWeight: '700' },
   disabled: {
     opacity: 0.6,
   },

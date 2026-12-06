@@ -18,3 +18,30 @@ export async function verifyGoogleIdToken(oauthClient, idToken, audience) {
   }
   return profile;
 }
+
+export function isValidGoogleMobileRedirectUri(value) {
+  if (typeof value !== 'string' || value.length > 500) return false;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.search || url.hash) return false;
+    if (/^makazigo(?:-[a-z0-9-]+)?:$/.test(url.protocol)) {
+      return url.hostname === 'auth' && url.pathname === '/google';
+    }
+    if (url.protocol !== 'exp:' || url.pathname !== '/--/auth/google') return false;
+    const host = url.hostname.toLowerCase();
+    return host === 'localhost'
+      || host === '::1'
+      || /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+      || /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)
+      || /^172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host)
+      || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+export function googleMobileRedirectUri(redirectUri, params = {}) {
+  const target = new URL(redirectUri);
+  for (const [key, value] of Object.entries(params)) target.searchParams.set(key, value);
+  return target.toString();
+}

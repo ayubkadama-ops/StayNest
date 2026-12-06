@@ -78,7 +78,12 @@ export default function AdminAgentVerificationsScreen() {
 
   const confirmDecision = (record: AdminAgentVerification, status: 'approved' | 'rejected') => {
     const action = status === 'approved' ? 'Approve' : 'Reject';
-    Alert.alert(`${action} account?`, `This will ${action.toLowerCase()} ${record.type === 'subagent' ? 'the sub-agent' : 'the agent'} account.`, [
+    const accountLabel = record.type === 'subagent'
+      ? 'the sub-agent'
+      : record.type === 'owner'
+        ? 'the property owner'
+        : 'the agent';
+    Alert.alert(`${action} account?`, `This will ${action.toLowerCase()} ${accountLabel} account.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: action,
@@ -93,7 +98,7 @@ export default function AdminAgentVerificationsScreen() {
       <SafeAreaView edges={['top']} style={styles.safeArea}>
         <View style={styles.centered}>
           <ActivityIndicator color="#087f5b" size="large" />
-          <Text style={styles.bodyText}>Loading agent verification queue…</Text>
+          <Text style={styles.bodyText}>Loading professional approvals…</Text>
         </View>
       </SafeAreaView>
     );
@@ -123,8 +128,8 @@ export default function AdminAgentVerificationsScreen() {
           <View style={styles.header}>
             <AdminWorkspaceHeader />
             <Text style={styles.eyebrow}>ADMIN WORKSPACE</Text>
-            <Text accessibilityRole="header" style={styles.title}>Agent verifications</Text>
-            <Text style={styles.bodyText}>Review agent and sub-agent account details and record an audited decision.</Text>
+            <Text accessibilityRole="header" style={styles.title}>Professional approvals</Text>
+            <Text style={styles.bodyText}>Review agent, property-owner, and sub-agent registrations and record an audited decision.</Text>
             <Link href="/(tabs)/admin" asChild>
               <Pressable accessibilityRole="button" style={styles.secondaryButton}>
                 <Text style={styles.secondaryButtonText}>Admin overview</Text>
@@ -142,8 +147,8 @@ export default function AdminAgentVerificationsScreen() {
         }
         ListEmptyComponent={!error ? (
           <View style={styles.empty}>
-            <Text style={styles.cardTitle}>No agent verifications</Text>
-            <Text style={styles.bodyText}>Pending agent and sub-agent registrations will appear here.</Text>
+            <Text style={styles.cardTitle}>No professional approvals</Text>
+            <Text style={styles.bodyText}>Pending agent, owner, and sub-agent registrations will appear here.</Text>
           </View>
         ) : undefined}
         renderItem={({ item }) => {
@@ -152,7 +157,9 @@ export default function AdminAgentVerificationsScreen() {
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <Text style={styles.status}>{item.status}</Text>
-                <Text style={styles.recordId}>{item.type === 'subagent' ? 'Sub-agent' : 'Agent'} #{item.id}</Text>
+                <Text style={styles.recordId}>
+                  {item.type === 'subagent' ? 'Sub-agent' : item.type === 'owner' ? 'Property owner' : 'Agent'} #{item.id}
+                </Text>
               </View>
               <Text style={styles.cardTitle}>{item.accountLabel || name || item.email || 'Unnamed account'}</Text>
               {item.email ? <Text style={styles.bodyText}>{item.email}</Text> : null}

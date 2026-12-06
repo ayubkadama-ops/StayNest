@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { emitProfessionalApprovalNotice, type ApprovalContact } from '@/constants/professionalApprovalEvents';
 
 export type RentalMode = '' | 'short_term' | 'long_term';
 export type ListingTransaction = '' | 'sale' | 'rent' | 'stay';
@@ -423,6 +424,8 @@ export type SessionUser = {
   isImpersonating: boolean;
   avatarUrl: string | null;
   profileImageUrl: string | null;
+  professionalApprovalStatus: 'pending' | 'approved' | 'rejected' | null;
+  professionalApprovalContact: ApprovalContact | null;
 };
 
 export type NotificationPreferences = {
@@ -734,7 +737,7 @@ export type AdminUserDetail = AdminUser & {
 
 export type AdminAgentVerification = {
   id: number;
-  type: 'agent' | 'subagent';
+  type: 'agent' | 'owner' | 'subagent';
   status: string;
   firstName: string;
   lastName: string;
@@ -1436,6 +1439,7 @@ async function responseJson(response: Response): Promise<unknown> {
 }
 
 function responseError(payload: unknown, status: number): Error {
+  emitProfessionalApprovalNotice(payload);
   const message = isRecord(payload) && typeof payload.error === 'string'
     ? payload.error
     : `The request failed (HTTP ${status}).`;
@@ -1493,6 +1497,22 @@ function parseSessionUser(value: unknown): SessionUser {
       return permission;
     })
     : [];
+  const approvalStatus = value.professionalApprovalStatus;
+  if (approvalStatus !== undefined && approvalStatus !== null
+    && approvalStatus !== 'pending' && approvalStatus !== 'approved' && approvalStatus !== 'rejected') {
+    throw new Error('The server returned an invalid professional approval status.');
+  }
+  let approvalContact: ApprovalContact | null = null;
+  if (value.professionalApprovalContact !== undefined && value.professionalApprovalContact !== null) {
+    if (!isRecord(value.professionalApprovalContact)) {
+      throw new Error('The server returned invalid administrator contact details.');
+    }
+    approvalContact = {
+      email: nullableString(value.professionalApprovalContact.email, 'approval email'),
+      whatsapp: nullableString(value.professionalApprovalContact.whatsapp, 'approval WhatsApp'),
+      displayPhone: nullableString(value.professionalApprovalContact.displayPhone, 'approval phone'),
+    };
+  }
 
   return {
     id,
@@ -1504,6 +1524,10 @@ function parseSessionUser(value: unknown): SessionUser {
     permissions,
     avatarUrl: nullableString(value.avatarUrl, 'account avatar'),
     profileImageUrl: nullableString(value.profileImageUrl, 'account profile photo'),
+    professionalApprovalStatus: approvalStatus === 'pending' || approvalStatus === 'approved' || approvalStatus === 'rejected'
+      ? approvalStatus
+      : null,
+    professionalApprovalContact: approvalContact,
   };
 }
 
@@ -1672,6 +1696,26 @@ export async function uploadTenantProfilePhoto(file: Blob, filename: string): Pr
   if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || typeof payload.avatarUrl !== 'string' || !payload.avatarUrl.trim()) {
     throw new Error('The server returned an invalid profile photo response.');
+  }
+  return payload.avatarUrl;
+}
+
+export async function uploadAdminProfilePhoto(file: Blob, filename: string): Promise<string> {
+  const formData = new FormData();
+  formData.append('profilePic', file, filename);
+  const response = await fetch(apiUrl('/api/admin/profile/photo'), {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'X-CSRF-Token': await getCsrfToken(),
+    },
+    credentials: 'include',
+    body: formData,
+  });
+  const payload = await responseJson(response);
+  if (!response.ok) throw responseError(payload, response.status);
+  if (!isRecord(payload) || typeof payload.avatarUrl !== 'string' || !payload.avatarUrl.trim()) {
+    throw new Error('The server returned an invalid administrator profile photo response.');
   }
   return payload.avatarUrl;
 }
@@ -2607,9 +2651,58 @@ export async function signIn(
   return { mfaRequired: false, user };
 }
 
-export async function registerAccount(
+export type GoogleSignupProfile = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  avatarUrl: string | null;
+};
+
+export type GoogleAuthResult =
+  | { mfaRequired: true }
+  | { signupRequired: true; profile: GoogleSignupProfile }
+  | { mfaRequired: false; user: SessionUser };
+
+export function getGoogleAuthUrl(mobileRedirectUri: string): string {
+  if (!mobileRedirectUri) throw new Error('The Google sign-in return address is missing.');
+  const url = new URL(apiUrl('/api/auth/google'));
+  url.searchParams.set('mobileRedirectUri', mobileRedirectUri);
+  return url.toString();
+}
+
+export async function exchangeGoogleAuth(code: string, mfaCode?: string): Promise<GoogleAuthResult> {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) {
+    throw new Error('The Google sign-in session is invalid or expired. Please try again.');
+  }
+  const payload = await postJson('/api/auth/google/mobile/exchange', {
+    code,
+    ...(mfaCode ? { mfaCode: mfaCode.trim() } : {}),
+  }, true);
+  if (!isRecord(payload)) throw new Error('The server returned an invalid Google sign-in response.');
+  if (payload.mfaRequired === true) return { mfaRequired: true };
+  if (payload.signupRequired === true) {
+    if (!isRecord(payload.profile)) throw new Error('The server returned invalid Google profile details.');
+    return {
+      signupRequired: true,
+      profile: {
+        firstName: nullableString(payload.profile.firstName, 'Google first name') ?? '',
+        lastName: nullableString(payload.profile.lastName, 'Google last name') ?? '',
+        email: nullableString(payload.profile.email, 'Google email') ?? '',
+        avatarUrl: nullableString(payload.profile.avatarUrl, 'Google profile photo'),
+      },
+    };
+  }
+  if (payload.ok !== true) throw new Error('The server could not complete Google sign-in.');
+  const user = await getCurrentUser();
+  if (!user) throw new Error('Google sign-in succeeded, but the session could not be restored.');
+  return { mfaRequired: false, user };
+}
+
+async function submitRegistration(
+  path: string,
   input: RegistrationInput,
   identityDocuments?: RegistrationIdentityDocuments,
+  googleAuthCode?: string,
 ): Promise<RegistrationResult> {
   const identityRequired = input.role === 'agent' || input.role === 'property_owner';
   if (identityRequired && !identityDocuments) {
@@ -2629,10 +2722,14 @@ export async function registerAccount(
     agencyName: input.agencyName.trim(),
     bio: input.bio.trim(),
   };
+  const registrationPayload = {
+    ...accountDetails,
+    ...(googleAuthCode ? { code: googleAuthCode } : {}),
+  };
   let payload: unknown;
   if (identityDocuments) {
     const form = new FormData();
-    Object.entries(accountDetails).forEach(([key, value]) => {
+    Object.entries(registrationPayload).forEach(([key, value]) => {
       form.append(key, typeof value === 'boolean' ? String(value) : value);
     });
     form.append('documentType', identityDocuments.documentType);
@@ -2645,7 +2742,7 @@ export async function registerAccount(
     form.append('backDocument', identityDocuments.backDocument, identityDocuments.backDocumentFilename);
     form.append('selfie', identityDocuments.selfie, identityDocuments.selfieFilename);
 
-    const response = await fetch(apiUrl('/api/auth/register'), {
+    const response = await fetch(apiUrl(path), {
       method: 'POST',
       headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
       credentials: 'include',
@@ -2654,7 +2751,7 @@ export async function registerAccount(
     payload = await responseJson(response);
     if (!response.ok) throw responseError(payload, response.status);
   } else {
-    payload = await postJson('/api/auth/register', accountDetails, true);
+    payload = await postJson(path, registrationPayload, true);
   }
 
   if (
@@ -2666,10 +2763,8 @@ export async function registerAccount(
   }
 
   const pendingApproval = payload.pendingApproval === true;
-  if (
-    (input.role === 'agent' && !pendingApproval) ||
-    (input.role !== 'agent' && (pendingApproval || payload.requiresLogin !== true))
-  ) {
+  const professionalRole = input.role === 'agent' || input.role === 'property_owner';
+  if (pendingApproval !== professionalRole || payload.requiresLogin !== true) {
     throw new Error('The server returned an unexpected account-creation status.');
   }
 
@@ -2692,6 +2787,24 @@ export async function registerAccount(
     message: nullableString(payload.message, 'registration message'),
     approvalContact,
   };
+}
+
+export async function registerAccount(
+  input: RegistrationInput,
+  identityDocuments?: RegistrationIdentityDocuments,
+): Promise<RegistrationResult> {
+  return submitRegistration('/api/auth/register', input, identityDocuments);
+}
+
+export async function registerGoogleAccount(
+  code: string,
+  input: RegistrationInput,
+  identityDocuments?: RegistrationIdentityDocuments,
+): Promise<RegistrationResult> {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) {
+    throw new Error('The Google signup session is invalid or expired. Start Google signup again.');
+  }
+  return submitRegistration('/api/auth/google/mobile/register', input, identityDocuments, code);
 }
 
 export async function requestPasswordReset(email: string): Promise<string> {
@@ -2921,7 +3034,10 @@ export async function getAdminAgentVerifications(): Promise<AdminAgentVerificati
     throw new Error('The server returned an invalid agent verification response.');
   }
   return payload.verifications.map((value): AdminAgentVerification => {
-    if (!isRecord(value) || (value.verification_type !== 'agent' && value.verification_type !== 'subagent')) {
+    if (!isRecord(value)
+      || (value.verification_type !== 'agent'
+        && value.verification_type !== 'owner'
+        && value.verification_type !== 'subagent')) {
       throw new Error('The server returned an invalid agent verification record.');
     }
     const status = nullableString(value.verification_status, 'agent verification status');
