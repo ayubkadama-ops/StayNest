@@ -432,6 +432,16 @@ export async function processNotificationQueue() {
         }
       } catch (error) {
         const finalFailure = job.attempts >= MAX_ATTEMPTS;
+        console.error(JSON.stringify({
+          level: 'error',
+          event: 'notification_delivery_failed',
+          jobId: job.id,
+          channel: job.channel,
+          type: job.type,
+          attempt: job.attempts,
+          finalFailure,
+          error: String(error.message || error).slice(0, 300)
+        }));
         if (finalFailure) {
           await markDelivery(job, 'failed', error.message);
         } else {

@@ -3,7 +3,10 @@ import test from 'node:test';
 import { renderBrandedEmail, sendBrandedEmail } from '../server/email.js';
 
 function withEmailEnvironment(t, values) {
-  const keys = ['RESEND_API_KEY', 'RESEND_FROM', 'EMAIL_API_URL', 'EMAIL_API_KEY', 'EMAIL_FROM', 'PUBLIC_APP_URL'];
+  const keys = [
+    'RESEND_API_KEY', 'RESEND_FROM', 'EMAIL_API_URL', 'EMAIL_API_KEY', 'EMAIL_FROM', 'PUBLIC_APP_URL',
+    'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURE', 'SMTP_USER', 'SMTP_PASS'
+  ];
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   for (const key of keys) delete process.env[key];
   Object.assign(process.env, values);
@@ -62,6 +65,32 @@ test('Resend delivery sends branded HTML, text, and recipient', async t => {
   assert.equal(payload.subject, 'Verify your email');
   assert.equal(payload.text, 'Confirm your Makazi Go email.');
   assert.match(payload.html, /Verify email/);
+});
+
+test('HTTP email provider takes precedence over blocked SMTP in hosted environments', async t => {
+  withEmailEnvironment(t, {
+    RESEND_API_KEY: 're_test_key',
+    RESEND_FROM: 'Makazi Go <mail@example.test>',
+    SMTP_HOST: 'smtp.gmail.com',
+    SMTP_PORT: '465',
+    SMTP_SECURE: 'true',
+    SMTP_USER: 'sender@example.test',
+    SMTP_PASS: 'not-a-real-password'
+  });
+  let capturedUrl;
+  t.mock.method(globalThis, 'fetch', async url => {
+    capturedUrl = url;
+    return new Response('{"id":"email_test_456"}', { status: 200 });
+  });
+
+  const sent = await sendBrandedEmail({
+    to: 'tenant@example.test',
+    subject: 'Test',
+    text: 'HTTP provider test'
+  });
+
+  assert.equal(sent, true);
+  assert.equal(capturedUrl, 'https://api.resend.com/emails');
 });
 
 test('email delivery safely reports unconfigured provider', async t => {

@@ -46,23 +46,6 @@ export async function sendBrandedEmail({ to, subject, text, actionUrl, actionLab
   if (!to) return false;
   const from = process.env.RESEND_FROM || process.env.EMAIL_FROM || process.env.SMTP_USER;
   const html = renderBrandedEmail({ title: subject, text, actionUrl, actionLabel, unsubscribeUrl });
-  const transport = smtpTransport();
-
-  if (transport) {
-    if (!from) throw new Error('EMAIL_FROM or SMTP_USER is required when SMTP is enabled');
-    await transport.sendMail({
-      from,
-      to,
-      subject,
-      text: [text, actionUrl ? `${actionLabel || 'Continue to Makazi Go'}: ${actionUrl}` : null,
-        unsubscribeUrl ? `Unsubscribe: ${unsubscribeUrl}` : null].filter(Boolean).join('\n\n'),
-      html,
-      headers: unsubscribeUrl
-        ? { 'List-Unsubscribe': `<${unsubscribeUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }
-        : undefined
-    });
-    return true;
-  }
 
   if (process.env.RESEND_API_KEY) {
     if (!from) throw new Error('RESEND_FROM is required when Resend is enabled');
@@ -94,6 +77,23 @@ export async function sendBrandedEmail({ to, subject, text, actionUrl, actionLab
       body: JSON.stringify({ from, to, subject, text, html })
     });
     if (!response.ok) throw new Error(`Email provider delivery failed (${response.status})`);
+    return true;
+  }
+
+  const transport = smtpTransport();
+  if (transport) {
+    if (!from) throw new Error('EMAIL_FROM or SMTP_USER is required when SMTP is enabled');
+    await transport.sendMail({
+      from,
+      to,
+      subject,
+      text: [text, actionUrl ? `${actionLabel || 'Continue to Makazi Go'}: ${actionUrl}` : null,
+        unsubscribeUrl ? `Unsubscribe: ${unsubscribeUrl}` : null].filter(Boolean).join('\n\n'),
+      html,
+      headers: unsubscribeUrl
+        ? { 'List-Unsubscribe': `<${unsubscribeUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }
+        : undefined
+    });
     return true;
   }
 

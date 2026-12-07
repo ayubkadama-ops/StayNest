@@ -54,9 +54,11 @@ The API persists in-app notifications and queues email, Expo push, and optional 
 
 Configure one provider in the server's ignored `.env` or deployment secret manager:
 
-- SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and a verified `EMAIL_FROM`. Gmail uses `smtp.gmail.com`, port `465`, secure TLS. Create a fresh app password after revoking the one exposed in chat; never put it in this repository, Expo config, or a frontend environment variable.
-- Or Resend: `RESEND_API_KEY` and a verified `RESEND_FROM`.
+- **Render (recommended): Resend** using `RESEND_API_KEY` and a verified `RESEND_FROM`. SendGrid/Mailgun or another HTTP email API can also be used. The sender domain must be verified by the provider.
+- SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and a verified `EMAIL_FROM`. Gmail uses `smtp.gmail.com`, port `465`, secure TLS. **Render Free web services block outbound ports 25, 465, and 587**, so SMTP cannot deliver from those instances; use an HTTPS email provider instead. Create a fresh app password after revoking the one exposed in chat; never put it in this repository, Expo config, or a frontend environment variable.
 - Or the existing custom email API: `EMAIL_API_URL`, `EMAIL_API_KEY`, and `EMAIL_FROM`.
+
+The sender prefers Resend or the configured HTTP email API over SMTP, so hosted services with SMTP variables still use an available HTTPS provider. If no HTTP provider key is configured, an SMTP-only Render Free service will keep retrying and ultimately mark email jobs failed.
 
 Also set `PUBLIC_APP_URL` to the canonical web app origin so verification, recovery, action, and unsubscribe links point to production. Run the normal API startup migration to create the notification queue, delivery log, preferences, and the booking `lapsed` state. Email attempts are visible in `notification_delivery_jobs` (channel, user, type, created/sent time, status, attempts, and last error); in-app/push outcomes are recorded in `notification_deliveries`.
 
