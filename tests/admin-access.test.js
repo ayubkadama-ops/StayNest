@@ -90,13 +90,15 @@ test('homepage and all-listings search expose venue property filters', async () 
   assert.match(listingsPage, /venue:\s*\['Venues'/);
 });
 
-test('signup timestamps email as verified and sign-in has no verification gate', async () => {
+test('signup queues email verification and sign-in has no verification gate', async () => {
   const [api, application] = await Promise.all([
     readFile(new URL('../server/index.js', import.meta.url), 'utf8'),
     readFile(new URL('../app.js', import.meta.url), 'utf8'),
   ]);
 
-  assert.match(api, /INSERT INTO users \(email,phone,password_hash,status,email_verified_at\)\s+VALUES \(\?,\?,\?,\?,UTC_TIMESTAMP\(\)\)/);
+  assert.match(api, /INSERT INTO users \(email,phone,password_hash,status,email_verified_at\)\s+VALUES \(\?,\?,\?,'active',NULL\)/);
+  assert.match(api, /sendEmailVerification\(result\.insertId, email, req\.ip\)/);
+  assert.match(api, /app\.post\('\/api\/auth\/email-verification\/confirm'/);
   assert.doesNotMatch(api, /emailVerificationRequired|requiresEmailVerification|require_email_verification/);
   assert.match(api, /app\.post\('\/api\/auth\/register', signupLimiter, identityDocumentUpload/);
   assert.match(api, /app\.post\('\/api\/auth\/google\/complete', requireCsrf, identityDocumentUpload/);

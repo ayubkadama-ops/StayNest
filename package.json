@@ -37,6 +37,7 @@
     "leaflet": "^1.9.4",
     "multer": "^2.3.0",
     "mysql2": "^3.24.4",
+    "nodemailer": "^10.6.4",
     "otplib": "^13.5.0",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",

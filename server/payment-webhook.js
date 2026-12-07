@@ -1,6 +1,6 @@
 import { verifyWebhookSignature } from './rules.js';
 
-export function createPaymentWebhookHandler({ pool, notifyUser, secret }) {
+export function createPaymentWebhookHandler({ pool, notifyUser, notifyAdmins, secret }) {
   return async (req, res, next) => {
     try {
       const signature = req.get('x-payment-signature') || '';
@@ -93,6 +93,15 @@ export function createPaymentWebhookHandler({ pool, notifyUser, secret }) {
       }
       return res.status(204).end();
     } catch (error) {
+      if (notifyAdmins) {
+        void notifyAdmins({
+          type: 'payment_webhook_failed',
+          title: 'URGENT: Payment webhook processing failed',
+          body: `A signed payment webhook could not be processed. Review server logs and provider reconciliation. Error: ${String(error.message || 'unknown error').slice(0, 300)}`,
+          data: { provider: 'generic' },
+          channels: ['email', 'in_app']
+        }).catch(notificationError => console.error('Payment webhook failure alert could not be queued:', notificationError.message));
+      }
       return next(error);
     }
   };

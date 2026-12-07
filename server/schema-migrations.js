@@ -9,6 +9,7 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'email-verification-migration.sql',
   'footer-social-migration.sql',
   'agent-migration.sql',
+  'listing-likes-repair-migration.sql',
   'agent-search-migration.sql',
   'founder-approval-migration.sql',
   'google-oauth-migration.sql',
@@ -31,6 +32,7 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'listing-approximate-location-migration.sql',
   'property-verification-migration.sql',
   'agent-ecosystem-migration.sql',
+  'role-catalog-repair-migration.sql',
   'agent-profile-columns-repair-migration.sql',
   'professional-approval-google-handoff-migration.sql',
   'listing-category-details-migration.sql',
@@ -44,9 +46,11 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'selcom-payments-migration.sql',
   'subscription-audiences-migration.sql',
   'owner-organizations-migration.sql',
+  'owner-organizations-repair-migration.sql',
   'organization-membership-migration.sql',
   'subscription-lifecycle-migration.sql',
-  'subscription-entitlements-migration.sql'
+  'subscription-entitlements-migration.sql',
+  'notification-email-queue-migration.sql'
 ]);
 
 async function columnExists(pool, tableName, columnName) {

@@ -333,12 +333,14 @@ function liveNotificationMarkup(notification){
     ?`<button class="outline-btn notification-action" data-booking-id="${bookingId}">View booking</button>`
     :['listing_review_received','listing_agent_invitation','listing_agent_revoked'].includes(type)&&listingId?`<button class="outline-btn notification-action" data-listing-id="${listingId}">View property</button>`
       :type==='organization_agent_invitation'&&Number(data.organizationInvitationId)?`<div class="booking-actions"><button class="primary" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="accepted">Accept invitation</button><button class="outline-btn" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="declined">Decline</button></div>`
-        :currentUser?.roles?.includes('property_owner')&&Number(data.businessId)?`<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId)}">View organization</button>`:'';
+        :((type.startsWith('subscription_')||type.startsWith('plan_')||Number(data.subscriptionId)||(type.startsWith('payment_')&&Number(data.paymentId)))?`<button class="outline-btn notification-action" data-plan-link>View plan</button>`
+          :currentUser?.roles?.includes('property_owner')&&Number(data.businessId)?`<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId)}">View organization</button>`:'');
   return `<article class="notification-item ${notification.readAt?'':'unread'}"><span class="notification-category">${escapeHtml(category)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body||'')}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${action}</article>`;
 }
 function wireLiveNotificationActions(root){
   root.querySelectorAll('[data-booking-id]').forEach(button=>button.onclick=()=>openBookingDetails(Number(button.dataset.bookingId)));
   root.querySelectorAll('[data-listing-id]').forEach(button=>button.onclick=()=>{location.href=`/listing-detail.html?listing=${encodeURIComponent(button.dataset.listingId)}`});
+  root.querySelectorAll('[data-plan-link]').forEach(button=>button.onclick=()=>currentUser?.roles?.includes('tenant')?void openTenantPlans().catch(error=>showToast(`Plans could not be opened: ${error.message}`)):void openAgentPlans().catch(error=>showToast(`Plans could not be opened: ${error.message}`)));
   root.querySelectorAll('[data-owner-business]').forEach(button=>button.onclick=()=>void openOwnerOrganizationManager(Number(button.dataset.ownerBusiness)));
   root.querySelectorAll('[data-organization-invitation]').forEach(button=>button.onclick=()=>void respondToOrganizationInvitation(Number(button.dataset.organizationInvitation),button.dataset.decision));
 }
@@ -585,7 +587,42 @@ function moneyLabel(listing){
 }
 
 function openForcedPasswordChange(){openModal(`<p class="eyebrow">Account security</p><h2>Set a new password</h2><p>This temporary password must be replaced before you can use your account.</p><form id="forcedPasswordForm"><label>New password</label><input name="password" type="password" autocomplete="new-password" minlength="12" required><label>Confirm password</label><input name="confirmPassword" type="password" autocomplete="new-password" minlength="12" required><p class="form-error" role="alert" aria-live="polite"></p><button class="primary" type="submit">Update password <span>→</span></button></form>`);const form=content.querySelector('#forcedPasswordForm');form.onsubmit=async event=>{event.preventDefault();const error=form.querySelector('.form-error'),button=form.querySelector('button');if(form.elements.password.value!==form.elements.confirmPassword.value){error.textContent='Passwords do not match.';return}button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/account/change-password',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf.token},body:JSON.stringify({password:form.elements.password.value})});closeModal();showToast('Password updated. Your account is ready.');location.reload()}catch(error){error.textContent=error.message}finally{button.disabled=false}}}
-function openPasswordReset(){openModal(`<p class="eyebrow">Account recovery</p><h2>Forgot your password?</h2><p>Enter your phone or email and an optional note. An administrator will contact you to verify and help.</p><form id="passwordResetForm"><label>Phone or email</label><input name="identifier" type="text" autocomplete="username" required><label>Note (optional)</label><textarea name="note" maxlength="1000"></textarea><p class="form-error" role="alert" aria-live="polite"></p><button class="primary" type="submit">Send recovery request <span>→</span></button></form><p class="auth-switch"><button type="button" id="backToLogin">Back to sign in</button></p>`);const form=content.querySelector('#passwordResetForm');form.onsubmit=async event=>{event.preventDefault();const errorBox=form.querySelector('.form-error'),button=form.querySelector('button');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;const result=await apiJson('/api/auth/password-reset/request',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf.token},body:JSON.stringify({identifier:form.elements.identifier.value,note:form.elements.note.value})});closeModal();showToast(result.message)}catch(error){errorBox.textContent=error.message}finally{button.disabled=false}};content.querySelector('#backToLogin')?.addEventListener('click',()=>auth('login'))}
+function openPasswordReset(token){
+ if(typeof token==='string'&&token){
+   openModal(`<p class="eyebrow">Account recovery</p><h2>Choose a new password</h2><p>This reset link expires after 30 minutes. Use a strong password with at least 12 characters.</p><form id="completePasswordReset"><label>New password<input name="password" type="password" minlength="12" autocomplete="new-password" required></label><label>Confirm new password<input name="confirmPassword" type="password" minlength="12" autocomplete="new-password" required></label><p class="form-error" role="alert" aria-live="polite"></p><button class="primary" type="submit">Update password</button></form>`);
+   const form=content.querySelector('#completePasswordReset');
+   form.onsubmit=async event=>{
+     event.preventDefault();
+     const errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
+     if(form.elements.password.value!==form.elements.confirmPassword.value){errorNode.textContent='Passwords do not match.';return}
+     button.disabled=true;
+     try{
+       const csrf=(await apiJson('/api/auth/csrf')).token;
+       await apiJson('/api/auth/password-reset/complete',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({token,password:form.elements.password.value})});
+       history.replaceState({},'',window.location.pathname);
+       closeModal();
+       auth('login','Your password was changed. Sign in with your new password.');
+     }catch(error){errorNode.textContent=error.message}
+     finally{button.disabled=false}
+   };
+   return;
+ }
+ openModal(`<p class="eyebrow">Account recovery</p><h2>Forgot your password?</h2><p>Enter your account email. If it matches, we will email a secure reset link that expires in 30 minutes.</p><form id="passwordResetForm"><label>Email address</label><input name="identifier" type="email" autocomplete="email" placeholder="you@example.com" required><p class="form-error" role="alert" aria-live="polite"></p><button class="primary" type="submit">Send reset link</button></form><p class="auth-switch"><button type="button" id="backToLogin">Back to sign in</button></p>`);
+ const form=content.querySelector('#passwordResetForm');
+ form.onsubmit=async event=>{
+   event.preventDefault();
+   const errorBox=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
+   button.disabled=true;
+   try{
+     const csrf=(await apiJson('/api/auth/csrf')).token;
+     const result=await apiJson('/api/auth/password-reset/request',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({identifier:form.elements.identifier.value})});
+     closeModal();
+     showToast(result.message);
+   }catch(error){errorBox.textContent=error.message}
+   finally{button.disabled=false}
+ };
+ content.querySelector('#backToLogin')?.addEventListener('click',()=>auth('login'));
+}
 function auth(mode,notice=''){const host=mode==='host';let signup=mode==='signup'||host;const renderAuth=()=>{openModal(`<p class="eyebrow">${host?'Join as an agent':signup?'Join Makazi Go':'Welcome to Makazi Go'}</p><h2>${host?'Start managing homes':signup?'Create your account':'Welcome back'}</h2><p>${signup?'Choose Tenant to book homes or Agent to manage properties.':'Sign in to access your bookings, messages, profile, and role workspace.'}</p>${notice?`<p class="search-note">${escapeHtml(notice)}</p>`:''}<a class="google-auth-btn" href="/api/auth/google" aria-label="Sign in with Google" title="Sign in with Google"><svg class="google-logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.35 12.23c0-.74-.07-1.46-.21-2.14H12v4.06h5.24a4.48 4.48 0 0 1-1.94 2.94v2.45h3.14c1.84-1.69 2.91-4.18 2.91-7.31Z"/><path fill="#34A853" d="M12 21.5c2.63 0 4.84-.87 6.46-2.36l-3.14-2.45c-.87.58-1.98.92-3.32.92-2.55 0-4.71-1.72-5.49-4.03H3.27v2.53A9.75 9.75 0 0 0 12 21.5Z"/><path fill="#FBBC05" d="M6.51 13.58A5.86 5.86 0 0 1 6.2 12c0-.55.11-1.08.31-1.58V7.89H3.27A9.5 9.5 0 0 0 2.25 12c0 1.48.36 2.88 1.02 4.11l3.24-2.53Z"/><path fill="#EA4335" d="M12 6.39c1.43 0 2.71.49 3.72 1.45l2.79-2.79C16.84 3.36 14.63 2.5 12 2.5a9.75 9.75 0 0 0-8.73 5.39l3.24 2.53C7.29 8.11 9.45 6.39 12 6.39Z"/></svg><span>Continue with Google</span></a><div class="auth-divider"><span>or use your email</span></div><form data-auth="${signup?'register':'login'}">${signup?`<label>I want to</label><select name="role" required><option value="tenant">Tenant — rent or book a home</option><option value="property_owner">Property owner - list and manage your property</option><option value="agent" ${host?'selected':''}>Agent — manage properties and bookings</option></select><label>First name</label><input name="firstName" autocomplete="given-name" required><label>Last name</label><input name="lastName" autocomplete="family-name" required>`:''}<label>Email address</label><input name="email" type="email" autocomplete="email" placeholder="you@example.com" required><label>Password</label><input name="password" type="password" autocomplete="${signup?'new-password':'current-password'}" minlength="12" placeholder="At least 12 characters" required>${!signup?'':''}<label class="check-row"><input name="rememberMe" type="checkbox"> Remember me on this device</label><p class="form-error" role="alert" aria-live="polite"></p><button class="primary" type="submit">${signup?'Create account':'Sign in'} <span>→</span></button></form><p class="auth-switch">${signup?'Already have an account?':'New to Makazi Go?'} <button type="button" id="authSwitch">${signup?'Sign in':'Create an account'}</button></p>`);const form=content.querySelector('form'),submit=form.querySelector('button[type="submit"]'),errorBox=form.querySelector('.form-error');form.addEventListener('submit',async e=>{e.preventDefault();errorBox.textContent='';submit.disabled=true;submit.classList.add('loading');const data=Object.fromEntries(new FormData(form));data.rememberMe=Boolean(form.elements.rememberMe.checked);try{const csrf=await apiJson('/api/auth/csrf');const result=await apiJson(`/api/auth/${form.dataset.auth}`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf.token},body:JSON.stringify(data)});if(result.mfaRequired){errorBox.textContent='Multi-factor authentication is not available in this login form yet.';return}if(result.pendingApproval){showAgentApproval(result);return}if(result.requirePasswordChange){openForcedPasswordChange();return}marketplaceGuestMode=false;closeModal();const signedInUser=(await apiJson('/api/auth/me')).user;sessionStorage.setItem('stayNest.tabUser',JSON.stringify({id:signedInUser?.id,roles:signedInUser?.roles||[]}));await updateAuthControls(signedInUser);showToast(signup?'Account created — you are now signed in.':'Signed in successfully.');if(signup&&data.role==='tenant'){window.location.assign('/index.html#explore');return}else showRoleDashboard(result.roles||[data.role]);}catch(error){errorBox.textContent=error.message;showToast(error.message)}finally{submit.disabled=false;submit.classList.remove('loading')}});content.querySelector('#authSwitch').onclick=()=>{signup=!signup;renderAuth()}};renderAuth()}
 function openGoogleSetup(){openModal(`<p class="eyebrow">Complete your profile</p><h2>Welcome to Makazi Go</h2><p>Your Google email is verified. Set a Makazi Go password so you can also sign in with this email when Google is unavailable.</p><form id="googleSetupForm"><label>Phone number</label><input name="phone" type="tel" autocomplete="tel" placeholder="+255 700 000 000" required><label>City or location</label><input name="location" autocomplete="address-level2" placeholder="Dar es Salaam" maxlength="100" required><label>How will you use Makazi Go?</label><select name="role" required><option value="tenant">Tenant — rent or book a home</option><option value="property_owner">Property owner - list and manage your property</option><option value="agent">Agent — manage properties and bookings</option></select><p class="form-error" role="alert" aria-live="polite"></p><button class="primary" type="submit">Create my Makazi Go account <span>→</span></button></form>`);content.querySelector('#googleSetupForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget,errorNode=form.querySelector('.form-error'),button=form.querySelector('button');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;const result=await apiJson('/api/auth/google/complete',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({phone:form.elements.phone.value,location:form.elements.location.value,role:form.elements.role.value})});if(result.pendingApproval){showAgentApproval(result);return}closeModal();const googleUser=(await apiJson('/api/auth/me')).user;sessionStorage.setItem('stayNest.tabUser',JSON.stringify({id:googleUser?.id,roles:googleUser?.roles||[]}));await updateAuthControls(googleUser);showToast('Your Makazi Go account is ready.');if(form.elements.role.value==='tenant')location.hash='explore';else showRoleDashboard(result.roles||['agent']);}catch(error){errorNode.textContent=error.message;button.disabled=false}})}
 async function showRoleDashboard(roles){if(roles.includes('verification_officer'))return openVerificationOfficerWorkspace();const role=roles.includes('agent')?'agent':roles.some(item=>['property_owner','agency','developer'].includes(item))?(roles.includes('property_owner')?'property_owner':roles.includes('agency')?'agency':'developer'):'tenant';let data={};try{data=await apiJson(role==='tenant'?'/api/account/summary':'/api/agent/summary')}catch(error){showToast(error.message);return}const contentByRole=role!=='tenant'?{title:role==='agent'?'Agent workspace':role==='property_owner'?'Property owner workspace':role==='agency'?'Agency workspace':'Developer workspace',intro:'Manage assigned homes and booking operations.',items:[`${data.assignedListings||0} assigned listings`,` ${data.pendingBookings||0} pending booking requests`,'Create a listing','Upload identity documents','Manage listing media']}:{title:'Your tenant workspace',intro:'Book homes and manage your stays from one secure account.',items:[`${data.upcomingBookings||0} upcoming bookings`,`${data.savedHomes||0} saved homes`,`${data.searchAlerts||0} active search alerts`,'Messages with agents','Reviews and ratings']};openModal(`<p class="eyebrow">${role} workspace</p><h2>${contentByRole.title}</h2><p>${contentByRole.intro}</p><div class="feature-list">${contentByRole.items.map((item,index)=>`<div><b>0${index+1}</b><span><strong>${item}</strong><small>Available from your authenticated ${role} account</small></span></div>`).join('')}</div>${role!=='tenant'?'<button class="primary" id="createListingAction">Create listing <span>→</span></button><button class="outline-btn" id="listingManagerAction">My listings</button><button class="outline-btn" id="bookingRequestsAction">Review booking requests</button><button class="outline-btn" id="profileAction">Manage public profile</button><button class="outline-btn" id="professionalProfileAction">Professional profile &amp; analytics</button>':'<button class="primary" id="bookingsAction">Open my bookings <span>→</span></button>'}`);content.querySelector('#createListingAction, #bookingsAction').addEventListener('click',()=>{if(role!=='tenant')openAgentListingForm();else loadTenantBookings()});content.querySelector('#listingManagerAction')?.addEventListener('click',openAgentListings);content.querySelector('#bookingRequestsAction')?.addEventListener('click',loadAgentBookings);content.querySelector('#profileAction')?.addEventListener('click',openOwnAgentProfile);content.querySelector('#professionalProfileAction')?.addEventListener('click',openProfessionalProfileTools)}
@@ -950,7 +987,7 @@ openAgentListingForm = function openAgentListingFormV2(){
 
 async function loadTenantBookings(){
   const result=await apiJson('/api/account/bookings');
-  const statusLabel={pending:'Request sent - awaiting agent review',payment_pending:'Approved - payment required',confirmed:'Confirmed',declined:'Declined',cancelled:'Cancelled',completed:'Completed'};
+  const statusLabel={pending:'Request sent - awaiting agent review',payment_pending:'Approved - payment required',confirmed:'Confirmed',declined:'Declined',cancelled:'Cancelled',completed:'Completed',lapsed:'Expired - no response within 24 hours'};
   const formatAppointment=value=>{
     const normalized=String(value||'').replace(' ','T');
     const date=normalized?new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(normalized)?normalized:`${normalized}Z`):null;
@@ -1085,6 +1122,27 @@ async function openAgentPlans(audience){
   });
 }
 async function openMessages(){try{const result=await apiJson('/api/messages');openModal(`<p class="eyebrow">Makazi Go inbox</p><h2>Your messages</h2><p class="modal-intro">Continue conversations with tenants and agents from one secure inbox.</p><div class="message-list">${result.conversations.length?result.conversations.map(item=>`<button class="message-thread ${Number(item.unread)>0?'unread':''}" data-conversation-id="${item.conversationId}" data-recipient-id="${item.otherUserId}"><span><strong>${escapeHtml(item.otherDisplayName||[item.otherFirstName,item.otherLastName].filter(Boolean).join(' ')||'Makazi Go member')}</strong><small>${escapeHtml(item.lastMessage||'No messages yet')}</small></span><time>${item.lastMessageAt?new Date(item.lastMessageAt).toLocaleString():''}</time></button>`).join(''):'<p class="empty-copy">Your inbox is empty. Open an agent profile to start a conversation.</p>'}</div>`);content.querySelectorAll('[data-conversation-id]').forEach(thread=>thread.addEventListener('click',()=>openConversation(thread.dataset.conversationId,thread.querySelector('strong').textContent,thread.dataset.recipientId)))}catch(error){showToast(error.message)}}
+async function openPendingEmailAction(roles=[]){
+  const raw=sessionStorage.getItem('makazigo.pendingEmailAction');
+  if(!raw)return false;
+  sessionStorage.removeItem('makazigo.pendingEmailAction');
+  let action;
+  try{action=JSON.parse(raw)}catch{showToast('The email link could not be opened. Please use the notification center.','error');return true}
+  if(action.type==='booking'&&Number.isSafeInteger(action.id)&&action.id>0)await openBookingDetails(action.id);
+  else if(action.type==='conversation'&&Number.isSafeInteger(action.id)&&action.id>0){
+    const inbox=await apiJson('/api/messages');
+    const conversation=inbox.conversations.find(item=>Number(item.id||item.conversationId)===action.id);
+    if(conversation)await openConversation(action.id,conversation.otherDisplayName,conversation.otherUserId);
+    else await openMessages();
+  }else if(action.type==='messages')await openMessages();
+  else if(action.type==='notifications')await openNotifications();
+  else if(action.type==='plans'){
+    if(roles.includes('tenant'))await openTenantPlans();
+    else if(roles.some(role=>['agent','property_owner','agency','developer'].includes(role)))await openAgentPlans();
+    else showToast('No subscription plans are available for this account.');
+  }else return false;
+  return true;
+}
 async function refreshMessageBadge(){
   const badge=document.querySelector('#messageBadge');
   if(!badge||!currentUser)return;
@@ -1181,7 +1239,34 @@ async function respondToOrganizationInvitation(id,status){
 }
 async function openTenantSavedSearches(){try{const result=await apiJson('/api/account/search-alerts');openModal(`<p class="eyebrow">Saved searches</p><h2>Search alerts</h2>${result.alerts.length?result.alerts.map(alert=>`<div class="feature-list"><div><span><strong>${escapeHtml(alert.name)}</strong><small>${escapeHtml(alert.frequency)} alerts · ${alert.active?'Active':'Paused'}</small></span><button class="outline-btn" data-delete-alert="${alert.id}">Remove</button></div></div>`).join(''):'<p class="empty-copy">No saved searches yet. Run a home search and save it to receive matching-listing notifications.</p>'}`);content.querySelectorAll('[data-delete-alert]').forEach(button=>button.onclick=async()=>{try{await apiJson(`/api/search-alerts/${button.dataset.deleteAlert}`,{method:'DELETE'});await openTenantSavedSearches()}catch(error){showToast(error.message)}})}catch(error){showToast(error.message)}}
 async function openTenantSecurity(){openModal(`<p class="eyebrow">Account security</p><h2>Change password</h2><form id="changePasswordForm"><label>Current password<input name="currentPassword" type="password" required></label><label>New password<input name="password" type="password" minlength="12" required></label><label>Confirm new password<input name="confirmPassword" type="password" minlength="12" required></label><p class="form-error" role="alert"></p><button class="primary" type="submit">Update password</button></form>`);content.querySelector('#changePasswordForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget;try{if(form.elements.password.value!==form.elements.confirmPassword.value)throw new Error('Passwords do not match');const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/account/change-password',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({currentPassword:form.elements.currentPassword.value,password:form.elements.password.value})});closeModal();showToast('Password changed successfully')}catch(error){form.querySelector('.form-error').textContent=error.message}}}
-async function openTenantNotificationPreferences(){try{const result=await apiJson('/api/account/notification-preferences'),preferences=result.preferences;openModal(`<p class="eyebrow">Notifications</p><h2>Notification preferences</h2><form id="notificationPreferencesForm">${[['saved_searches','New listings matching saved searches'],['price_drops','Price drops on favorites'],['booking_updates','Booking status updates'],['messages','Messages from agents'],['followed_agents','New listings from followed agents'],['marketing','Makazi Go recommendations']].map(([key,label])=>`<label class="preference-row"><input type="checkbox" name="${key}" ${preferences[key]?'checked':''}> ${label}</label>`).join('')}<p class="form-error" role="alert"></p><button class="primary" type="submit">Save preferences</button></form>`);content.querySelector('#notificationPreferencesForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget;try{const csrf=(await apiJson('/api/auth/csrf')).token;const body=Object.fromEntries([...form.querySelectorAll('input[type=checkbox]')].map(input=>[input.name,input.checked]));await apiJson('/api/account/notification-preferences',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});closeModal();showToast('Notification preferences saved')}catch(error){form.querySelector('.form-error').textContent=error.message}}}catch(error){showToast(error.message)}}
+async function openTenantNotificationPreferences(){
+  try{
+    const {preferences}=await apiJson('/api/account/notification-preferences');
+    const options=[
+      ['saved_searches','New listings matching saved searches'],
+      ['price_drops','Price drops on favorites'],
+      ['booking_updates','Booking status updates'],
+      ['messages','Messages from agents'],
+      ['followed_agents','New listings from followed agents'],
+      ['listing_updates','Listing review and publishing updates'],
+      ['organization_updates','Organization and agent updates'],
+      ['subscription_updates','Plan and subscription updates'],
+      ['marketing','Makazi Go recommendations']
+    ];
+    openModal(`<p class="eyebrow">Notifications</p><h2>Notification preferences</h2><p class="search-note">Security and payment emails are always sent. Marketing is optional and includes an unsubscribe link.</p><form id="notificationPreferencesForm">${options.map(([key,label])=>`<label class="preference-row"><input type="checkbox" name="${key}" ${preferences[key]?'checked':''}> ${label}</label>`).join('')}<p class="form-error" role="alert"></p><button class="primary" type="submit">Save preferences</button></form>`);
+    content.querySelector('#notificationPreferencesForm').onsubmit=async event=>{
+      event.preventDefault();
+      const form=event.currentTarget;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        const body=Object.fromEntries([...form.querySelectorAll('input[type=checkbox]')].map(input=>[input.name,input.checked]));
+        await apiJson('/api/account/notification-preferences',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});
+        closeModal();
+        showToast('Notification preferences saved');
+      }catch(error){form.querySelector('.form-error').textContent=error.message}
+    };
+  }catch(error){showToast(error.message)}
+}
 function openAccountDeletionRequest(){openModal(`<p class="eyebrow">Account access</p><h2>Request account deletion</h2><p>We will close your active session and send this request to the Makazi Go administration team for review.</p><form id="deleteAccountForm"><label>Confirm with your password<input name="password" type="password" autocomplete="current-password" required></label><label>Reason (optional)<textarea name="reason" maxlength="500"></textarea></label><p class="form-error" role="alert"></p><button class="primary danger" type="submit">Submit deletion request</button></form>`);content.querySelector('#deleteAccountForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('[type="submit"]');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/account',{method:'DELETE',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({password:form.elements.password.value,reason:form.elements.reason.value})});currentUser=null;sessionStorage.removeItem('stayNest.tabUser');closeModal();showToast('Deletion request submitted. You have been signed out.');setTimeout(()=>location.assign('/'),500)}catch(error){form.querySelector('.form-error').textContent=error.message;button.disabled=false}}}
 async function openSettings(){const me=(await apiJson('/api/auth/me')).user;if(me?.roles?.includes('agent')){try{return await openAgentSettings()}catch(error){showToast(`Agent settings could not be loaded: ${error.message}`);return}}openModal(`<p class="eyebrow">Account settings</p><h2>Your Makazi Go settings</h2><p>Manage your tenant profile, notifications, and account access.</p><div class="settings-list"><button class="outline-btn" id="languageSetting">Language: English</button>${me?.roles?.includes('agent')?'':''}<button class="outline-btn" id="tenantProfileSetting">Edit profile and photo</button><button class="outline-btn" id="tenantNotificationsSetting">Notification center</button><button class="outline-btn" id="tenantNotificationPreferences">Notification preferences</button><button class="outline-btn" id="tenantBookingsSetting">Booking history and status</button><button class="outline-btn" id="tenantSearchesSetting">Saved searches</button><button class="outline-btn" id="tenantSecuritySetting">Change password</button><button class="outline-btn danger" id="tenantDeleteSetting">Delete account</button></div>`);content.querySelector('#languageSetting').onclick=null;content.querySelector('#switchAgentRole')?.addEventListener('click',async()=>{try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/auth/active-role',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({role:'agent'})});closeModal();await updateAuthControls((await apiJson('/api/auth/me')).user);await openOwnAgentProfile()}catch(error){showToast(error.message)}});content.querySelector('#tenantProfileSetting').onclick=async()=>{try{const result=await apiJson('/api/tenant/profile');openTenantProfileEditor(result.profile)}catch(error){showToast(`Profile editor could not be loaded: ${error.message}`)}};content.querySelector('#tenantNotificationsSetting').onclick=openNotifications;content.querySelector('#tenantNotificationPreferences').onclick=openTenantNotificationPreferences;content.querySelector('#tenantBookingsSetting').onclick=loadTenantBookings;content.querySelector('#tenantSearchesSetting').onclick=openTenantSavedSearches;content.querySelector('#tenantSecuritySetting').onclick=openTenantSecurity;content.querySelector('#tenantDeleteSetting').onclick=openTenantDeleteAccount}
 async function openAgentSettings(){
@@ -1194,6 +1279,12 @@ async function openAgentSettings(){
     ? `<div class="settings-list">${professionalWorkspaceButton}<button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="agentProfileSetting">Edit public profile</button><button class="outline-btn" id="agentBookingsSetting">Booking requests</button><button class="outline-btn" id="agentPlanSetting">Professional plans &amp; subscriptions</button><button class="primary" id="agentSubagentSetting">Add and manage sub-agents</button>${accountDeletionButton}</div><div class="subagent-list">${result.subagents.length?result.subagents.map(agent=>`<div class="subagent-row"><span><strong>${escapeHtml(agent.label)}</strong><small>${escapeHtml(`${agent.firstName} ${agent.lastName} · ${agent.email} · ${agent.status}`)}</small></span><button class="outline-btn" data-edit-subagent="${agent.id}">Access</button></div>`).join(''):'<p class="empty-copy">No sub-agents have been created yet.</p>'}</div>`
     : `<div class="access-summary"><strong>${escapeHtml(result.currentUser.accountLabel||'Sub-agent')}</strong><small>Allowed actions: ${escapeHtml(result.currentUser.permissions.join(', ')||'None')}</small></div><div class="settings-list">${professionalWorkspaceButton}${accountDeletionButton}</div>`;
   openModal(`<p class="eyebrow">Agent settings</p><h2>${isMain?'Manage your agent account':'Your delegated access'}</h2><p>${isMain?'Control your profile, security, notifications, and remote sub-agent access.':'This account is labeled as a sub-agent. You can only use the permissions assigned by the main agent.'}</p>${settings}`);
+  const notificationButton=document.createElement('button');
+  notificationButton.type='button';
+  notificationButton.className='outline-btn';
+  notificationButton.textContent='Notification preferences';
+  notificationButton.addEventListener('click',()=>void openTenantNotificationPreferences());
+  content.querySelector('.settings-list')?.prepend(notificationButton);
   content.querySelector('#agentProfessionalWorkspace')?.addEventListener('click',()=>openProfessionalProfileTools().catch(error=>showToast(`Professional workspace could not be opened: ${error.message}`)));
   content.querySelector('#agentDeleteSetting').onclick=openAccountDeletionRequest;
   content.querySelector('#agentProfileSetting')?.addEventListener('click',async()=>{
@@ -1426,7 +1517,7 @@ document.querySelector('#searchType').addEventListener('change',()=>void runSear
 document.querySelector('#dateInput').addEventListener('change',()=>void runSearch());
 document.querySelector('#exploreAgentsNav')?.addEventListener('click',event=>{event.preventDefault();openDiscover()});
 document.querySelector('#searchType').addEventListener('change',()=>{document.querySelector('#locationInput').placeholder='City, neighbourhood, or property name'});
-updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.search),requestedAgentId=requestedParams.get('agent'),requestedView=requestedParams.get('view'),requestedListingId=requestedParams.get('listing'),requestedMessageAgent=requestedParams.get('messageAgent'),requestedBook=requestedParams.get('book')==='1',requestedAuth=requestedParams.get('auth'),requestedManagePlans=requestedParams.get('managePlans'),requestedAudience=requestedParams.get('audience'),requestedDiscover=requestedParams.get('discover')==='1'||location.pathname==='/explore';if(!dailyPlansRedirecting){loadListings();(sharedListingLink?Promise.resolve({user:null,sharedLinkGuest:true}):apiJson("/api/auth/me"))
+updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.search),requestedAgentId=requestedParams.get('agent'),requestedView=requestedParams.get('view'),requestedListingId=requestedParams.get('listing'),requestedBookingId=Number(requestedParams.get('bookingId'))||0,requestedConversationId=Number(requestedParams.get('conversationId'))||0,requestedMessages=requestedParams.get('messages')==='1',requestedMessageAgent=requestedParams.get('messageAgent'),requestedBook=requestedParams.get('book')==='1',requestedAuth=requestedParams.get('auth'),requestedManagePlans=requestedParams.get('managePlans'),requestedAudience=requestedParams.get('audience'),requestedDiscover=requestedParams.get('discover')==='1'||location.pathname==='/explore';if(!dailyPlansRedirecting){loadListings();(sharedListingLink?Promise.resolve({user:null,sharedLinkGuest:true}):apiJson("/api/auth/me"))
   .then(async (result) => {
     updatePersonalGreeting(result.user);
     if (result.user) {
@@ -1450,10 +1541,35 @@ updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.
     }
     if (requestedAuth === "login" || requestedAuth === "signup") {
       auth(requestedAuth);
+    } else if (requestedBookingId > 0) {
+      if(result.user)await openBookingDetails(requestedBookingId);
+      else{sessionStorage.setItem('makazigo.pendingEmailAction',JSON.stringify({type:'booking',id:requestedBookingId}));auth('login','Sign in to view this booking.');}
+    } else if (requestedMessages) {
+      if(!result.user){
+        sessionStorage.setItem('makazigo.pendingEmailAction',JSON.stringify(requestedConversationId>0?{type:'conversation',id:requestedConversationId}:{type:'messages'}));
+        auth('login','Sign in to open your messages.');
+      }else if (requestedConversationId > 0) {
+        const inbox = await apiJson('/api/messages');
+        const conversation = inbox.conversations.find(item => Number(item.id || item.conversationId) === requestedConversationId);
+        if (conversation) await openConversation(requestedConversationId, conversation.otherDisplayName, conversation.otherUserId);
+        else await openMessages();
+      } else {
+        await openMessages();
+      }
+    } else if (requestedManagePlans === 'account' && !result.user) {
+      sessionStorage.setItem('makazigo.pendingEmailAction',JSON.stringify({type:'plans'}));
+      auth('login','Sign in to view your plan and subscription options.');
+    } else if (requestedManagePlans === 'account' && result.user?.roles?.includes('tenant')) {
+      await openTenantPlans().catch(error => showToast(`Plans could not be opened: ${error.message}`));
+    } else if (requestedManagePlans === 'account' && result.user?.roles?.some(role => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) {
+      await openAgentPlans().catch(error => showToast(`Professional plans could not be opened: ${error.message}`));
     } else if (requestedManagePlans === 'tenant' && result.user?.roles?.includes('tenant')) {
       await openTenantPlans().catch(error => showToast(`Plans could not be opened: ${error.message}`));
     } else if (requestedManagePlans === 'professional' && result.user?.roles?.some(role => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) {
       await openAgentPlans(requestedAudience).catch(error => showToast(`Plans could not be opened: ${error.message}`));
+    } else if (new URLSearchParams(location.search).get('notifications')==='1' && !result.user) {
+      sessionStorage.setItem('makazigo.pendingEmailAction',JSON.stringify({type:'notifications'}));
+      auth('login','Sign in to view this notification.');
     } else if (new URLSearchParams(location.search).get('notifications')==='1' && result.user) {
       await openNotifications();
     } else if (requestedDiscover) {
@@ -2620,6 +2736,7 @@ async function openOwnerTeamWorkspace(businessId=null){
 
 const existingShowRoleDashboard=showRoleDashboard;
 showRoleDashboard=async roles=>{
+  if(await openPendingEmailAction(roles))return;
   const pendingListingReturn=Number(sessionStorage.getItem('makazigo.pendingListingReturn'));
   if(Number.isSafeInteger(pendingListingReturn)&&pendingListingReturn>0){
     sessionStorage.removeItem('makazigo.pendingListingReturn');

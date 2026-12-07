@@ -63,15 +63,19 @@ function categoryFor(type: string): string {
   return 'System update';
 }
 
-function notificationTarget(type: string, data: Record<string, unknown> | null, isOwner: boolean): string {
+function notificationTarget(type: string, data: Record<string, unknown> | null, roles: string[]): string {
   const invitationId = safeId(data?.organizationInvitationId);
   const bookingId = safeId(data?.bookingId);
   const listingId = safeId(data?.listingId);
   const businessId = safeId(data?.businessId ?? data?.organizationId);
   if (invitationId) return `/notifications?invitationId=${invitationId}`;
   if (bookingId) return `/bookings?bookingId=${bookingId}`;
+  if (safeId(data?.subscriptionId) || type.startsWith('subscription_') || type.startsWith('plan_')
+    || (safeId(data?.paymentId) && type.startsWith('payment_'))) {
+    return roles.includes('tenant') ? '/tenant-subscriptions' : '/subscription-plans';
+  }
   if (listingId && (type.startsWith('listing_') || type.startsWith('booking_'))) return `/listing?id=${listingId}`;
-  if (businessId && isOwner) return `/owner-organization?businessId=${businessId}`;
+  if (businessId && roles.includes('property_owner')) return `/owner-organization?businessId=${businessId}`;
   if (businessId && type === 'organization_agent_revoked') return '/notifications';
   if (businessId) return `/organization?id=${businessId}`;
   return '/notifications';
@@ -113,7 +117,7 @@ export default function NotificationsScreen() {
           const systemNotification = new Notification(item.title, {
             body: item.body,
             tag: `makazi-go-${item.id}`,
-            data: { target: notificationTarget(item.type, data, user?.roles.includes('property_owner') === true) },
+            data: { target: notificationTarget(item.type, data, user?.roles || []) },
           });
           systemNotification.onclick = (event) => {
             event.preventDefault();
@@ -351,6 +355,10 @@ export default function NotificationsScreen() {
             const listingId = safeId(data?.listingId);
             const organizationInvitationId = safeId(data?.organizationInvitationId);
             const businessId = safeId(data?.businessId ?? data?.organizationId);
+            const planUpdate = !bookingId && (safeId(data?.subscriptionId)
+              || notification.type.startsWith('subscription_')
+              || notification.type.startsWith('plan_')
+              || (safeId(data?.paymentId) && notification.type.startsWith('payment_')));
             const pendingOrganizationInvitation = organizationInvitationId
               && notification.type === 'organization_agent_invitation';
             return (
@@ -363,6 +371,13 @@ export default function NotificationsScreen() {
                   <Link href={{ pathname: '/bookings', params: { bookingId: String(bookingId) } }} asChild>
                     <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
                       <Text style={styles.actionText}>View booking</Text>
+                    </AnimatedPressable>
+                  </Link>
+                ) : null}
+                {planUpdate ? (
+                  <Link href={(user.roles.includes('tenant') ? '/tenant-subscriptions' : '/subscription-plans') as Href} asChild>
+                    <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
+                      <Text style={styles.actionText}>View plan</Text>
                     </AnimatedPressable>
                   </Link>
                 ) : null}

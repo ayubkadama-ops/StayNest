@@ -3,12 +3,13 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link, Stack, useLocalSearchParams } from 'expo-router';
+import { Link, Stack, useLocalSearchParams, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -29,6 +30,7 @@ export default function AgentProfileScreen() {
   const { user } = useAuth();
   const [profile, setProfile] = useState<PublicAgentProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
@@ -52,6 +54,19 @@ export default function AgentProfileScreen() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [id, retryKey]);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [profile?.profileImageUrl]);
+
+  const openContact = (url: string) => {
+    void Linking.openURL(url).catch((requestError: unknown) => {
+      Alert.alert(
+        'Could not open contact',
+        requestError instanceof Error ? requestError.message : 'Please try again later.',
+      );
+    });
+  };
 
   const report = (reviewId: number) => {
     Alert.alert('Report this review?', 'Our team will assess the review against marketplace standards.', [
@@ -117,7 +132,7 @@ export default function AgentProfileScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
-      <Stack.Screen options={{ title: 'Agent reputation', headerShown: true }} />
+      <Stack.Screen options={{ title: profile?.isOwner ? 'Owner profile' : 'Agent profile', headerShown: true }} />
       <StatusBar style="dark" />
       {loading ? (
         <View style={styles.centered}>
@@ -134,12 +149,23 @@ export default function AgentProfileScreen() {
       ) : profile ? (
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.profileCard}>
-            {profile.profileImageUrl ? (
-              <Image source={{ uri: resolveMediaUrl(profile.profileImageUrl, 320) ?? undefined }} style={styles.avatar} />
-            ) : null}
+            {profile.profileImageUrl && !avatarFailed ? (
+              <Image
+                onError={() => setAvatarFailed(true)}
+                source={{ uri: resolveMediaUrl(profile.profileImageUrl, 320) ?? undefined }}
+                style={styles.avatar}
+              />
+            ) : (
+              <View style={styles.avatarFallback}>
+                <Text style={styles.avatarInitials}>
+                  {[profile.firstName, profile.lastName].filter(Boolean).map((part) => part[0]).join('').toUpperCase() || 'MG'}
+                </Text>
+              </View>
+            )}
             <Text accessibilityRole="header" style={styles.name}>
-              {[profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Makazi Go agent'}
+              {[profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Makazi Go professional'}
             </Text>
+            <Text style={styles.roleLabel}>{profile.isOwner ? 'Property owner' : 'Property professional'}</Text>
             {profile.agencyName ? <Text style={styles.bodyText}>{profile.agencyName}</Text> : null}
             {profile.badgeLabel ? (
               <View style={styles.verifiedBadge}>
@@ -151,8 +177,53 @@ export default function AgentProfileScreen() {
             ) : (
               <Text style={styles.bodyText}>No published verified reviews yet.</Text>
             )}
+            <View style={styles.profileStats}>
+              <Text style={styles.stat}>{profile.listings.length} listings</Text>
+              <Text style={styles.stat}>{profile.followers} followers</Text>
+              <Text style={styles.stat}>{profile.followingCount} following</Text>
+            </View>
+            {profile.city ? <Text style={styles.bodyText}>{profile.city}</Text> : null}
             {profile.bio ? <Text style={styles.bodyText}>{profile.bio}</Text> : null}
-            {user?.id !== profile.id ? (
+            {profile.specializations.length ? (
+              <Text style={styles.bodyText}>Specialties: {profile.specializations.join(' · ')}</Text>
+            ) : null}
+            {profile.serviceAreas.length ? (
+              <Text style={styles.bodyText}>Service areas: {profile.serviceAreas.join(' · ')}</Text>
+            ) : null}
+            {profile.phone || profile.email ? (
+              <View style={styles.profileActions}>
+                {profile.phone ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => openContact(`tel:${profile.phone?.replace(/[^\d+]/g, '')}`)}
+                    style={styles.contactButton}>
+                    <Text style={styles.contactText}>Call {profile.phone}</Text>
+                  </Pressable>
+                ) : null}
+                {profile.email ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => openContact(`mailto:${profile.email}`)}
+                    style={styles.contactButton}>
+                    <Text style={styles.contactText}>Email {profile.email}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+            {user?.id === profile.id ? (
+              <View style={styles.profileActions}>
+                <Link href={'/agent-listing' as Href} asChild>
+                  <Pressable accessibilityRole="link" style={styles.followButton}>
+                    <Text style={styles.followButtonText}>Create listing</Text>
+                  </Pressable>
+                </Link>
+                <Link href={'/agent-profile-edit' as Href} asChild>
+                  <Pressable accessibilityRole="link" style={styles.messageButton}>
+                    <Text style={styles.messageButtonText}>Edit profile</Text>
+                  </Pressable>
+                </Link>
+              </View>
+            ) : user?.id !== profile.id ? (
               <View style={styles.profileActions}>
                 <Pressable
                   accessibilityRole="button"
@@ -169,7 +240,7 @@ export default function AgentProfileScreen() {
                     pathname: '/compose-message',
                     params: {
                       id: String(profile.id),
-                      name: [profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Makazi Go agent',
+                      name: [profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Makazi Go professional',
                     },
                   }}
                   asChild>
@@ -180,6 +251,35 @@ export default function AgentProfileScreen() {
               </View>
             ) : null}
           </View>
+
+          <Text style={styles.sectionTitle}>Properties</Text>
+          {profile.listings.length ? profile.listings.map((listing) => (
+            <Link href={{ pathname: '/listing', params: { id: String(listing.id) } }} key={listing.id} asChild>
+              <Pressable accessibilityRole="link" style={styles.listingCard}>
+                {listing.coverUrl ? (
+                  <Image source={{ uri: resolveMediaUrl(listing.coverUrl, 480) ?? undefined }} style={styles.listingImage} />
+                ) : (
+                  <View style={styles.listingImageFallback}>
+                    <Text style={styles.listingImageFallbackText}>Makazi Go</Text>
+                  </View>
+                )}
+                <View style={styles.listingDetails}>
+                  {listing.isFeatured ? <Text style={styles.featuredLabel}>Featured</Text> : null}
+                  <Text style={styles.listingTitle}>{listing.title}</Text>
+                  {listing.city ? <Text style={styles.bodyText}>{listing.city}</Text> : null}
+                  <Text style={styles.bodyText}>
+                    {listing.currency || 'TZS'} {(
+                      listing.nightlyPrice ?? listing.monthlyPrice ?? listing.yearlyPrice
+                    )?.toLocaleString() || 'Contact for price'}
+                  </Text>
+                </View>
+              </Pressable>
+            </Link>
+          )) : (
+            <View style={styles.reviewCard}>
+              <Text style={styles.bodyText}>No published properties are available yet.</Text>
+            </View>
+          )}
 
           {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
           <Text style={styles.sectionTitle}>Guest experiences</Text>
@@ -248,11 +348,25 @@ const styles = StyleSheet.create({
   messageButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 6, paddingHorizontal: 15, borderRadius: 11, backgroundColor: '#087f5b' },
   messageButtonText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   avatar: { width: 76, height: 76, borderRadius: 38, backgroundColor: '#e8f3ec' },
+  avatarFallback: { width: 76, height: 76, alignItems: 'center', justifyContent: 'center', borderRadius: 38, backgroundColor: '#d9eee2' },
+  avatarInitials: { color: '#087f5b', fontSize: 24, fontWeight: '800' },
   name: { color: '#173222', fontSize: 24, fontWeight: '800' },
+  roleLabel: { color: '#087f5b', fontSize: 13, fontWeight: '700' },
+  profileStats: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 4 },
+  stat: { color: '#53665b', fontSize: 13, fontWeight: '700' },
+  contactButton: { minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, borderRadius: 10, backgroundColor: '#eaf3ed' },
+  contactText: { color: '#087f5b', fontSize: 13, fontWeight: '700' },
   verifiedBadge: { marginTop: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: '#b7dec5', backgroundColor: '#e8f6ed' },
   verifiedBadgeText: { color: '#087f5b', fontSize: 12, fontWeight: '800' },
   sectionTitle: { marginTop: 6, color: '#173222', fontSize: 20, fontWeight: '800' },
   reviewCard: { padding: 16, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df', gap: 8 },
+  listingCard: { flexDirection: 'row', overflow: 'hidden', borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df' },
+  listingImage: { width: 112, minHeight: 116, backgroundColor: '#e8f3ec' },
+  listingImageFallback: { width: 112, minHeight: 116, alignItems: 'center', justifyContent: 'center', backgroundColor: '#e8f3ec' },
+  listingImageFallbackText: { color: '#087f5b', fontSize: 12, fontWeight: '800' },
+  listingDetails: { flex: 1, justifyContent: 'center', gap: 5, padding: 12 },
+  listingTitle: { color: '#173222', fontSize: 16, fontWeight: '800' },
+  featuredLabel: { color: '#785608', fontSize: 11, fontWeight: '800', textTransform: 'uppercase' },
   reviewHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
   reviewer: { color: '#173222', fontWeight: '800' },
   rating: { color: '#785608', fontWeight: '800' },

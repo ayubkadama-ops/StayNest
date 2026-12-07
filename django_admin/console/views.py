@@ -1741,6 +1741,9 @@ def action(request, action):
             elif action == 'user-role':
                 user_id = int(request.POST['id']); role = request.POST.get('role', ''); operation = request.POST.get('operation', 'assign')
                 if user_id < 1 or role not in ROLES or operation not in {'assign', 'remove'}: raise ValueError('Invalid role action')
+                execute('INSERT IGNORE INTO roles (name) VALUES (%s)', [role])
+                if role == 'property_owner':
+                    execute('INSERT IGNORE INTO roles (name) VALUES (%s)', ['tenant'])
                 role_rows = rows('SELECT id FROM roles WHERE name=%s', [role])
                 if not role_rows: raise ValueError('Role not found')
                 was_administrator = role == 'administrator' and bool(rows(

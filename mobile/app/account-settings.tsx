@@ -31,6 +31,9 @@ const preferenceOptions: { key: keyof NotificationPreferences; label: string }[]
   { key: 'booking_updates', label: 'Booking and viewing request updates' },
   { key: 'messages', label: 'Messages from agents' },
   { key: 'followed_agents', label: 'New listings from followed agents' },
+  { key: 'listing_updates', label: 'Listing review and publishing updates' },
+  { key: 'organization_updates', label: 'Organization and agent updates' },
+  { key: 'subscription_updates', label: 'Plan and subscription updates' },
   { key: 'marketing', label: 'Makazi Go recommendations and updates' },
 ];
 
@@ -74,7 +77,7 @@ export default function AccountSettingsScreen() {
 
   useEffect(() => {
     if (sessionLoading) return;
-    if (user?.roles.includes('tenant')) void loadPreferences();
+    if (user) void loadPreferences();
     else {
       setPreferences(null);
       setPreferencesLoading(false);
@@ -243,11 +246,10 @@ export default function AccountSettingsScreen() {
           </View>
         ) : (
           <>
-            {user.roles.includes('tenant') ? (
-              <View style={styles.card}>
+            <View style={styles.card}>
                 <Text style={styles.cardTitle}>Notification preferences</Text>
                 <Text style={styles.intro}>
-                  Choose the account notifications you want to receive.
+                  Choose non-critical notifications. Security and payment emails are always sent.
                 </Text>
                 {preferencesLoading ? (
                   <ActivityIndicator color="#087f5b" style={styles.preferenceLoader} />
@@ -285,8 +287,7 @@ export default function AccountSettingsScreen() {
                   </Pressable>
                 )}
                 {preferencesError ? <Text accessibilityRole="alert" style={styles.error}>{preferencesError}</Text> : null}
-              </View>
-            ) : null}
+            </View>
 
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Two-factor authentication</Text>

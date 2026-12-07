@@ -15,6 +15,8 @@ Owner and agent plans are editable records in `monetization_plans`. A user's cur
 
 The additive migrations are registered in the API startup migration runner. The editable Part 1 catalog seed is [`database/subscription-plans-seed.sql`](./database/subscription-plans-seed.sql); apply it once with the approved database client after the migrations, then verify the enabled plans and prices in Admin → Monetization plans. It disables legacy purchasable plan keys without deleting subscription history.
 
+Startup also runs additive repair migrations for existing databases whose migration history and schema have drifted. These restore missing owner-organization fields, supported role catalog entries, and the listing-like table without dropping existing data.
+
 ## Manually changing a subscription
 
 In the Django admin console, open **Monetization**, search by user ID, name, email, or phone, review the current plan and usage, then choose the audience, action, plan, duration or custom end date, and a reason. The confirmation checkbox is required. Each action is recorded in the audit log with the administrator, reason, and before/after state.
@@ -45,6 +47,24 @@ Before enabling live checkout:
 7. Test a complete owner and agent purchase in the sandbox, confirm audit/history and entitlement changes, then switch to production secrets only after Selcom and the project owner approve the live configuration.
 
 See [`docs/selcom-integration.md`](./docs/selcom-integration.md) for the existing payment integration notes and operational constraints.
+
+## Email and system notifications
+
+The API persists in-app notifications and queues email, Expo push, and optional SMS delivery in `notification_delivery_jobs`. Jobs are encrypted at rest with `APP_ENCRYPTION_KEY`, retried with backoff, and recorded with user, type, status, timestamps, and errors. The API worker drains queued deliveries in the background; notification delivery does not block web or mobile requests.
+
+Configure one provider in the server's ignored `.env` or deployment secret manager:
+
+- SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and a verified `EMAIL_FROM`. Gmail uses `smtp.gmail.com`, port `465`, secure TLS. Create a fresh app password after revoking the one exposed in chat; never put it in this repository, Expo config, or a frontend environment variable.
+- Or Resend: `RESEND_API_KEY` and a verified `RESEND_FROM`.
+- Or the existing custom email API: `EMAIL_API_URL`, `EMAIL_API_KEY`, and `EMAIL_FROM`.
+
+Also set `PUBLIC_APP_URL` to the canonical web app origin so verification, recovery, action, and unsubscribe links point to production. Run the normal API startup migration to create the notification queue, delivery log, preferences, and the booking `lapsed` state. Email attempts are visible in `notification_delivery_jobs` (channel, user, type, created/sent time, status, attempts, and last error); in-app/push outcomes are recorded in `notification_deliveries`.
+
+Mandatory security, account, and payment email categories cannot be disabled. Users can choose non-critical booking, message, listing, organization, subscription, saved-search, followed-agent, price-drop, and marketing categories in account settings on web and mobile. Marketing is opt-in and includes a signed unsubscribe link. Messages enqueue push immediately and one grouped email after about 30 minutes if unread.
+
+The current scheduler additionally sends unanswered-booking reminders at 20 hours and marks unanswered requests lapsed at 24 hours, sends stay/check-out and balance reminders, checks pending payments, and handles subscription expiry/grace reminders. `SUBSCRIPTION_GRACE_DAYS` defaults to 3. Verify that timezone and cancellation/payment policies are appropriate before production rollout.
+
+Some requested event flows depend on capabilities the existing app does not have yet: host-initiated booking cancellation/refunds and deposit deadlines, saved-listing price/availability-change detection, and automated notification of every listing hidden by a plan downgrade. A first successful login from a different IP is used as a new-network security signal (not a device fingerprint). These are not represented as fully implemented.
 
 ## Development and checks
 

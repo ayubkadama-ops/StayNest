@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { applySchemaMigrations, SCHEMA_MIGRATIONS } from '../server/schema-migrations.js';
 
 function createMigrationPool({ failOn } = {}) {
@@ -37,6 +38,8 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-approximate-location-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('property-verification-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('agent-ecosystem-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('listing-likes-repair-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('role-catalog-repair-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('professional-approval-google-handoff-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('agent-profile-columns-repair-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-category-details-migration.sql'));
@@ -51,6 +54,15 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-audiences-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-lifecycle-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-entitlements-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('owner-organizations-repair-migration.sql'));
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('owner-organizations-migration.sql')
+      < SCHEMA_MIGRATIONS.indexOf('owner-organizations-repair-migration.sql')
+  );
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('owner-organizations-repair-migration.sql')
+      < SCHEMA_MIGRATIONS.indexOf('organization-membership-migration.sql')
+  );
   assert.ok(
     SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
       > SCHEMA_MIGRATIONS.indexOf('agent-profile-columns-repair-migration.sql')
@@ -59,6 +71,63 @@ test('property marketplace migrations are part of the startup sequence', () => {
     SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
       > SCHEMA_MIGRATIONS.indexOf('sub-agent-migration.sql')
   );
+});
+
+test('owner organization repair restores missing business fields after a recorded migration', async () => {
+  const migration = await readFile(
+    new URL('../database/owner-organizations-repair-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const statements = [];
+  const existingColumns = new Set(['direct_publish_enabled']);
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+    async query(sql, values = []) {
+      if (sql.startsWith('SELECT checksum FROM schema_migrations')) return [[], []];
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+        return [existingColumns.has(values[1]) ? [{ COLUMN_NAME: values[1] }] : [], []];
+      }
+      if (/^ALTER TABLE businesses\s+ADD COLUMN direct_publish_enabled/i.test(sql)) {
+        const error = new Error('Duplicate column');
+        error.code = 'ER_DUP_FIELDNAME';
+        throw error;
+      }
+      statements.push(sql);
+      const addedColumn = sql.match(/^ALTER TABLE businesses\s+ADD COLUMN (\w+)/i)?.[1];
+      if (addedColumn) existingColumns.add(addedColumn);
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+
+  await applySchemaMigrations(
+    pool,
+    'database',
+    ['owner-organizations-repair-migration.sql'],
+    async () => migration,
+  );
+
+  assert.ok(existingColumns.has('direct_publish_enabled'));
+  assert.ok(existingColumns.has('public_profile_enabled'));
+  assert.ok(existingColumns.has('public_description'));
+  assert.ok(statements.some((statement) => /^ALTER TABLE businesses\s+ADD COLUMN public_profile_enabled/i.test(statement)));
+  assert.ok(statements.some((statement) => /^ALTER TABLE businesses\s+ADD COLUMN public_description/i.test(statement)));
+  assert.ok(statements.every((statement) => !/\bDROP\s+(TABLE|COLUMN)\b/i.test(statement)));
+});
+
+test('role catalog and listing-like repairs are additive and registered', async () => {
+  const pool = createMigrationPool();
+
+  await applySchemaMigrations(pool, 'database', [
+    'listing-likes-repair-migration.sql',
+    'role-catalog-repair-migration.sql',
+  ]);
+
+  assert.ok(pool.statements.some((statement) => statement.includes('CREATE TABLE IF NOT EXISTS listing_likes')));
+  assert.ok(pool.statements.some((statement) => statement.includes("('property_owner')")));
+  assert.ok(pool.statements.every((statement) => !/\bDROP\s+(TABLE|COLUMN)\b/i.test(statement)));
 });
 
 test('professional approval migration adds account review state and expiring Google handoffs', async () => {

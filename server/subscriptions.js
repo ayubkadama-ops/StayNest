@@ -577,16 +577,26 @@ export async function getActiveSubscription(pool, userId, audience) {
   const activeParameters = v2FreePlanKey
     ? [userId, audience, v2FreePlanKey]
     : [userId, audience];
+  const configuredGraceDays = Number.parseInt(process.env.SUBSCRIPTION_GRACE_DAYS || '3', 10);
+  const graceDays = Number.isInteger(configuredGraceDays) ? Math.min(30, Math.max(1, configuredGraceDays)) : 3;
   await pool.execute(
     `UPDATE professional_subscriptions
-     SET status='expired', subscription_status='expired', grace_ends_at=NULL
+     SET status='active', subscription_status='grace',
+       grace_ends_at=DATE_ADD(expires_at, INTERVAL ? DAY)
      WHERE user_id=? AND audience=?
        ${legacyFreeExclusion}
-       AND (
-         (subscription_status='grace' AND grace_ends_at IS NOT NULL AND grace_ends_at<=UTC_TIMESTAMP())
-         OR (COALESCE(subscription_status,status)='active'
-           AND expires_at IS NOT NULL AND expires_at<=UTC_TIMESTAMP())
-       )`,
+       AND amount>0
+       AND COALESCE(subscription_status,status)='active'
+       AND expires_at IS NOT NULL AND expires_at<=UTC_TIMESTAMP()`,
+    [graceDays, ...activeParameters]
+  );
+  await pool.execute(
+    `UPDATE professional_subscriptions
+     SET status='expired', subscription_status='expired'
+     WHERE user_id=? AND audience=?
+       ${legacyFreeExclusion}
+       AND subscription_status='grace'
+       AND grace_ends_at IS NOT NULL AND grace_ends_at<=UTC_TIMESTAMP()`,
     activeParameters
   );
 

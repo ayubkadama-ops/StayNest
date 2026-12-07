@@ -1735,8 +1735,30 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.authenticate_admin()
         response = self.client.post('/admin/action/user-role/', {'id': '8', 'role': 'agent', 'operation': 'assign', 'section': 'access'})
         self.assertRedirects(response, '/admin/?section=access', fetch_redirect_response=False)
+        execute.assert_any_call('INSERT IGNORE INTO roles (name) VALUES (%s)', ['agent'])
         execute.assert_any_call('INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)', [8, 3])
         execute.assert_any_call('INSERT IGNORE INTO agent_profiles (user_id) VALUES (%s)', [8])
+        audit.assert_called_once()
+
+    @patch('console.views.audit')
+    @patch('console.views.execute')
+    @patch('console.views.rows', side_effect=[[{'id': 2}], []])
+    @patch('console.views.transaction.atomic', return_value=nullcontext())
+    def test_admin_repairs_missing_owner_role_catalog_entry(self, atomic, rows, execute, audit):
+        self.authenticate_admin()
+        response = self.client.post('/admin/action/user-role/', {
+            'id': '8',
+            'role': 'property_owner',
+            'operation': 'assign',
+            'section': 'access',
+        })
+        self.assertRedirects(response, '/admin/?section=access', fetch_redirect_response=False)
+        execute.assert_any_call('INSERT IGNORE INTO roles (name) VALUES (%s)', ['property_owner'])
+        execute.assert_any_call('INSERT IGNORE INTO roles (name) VALUES (%s)', ['tenant'])
+        execute.assert_any_call(
+            "INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) SELECT %s,id,NULL FROM roles WHERE name IN ('tenant','property_owner')",
+            [8],
+        )
         audit.assert_called_once()
 
     @patch('console.views.load_founder_profile', return_value=None)

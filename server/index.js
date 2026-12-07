@@ -18,8 +18,8 @@ import { MAX_IMAGE_UPLOAD_BYTES, readPrivateDocument, storeAgentProfileImage, st
 import { calculateBooking, calculateRentalBooking, calculateStayBooking, validateBookingGuestCount, hasAgentPermission, hasRole, isActiveSubAgent, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, loginLockoutForFailureCount, withPublicListingCoordinates, ipMatchesNetwork, isValidIpNetwork, OWNER_BUSINESS_DOCUMENT_TYPES, canEnableOwnerDirectPublishing, canOwnerPublishDirectly, isPropertyVerificationPublishable } from './rules.js';
 import { boundedPage, isValidDate, nonEmptyString, positiveId, registrationDetails } from './validation.js';
 import { geocodeAddress } from './geocoding.js';
-import { notifyUser } from './notifications.js';
-import { sendBrandedEmail } from './email.js';
+import { notifyUser, queueEmail, verifyUnsubscribeToken, startNotificationWorker } from './notifications.js';
+import { startNotificationScheduler } from './notification-scheduler.js';
 import { getGa4Analytics } from './google-analytics.js';
 import { OAuth2Client } from 'google-auth-library';
 import { googleMobileRedirectUri, isValidGoogleMobileRedirectUri, verifyGoogleIdToken } from './google-oauth.js';
@@ -352,18 +352,25 @@ const normalizeProfileBio = value => String(value || '').replace(/\r\n?/g, '\n')
 const hashResetToken = token => crypto.createHash('sha256').update(token).digest();
 const publicAppUrl = () => String(process.env.PUBLIC_APP_URL || process.env.APP_ORIGIN || 'https://staynest-np7j.onrender.com').replace(/\/$/, '');
 async function sendEmailVerification(userId, email, requestedIp) {
-  if (!email || (!process.env.RESEND_API_KEY && !(process.env.EMAIL_API_URL && process.env.EMAIL_API_KEY))) return false;
+  if (!email) return false;
   const token = crypto.randomBytes(32).toString('base64url');
   await pool.execute('UPDATE email_verification_tokens SET used_at=COALESCE(used_at, UTC_TIMESTAMP()) WHERE user_id=? AND used_at IS NULL', [userId]);
   await pool.execute(
     'INSERT INTO email_verification_tokens (user_id, token_hash, expires_at, requested_ip) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? HOUR), ?)',
     [userId, hashResetToken(token), EMAIL_VERIFICATION_TTL_HOURS, requestedIp]
   );
+  await pool.execute(
+    `UPDATE notification_delivery_jobs SET status='skipped',last_error='Superseded by a newer verification link'
+     WHERE user_id=? AND type='account_email_verification' AND channel='email' AND status='queued'`,
+    [userId]
+  );
   const actionUrl = `${publicAppUrl()}/index.html?verifyEmail=${encodeURIComponent(token)}`;
-  return sendBrandedEmail({
+  return queueEmail({
+    userId,
     to: email,
+    type: 'account_email_verification',
     subject: 'Verify your Makazi Go email',
-    text: `Confirm your email address to finish setting up your Makazi Go account. This link expires in ${EMAIL_VERIFICATION_TTL_HOURS} hours.`,
+    text: `Welcome to Makazi Go. Confirm your email address to finish setting up your account. This verification link expires in ${EMAIL_VERIFICATION_TTL_HOURS} hours.`,
     actionUrl,
     actionLabel: 'Verify email address'
   });
@@ -446,7 +453,9 @@ async function reconcileSelcomPayment(orderId) {
           bookingId: Number(lockedPayment.bookingId),
           type: 'payment_completed',
           title: 'Payment complete',
-          body: 'Your booking payment was completed.',
+          body: `Your booking payment of ${lockedPayment.currency} ${Number(lockedPayment.amount).toLocaleString()} was completed. Order reference: ${orderId}.`,
+          amount: Number(lockedPayment.amount),
+          currency: lockedPayment.currency,
           status: 'succeeded'
         };
       } else if (lockedPayment.purpose === 'subscription' && lockedPayment.subscriptionId) {
@@ -470,9 +479,12 @@ async function reconcileSelcomPayment(orderId) {
         );
         notification = {
           userId: lockedPayment.subscriptionUserId,
+          subscriptionId: Number(lockedPayment.subscriptionId),
           type: 'subscription_activated',
           title: 'Subscription activated',
-          body: 'Your Makazi Go subscription is now active.',
+          body: `Your ${lockedPayment.billingInterval} subscription payment of ${lockedPayment.currency} ${Number(lockedPayment.amount).toLocaleString()} was received. Your plan is now active.`,
+          amount: Number(lockedPayment.amount),
+          currency: lockedPayment.currency,
           status: 'succeeded'
         };
       }
@@ -491,7 +503,9 @@ async function reconcileSelcomPayment(orderId) {
           bookingId: Number(lockedPayment.bookingId),
           type: 'payment_failed',
           title: 'Payment not completed',
-          body: 'Your booking remains approved. You can try another payment method.',
+          body: `Your booking payment of ${lockedPayment.currency} ${Number(lockedPayment.amount).toLocaleString()} was not completed. Your booking remains approved; open it to retry.`,
+          amount: Number(lockedPayment.amount),
+          currency: lockedPayment.currency,
           status: 'failed'
         };
       } else if (lockedPayment.purpose === 'subscription' && lockedPayment.subscriptionId) {
@@ -501,6 +515,16 @@ async function reconcileSelcomPayment(orderId) {
            WHERE id=? AND status="pending_payment"`,
           [lockedPayment.subscriptionId]
         );
+        notification = {
+          userId: lockedPayment.subscriptionUserId,
+          subscriptionId: Number(lockedPayment.subscriptionId),
+          type: 'payment_failed',
+          title: 'Subscription payment not completed',
+          body: `Your ${lockedPayment.billingInterval} subscription payment of ${lockedPayment.currency} ${Number(lockedPayment.amount).toLocaleString()} was not completed. Review your plan and try again.`,
+          amount: Number(lockedPayment.amount),
+          currency: lockedPayment.currency,
+          status: 'failed'
+        };
       }
     }
     await connection.commit();
@@ -518,8 +542,11 @@ async function reconcileSelcomPayment(orderId) {
       body: notification.body,
       data: {
         ...(notification.bookingId ? { bookingId: notification.bookingId } : {}),
+        ...(notification.subscriptionId ? { subscriptionId: Number(notification.subscriptionId) } : {}),
         orderId,
-        status: notification.status
+        status: notification.status,
+        amount: notification.amount,
+        currency: notification.currency
       }
     }).catch(error => console.error('Selcom payment notification failed:', error.message));
   }
@@ -549,7 +576,16 @@ app.post('/api/payments/selcom/webhook', express.raw({ type: 'application/json',
     }
     await reconcileSelcomPayment(payload.order_id);
     res.status(204).end();
-  } catch (error) { next(error); }
+  } catch (error) {
+    void notifyAdministrators({
+      type: 'payment_webhook_failed',
+      title: 'URGENT: Selcom payment webhook processing failed',
+      body: `Selcom webhook processing failed. Review server logs and provider reconciliation. Error: ${String(error.message || 'unknown error').slice(0, 300)}`,
+      data: { provider: 'selcom' },
+      channels: ['email', 'in_app']
+    }).catch(notificationError => console.error('Payment webhook failure alert could not be queued:', notificationError.message));
+    next(error);
+  }
 });
 app.post(
   '/api/payments/webhook',
@@ -557,10 +593,12 @@ app.post(
   createPaymentWebhookHandler({
     pool,
     notifyUser,
+    notifyAdmins: notifyAdministrators,
     secret: () => process.env.PAYMENT_WEBHOOK_SECRET,
   }),
 );
 app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: false, limit: '1kb' }));
 app.use(session({
   name: 'staynest.sid',
   secret: process.env.SESSION_SECRET,
@@ -628,7 +666,7 @@ app.get('/api/ready', async (_req, res) => {
 });
 
 const requireCsrf = (req, res, next) => {
-  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.originalUrl === '/api/auth/login' || req.originalUrl === '/api/auth/register' || req.originalUrl === '/api/auth/logout' || req.originalUrl === '/api/auth/password-reset/request' || req.originalUrl === '/api/admin/gate') return next();
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.originalUrl === '/api/auth/login' || req.originalUrl === '/api/auth/register' || req.originalUrl === '/api/auth/logout' || req.originalUrl === '/api/auth/password-reset/request' || req.originalUrl === '/api/admin/gate' || req.path === '/api/email/unsubscribe') return next();
   if (req.method === 'POST' && /^\/listings\/\d+\/view$/.test(req.path)) return next();
   const supplied = req.get('x-csrf-token') || '';
   if (!req.session.csrfToken || supplied.length !== req.session.csrfToken.length || !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(req.session.csrfToken))) return res.status(403).json({ error: 'Invalid CSRF token' });
@@ -844,6 +882,15 @@ app.post('/api/auth/google/complete', requireCsrf, identityDocumentUpload, async
     }
     if (identity?.value) await saveIdentityVerification(connection, result.insertId, identity.value);
     await connection.commit();
+    void queueEmail({
+      userId: result.insertId,
+      to: pending.email,
+      type: 'welcome',
+      subject: 'Welcome to Makazi Go',
+      text: 'Your Google email is verified and your Makazi Go account is ready. Explore homes, manage listings, and contact professionals from your account.',
+      actionUrl: `${publicAppUrl()}/index.html`,
+      actionLabel: 'Open Makazi Go'
+    }).catch(error => console.error('Google signup welcome email could not be queued:', error.message));
     delete req.session.googlePending;
     if (['agent', 'property_owner'].includes(role)) {
       const label = role === 'agent' ? 'agent' : 'property owner';
@@ -1051,6 +1098,15 @@ app.post('/api/auth/google/mobile/register', signupLimiter, requireCsrf, identit
       [created.insertId, tokenHash]
     );
     await connection.commit();
+    void queueEmail({
+      userId: created.insertId,
+      to: handoff.email,
+      type: 'welcome',
+      subject: 'Welcome to Makazi Go',
+      text: 'Your Google email is verified and your Makazi Go account is ready. Explore homes, manage listings, and contact professionals from your account.',
+      actionUrl: `${publicAppUrl()}/index.html`,
+      actionLabel: 'Open Makazi Go'
+    }).catch(error => console.error('Google signup welcome email could not be queued:', error.message));
     if (['agent', 'property_owner'].includes(role)) {
       const label = role === 'agent' ? 'agent' : 'property owner';
       void notifyAdministrators({
@@ -1528,7 +1584,8 @@ async function notifyAdministrators(notification) {
      JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
      WHERE u.status="active" AND r.name="administrator"`
   );
-  await Promise.all(admins.map(admin => notifyUser(admin.id, notification)));
+  const channels = notification.channels || ['email', 'in_app'];
+  await Promise.all(admins.map(admin => notifyUser(admin.id, { ...notification, channels })));
 }
 
 async function saveIdentityVerification(database, userId, submission) {
@@ -1580,8 +1637,8 @@ app.post('/api/auth/register', signupLimiter, identityDocumentUpload, async (req
     await connection.beginTransaction();
     const [result] = await connection.execute(
       `INSERT INTO users (email,phone,password_hash,status,email_verified_at)
-       VALUES (?,?,?,?,UTC_TIMESTAMP())`,
-      [email, details.phone || null, await bcrypt.hash(password, 12), 'active']
+       VALUES (?,?,?,'active',NULL)`,
+      [email, details.phone || null, await bcrypt.hash(password, 12)]
     );
     await connection.execute('INSERT INTO user_profiles (user_id, first_name, last_name, avatar_url, city, bio) VALUES (?, ?, ?, ?, ?, ?)', [result.insertId, firstName, lastName, DEFAULT_PROFILE_AVATAR, details.city || null, details.bio || null]);
     if (role === 'property_owner') {
@@ -1597,6 +1654,8 @@ app.post('/api/auth/register', signupLimiter, identityDocumentUpload, async (req
     }
     if (identity?.value) await saveIdentityVerification(connection, result.insertId, identity.value);
     await connection.commit();
+    void sendEmailVerification(result.insertId, email, req.ip)
+      .catch(error => console.error('Signup verification email could not be queued:', error.message));
     if (['agent', 'property_owner'].includes(role)) {
       const label = role === 'agent' ? 'agent' : 'property owner';
       void notifyAdministrators({
@@ -1611,11 +1670,11 @@ app.post('/api/auth/register', signupLimiter, identityDocumentUpload, async (req
         roles: [role],
         pendingApproval: true,
         requiresLogin: true,
-        message: `Your ${label} account is ready to sign in. Professional features remain restricted until an administrator approves your profile.`,
+        message: `Your ${label} account is ready. Check your email to verify your address. Professional features remain restricted until an administrator approves your profile.`,
         approvalContact
       });
     }
-    res.status(201).json({ ok: true, role, roles: [role], requiresLogin: true, email });
+    res.status(201).json({ ok: true, role, roles: [role], requiresLogin: true, email, emailVerificationSent: true });
   } catch (error) {
     await connection.rollback();
     if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'An account with that email or phone already exists. Try signing in instead.' });
@@ -1693,7 +1752,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
     const roles = user.roles ? user.roles.split(',').filter(isSupportedRole) : [];
-    await pool.execute(
+    const [loginAttempt] = await pool.execute(
       'INSERT INTO login_attempts (user_id, identifier_hash, ip_address, successful) VALUES (?, ?, INET6_ATON(?), TRUE)',
       [user.id, identifierHash, req.ip]
     );
@@ -1712,6 +1771,36 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
       if (!req.body.mfaCode) return res.json({ mfaRequired: true });
       if (!user.mfa_secret_encrypted || !(await verify({ token: req.body.mfaCode, secret: decryptSecret(user.mfa_secret_encrypted) })).valid) return res.status(401).json({ error: 'Invalid MFA code' });
     }
+    const [[priorLogin]] = await pool.query(
+      `SELECT INET6_NTOA(ip_address) ipAddress FROM login_attempts
+       WHERE user_id=? AND successful=TRUE AND id<>? ORDER BY id DESC LIMIT 1`,
+      [user.id, loginAttempt.insertId]
+    );
+    const [[recentFailures]] = await pool.query(
+      `SELECT COUNT(*) failedCount FROM login_attempts
+       WHERE user_id=? AND successful=FALSE AND attempted_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)`,
+      [user.id]
+    );
+    const normalizeIp = value => String(value || '').replace(/^::ffff:/i, '').toLowerCase();
+    const newNetwork = priorLogin?.ipAddress && normalizeIp(priorLogin.ipAddress) !== normalizeIp(req.ip);
+    if (Number(recentFailures?.failedCount || 0) >= 3) {
+      void notifyUser(user.id, {
+        type: 'security_suspicious_login',
+        title: 'Security alert: unusual sign-in activity',
+        body: `A successful sign-in followed several failed attempts at ${new Date().toISOString()}. If this was not you, change your password immediately.`,
+        data: { event: 'suspicious_login' },
+        channels: ['email', 'push']
+      }).catch(error => console.error('Suspicious-login alert could not be queued:', error.message));
+    } else if (newNetwork) {
+      void notifyUser(user.id, {
+        type: 'security_new_device',
+        title: 'New sign-in to your Makazi Go account',
+        body: `We noticed a successful sign-in from a new network at ${new Date().toISOString()}. If this was not you, change your password immediately.`,
+        data: { event: 'new_network_sign_in' },
+        channels: ['email', 'push']
+      }).catch(error => console.error('New-network alert could not be queued:', error.message));
+    }
+    await pool.execute('UPDATE users SET last_login_at=UTC_TIMESTAMP() WHERE id=?', [user.id]);
     await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
     req.session.cookie.maxAge = req.body.rememberMe ? 1000 * 60 * 60 * 24 * 30 : 1000 * 60 * 60 * 8;
     const [[subaccount]] = await pool.query(
@@ -1779,24 +1868,43 @@ app.post('/api/auth/email-verification/resend', async (req, res, next) => {
 });
 
 app.post('/api/auth/password-reset/request', recoveryLimiter, async (req, res, next) => {
-  const genericResponse = { ok: true, message: 'Request received. An admin will contact you to verify and help.' };
+  const genericResponse = { ok: true, message: 'If an account matches that email address, a password reset link has been sent.' };
   try {
     const identifier = String(req.body.identifier || req.body.email || req.body.phone || '').trim().toLowerCase();
     const note = String(req.body.note || '').trim().slice(0, 1000) || null;
     const [[user]] = await pool.query(
-      'SELECT id FROM users WHERE (email=? OR phone=? OR username=?) AND status IN ("active","pending") LIMIT 1',
+      'SELECT id,email FROM users WHERE (email=? OR phone=? OR username=?) AND status IN ("active","pending") LIMIT 1',
       [identifier, identifier, identifier]
     );
     await pool.execute(
       'INSERT INTO password_reset_requests (user_id, status, note, requested_ip) VALUES (?, "pending", ?, INET6_ATON(?))',
       [user?.id || null, note, req.ip]
     );
-    if (user) await notifyAdministrators({
-      type: 'password_recovery_request',
-      title: 'Password recovery request',
-      body: 'A user submitted an out-of-band password recovery request.',
-      data: { userId: user.id }
-    }).catch(error => console.error('Password recovery notification failed:', error.message));
+    if (user?.email) {
+      const token = crypto.randomBytes(32).toString('base64url');
+      await pool.execute(
+        'UPDATE password_reset_tokens SET used_at=COALESCE(used_at,UTC_TIMESTAMP()) WHERE user_id=? AND used_at IS NULL',
+        [user.id]
+      );
+      await pool.execute(
+        'INSERT INTO password_reset_tokens (user_id,token_hash,expires_at,requested_ip) VALUES (?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL ? MINUTE),?)',
+        [user.id, hashResetToken(token), PASSWORD_RESET_TTL_MINUTES, req.ip]
+      );
+      await pool.execute(
+        `UPDATE notification_delivery_jobs SET status='skipped',last_error='Superseded by a newer password reset link'
+         WHERE user_id=? AND type='password_reset_requested' AND channel='email' AND status='queued'`,
+        [user.id]
+      );
+      void queueEmail({
+        userId: user.id,
+        to: user.email,
+        type: 'password_reset_requested',
+        subject: 'Reset your Makazi Go password',
+        text: `We received a request to reset your Makazi Go password. This secure link expires in ${PASSWORD_RESET_TTL_MINUTES} minutes. If you did not request it, you can ignore this email.`,
+        actionUrl: `${publicAppUrl()}/index.html?reset=${encodeURIComponent(token)}`,
+        actionLabel: 'Reset password'
+      }).catch(error => console.error('Password reset email could not be queued:', error.message));
+    }
     return res.json(genericResponse);
   } catch (error) { next(error); }
 });
@@ -1826,15 +1934,13 @@ app.post('/api/auth/password-reset/complete', async (req, res, next) => {
     await connection.commit();
     await sessionStore.destroyUserSessions(reset.user_id);
     req.session.destroy(() => {});
-    try {
-      await sendBrandedEmail({
-        to: reset.email,
-        subject: 'Your Makazi Go password was changed',
-        text: 'Your account password was changed successfully. If you did not make this change, contact Makazi Go support immediately.'
-      });
-    } catch (emailError) {
-      console.error('Password changed notification email failed:', emailError.message);
-    }
+    void queueEmail({
+      userId: reset.user_id,
+      to: reset.email,
+      type: 'password_changed',
+      subject: 'Your Makazi Go password was changed',
+      text: 'Your account password was changed successfully. If you did not make this change, contact Makazi Go support immediately.'
+    }).catch(emailError => console.error('Password change email could not be queued:', emailError.message));
     res.json({ ok: true, message: 'Your password has been updated. Sign in with your new password.' });
   } catch (error) {
     await connection.rollback();
@@ -1964,9 +2070,14 @@ app.patch('/api/tenant/profile', requireAuth, requireRole('tenant'), async (req,
 app.get('/api/agents/:id/profile', async (req, res, next) => {
   try {
     const [[profile]] = await pool.query(
-      `SELECT u.id, u.email, p.first_name firstName, p.last_name lastName, p.avatar_url avatarUrl,
-        ap.phone, ap.bio, ap.agency_name agencyName, ap.profile_image_url profileImageUrl, ap.followers_count followers, ap.following_count following,
-        (u.last_login_at >= UTC_TIMESTAMP() - INTERVAL 15 MINUTE) online, ap.following_count following,
+      `SELECT u.id, u.email, p.first_name firstName, p.last_name lastName, p.avatar_url avatarUrl, p.city,
+        EXISTS(SELECT 1 FROM user_roles ownerRole JOIN roles ownerRoleName ON ownerRoleName.id=ownerRole.role_id
+          WHERE ownerRole.user_id=u.id AND ownerRoleName.name='property_owner') isOwner,
+        COALESCE(NULLIF(ap.phone,''),NULLIF(u.phone,'')) phone,
+        ap.bio, ap.agency_name agencyName, COALESCE(NULLIF(ap.profile_image_url,''),NULLIF(p.avatar_url,'')) profileImageUrl,
+        ap.specializations, ap.service_areas serviceAreas,
+        COALESCE(ap.followers_count,0) followers, COALESCE(ap.following_count,0) following,
+        (u.last_login_at >= UTC_TIMESTAMP() - INTERVAL 15 MINUTE) online,
         ab.badge_label badgeLabel, ab.expires_at badgeExpiresAt,
         (SELECT AVG(r.rating) FROM agent_reviews r WHERE r.agent_user_id=u.id AND r.status="published") agentRating,
         (SELECT COUNT(*) FROM agent_reviews r WHERE r.agent_user_id=u.id AND r.status="published") agentReviewCount,
@@ -1994,11 +2105,11 @@ app.get('/api/agents/:id/profile', async (req, res, next) => {
           (LOG10(1 + (SELECT COUNT(*) FROM listing_views lv WHERE lv.listing_id=l.id)) * 0.75) +
           GREATEST(0, 2 - TIMESTAMPDIFF(DAY, COALESCE(l.published_at, l.created_at), UTC_TIMESTAMP()) / 30), 3) rankScore
        FROM listings l
-       WHERE l.agent_user_id=?
+       WHERE (l.agent_user_id=? OR l.owner_user_id=?)
          AND (l.status="published" OR (l.status="pending_review" AND ?=?))
          AND (l.status<>"published" OR ${listingPlanVisibilitySql('l')})
        ORDER BY isFeatured DESC, rankScore DESC, l.created_at DESC`,
-      [req.session.user?.id || 0, req.params.id, req.session.user?.id || 0, req.params.id]
+      [req.session.user?.id || 0, req.params.id, req.params.id, req.session.user?.id || 0, req.params.id]
     );
     let following = false;
     if (req.session.user) {
@@ -2045,7 +2156,9 @@ app.get('/api/agents', async (req, res, next) => {
   try {
     const { page, limit, offset } = boundedPage(req.query, { defaultLimit: 30, maxLimit: 100 });
     const [agents] = await pool.query(
-      `SELECT u.id, COALESCE(p.first_name, 'Makazi Go') firstName, COALESCE(p.last_name, 'Agent') lastName, p.city, ap.profile_image_url profileImageUrl, ap.bio,
+      `SELECT u.id, COALESCE(p.first_name, 'Makazi Go') firstName, COALESCE(p.last_name, 'Agent') lastName, p.city,
+        COALESCE(NULLIF(ap.profile_image_url,''),NULLIF(p.avatar_url,'')) profileImageUrl,
+        ap.bio, ap.agency_name agencyName,
         (u.last_login_at >= UTC_TIMESTAMP() - INTERVAL 15 MINUTE) online,
         MAX(ab.badge_label) badgeLabel,
         ap.followers_count followers,
@@ -2067,7 +2180,7 @@ app.get('/api/agents', async (req, res, next) => {
          FROM agent_reviews WHERE status='published' GROUP BY agent_user_id
        ) ar ON ar.agent_user_id=u.id
        WHERE u.status="active" AND r.name="agent"
-       GROUP BY u.id, p.first_name, p.last_name, p.city, u.last_login_at, ap.profile_image_url, ap.bio, ap.followers_count, ar.average_rating, ar.review_count
+       GROUP BY u.id, p.first_name, p.last_name, p.city, p.avatar_url, u.last_login_at, ap.profile_image_url, ap.bio, ap.agency_name, ap.followers_count, ar.average_rating, ar.review_count
        ORDER BY rankScore DESC, p.first_name ASC, p.last_name ASC, u.id ASC LIMIT ${limit} OFFSET ${offset}`
     );
     res.json({ agents, page, limit, algorithm: 'followers+listings+ratings+engagement' });
@@ -2341,7 +2454,8 @@ app.get('/api/search', async (req, res, next) => {
     if (type === 'agent') {
       const [agents] = await pool.execute(
         `SELECT u.id, p.first_name firstName, p.last_name lastName, p.city,
-          ap.profile_image_url profileImageUrl, ap.bio, ap.agency_name agencyName,
+          COALESCE(NULLIF(ap.profile_image_url,''),NULLIF(p.avatar_url,'')) profileImageUrl,
+          ap.bio, ap.agency_name agencyName,
           ap.followers_count followers, MAX(ab.badge_label) badgeLabel, MAX(sa.label) subagentLabel
          FROM users u
          JOIN user_profiles p ON p.user_id=u.id
@@ -2352,7 +2466,7 @@ app.get('/api/search', async (req, res, next) => {
          LEFT JOIN agent_subaccounts sa ON sa.subagent_user_id=u.id AND sa.status="active"
          WHERE u.status="active" AND r.name="agent"
            AND (CONCAT(p.first_name, " ", p.last_name) LIKE ? OR ap.agency_name LIKE ? OR ap.bio LIKE ? OR sa.label LIKE ?)
-         GROUP BY u.id, p.first_name, p.last_name, p.city, ap.profile_image_url, ap.bio, ap.agency_name, ap.followers_count
+         GROUP BY u.id, p.first_name, p.last_name, p.city, p.avatar_url, ap.profile_image_url, ap.bio, ap.agency_name, ap.followers_count
          ORDER BY p.first_name, p.last_name LIMIT 30`,
         [like, like, like, like]
       );
@@ -4520,6 +4634,22 @@ app.post('/api/bookings/:id/cancel', requireAuth, async (req, res, next) => {
     }
     await pool.execute('DELETE FROM booking_date_locks WHERE booking_id=?', [req.params.id]);
     await audit(req, 'booking_cancelled', 'booking', req.params.id);
+    const [[booking]] = await pool.query(
+      `SELECT b.id,b.guest_user_id guestId,b.host_user_id hostId,l.id listingId,l.title
+       FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?`,
+      [req.params.id]
+    );
+    if (booking) {
+      for (const recipientId of new Set([Number(booking.guestId), Number(booking.hostId)])) {
+        void notifyUser(recipientId, {
+          type: 'booking_cancelled',
+          title: 'Booking cancelled',
+          body: `Booking for ${booking.title || 'the selected listing'} was cancelled by the guest. No refund was issued by this cancellation action.`,
+          data: { bookingId: Number(booking.id), listingId: Number(booking.listingId), cancelledBy: 'guest' },
+          dedupeKey: `booking-cancelled:${booking.id}:${recipientId}`
+        }).catch(error => console.error('Booking cancellation notification could not be queued:', error.message));
+      }
+    }
     res.json({ ok: true });
   } catch (error) { next(error); }
 });
@@ -5028,12 +5158,39 @@ app.get('/api/listings/:id/details', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.patch('/api/account/notification-preferences', requireAuth, requireRole('tenant'), async (req, res, next) => {
+app.get('/api/email/unsubscribe', (req, res) => {
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  if (!verifyUnsubscribeToken(token)) return res.status(400).type('text').send('This unsubscribe link is invalid or expired.');
+  res.type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Email preferences · Makazi Go</title><body style="font:16px Arial,sans-serif;max-width:560px;margin:12vh auto;padding:24px;color:#16382d"><h1>Unsubscribe from optional updates</h1><p>Security, account, booking, and payment emails will continue to be sent.</p><form method="post" action="/api/email/unsubscribe"><input type="hidden" name="token" value="${token}"><button style="padding:12px 18px;background:#087f5b;color:#fff;border:0;border-radius:6px" type="submit">Unsubscribe from optional updates</button></form></body></html>`);
+});
+
+app.post('/api/email/unsubscribe', async (req, res, next) => {
   try {
-    const keys = ['saved_searches', 'price_drops', 'booking_updates', 'messages', 'followed_agents', 'marketing'];
-    const values = keys.map(key => req.body[key] === true ? 1 : 0);
+    const token = typeof req.query.token === 'string' ? req.query.token : String(req.body.token || '');
+    const userId = verifyUnsubscribeToken(token);
+    if (!userId) return res.status(400).json({ error: 'This unsubscribe link is invalid or expired.' });
     await pool.execute(
-      `INSERT INTO user_notification_preferences (user_id, ${keys.join(', ')}) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO user_notification_preferences (user_id,marketing) VALUES (?,FALSE)
+       ON DUPLICATE KEY UPDATE marketing=FALSE`,
+      [userId]
+    );
+    if (req.accepts('html')) {
+      return res.type('html').send('<!doctype html><html lang="en"><meta charset="utf-8"><title>Unsubscribed · Makazi Go</title><body style="font:16px Arial,sans-serif;max-width:560px;margin:12vh auto;padding:24px;color:#16382d"><h1>You are unsubscribed</h1><p>Optional Makazi Go marketing emails have been turned off. Security, booking, and payment emails will continue.</p></body></html>');
+    }
+    return res.json({ ok: true });
+  } catch (error) { return next(error); }
+});
+
+app.patch('/api/account/notification-preferences', requireAuth, async (req, res, next) => {
+  try {
+    const keys = ['saved_searches', 'price_drops', 'booking_updates', 'messages', 'followed_agents', 'marketing', 'listing_updates', 'organization_updates', 'subscription_updates'];
+    const body = req.body || {};
+    if (keys.some(key => typeof body[key] !== 'boolean')) {
+      return res.status(400).json({ error: 'Provide a true or false value for every notification preference.' });
+    }
+    const values = keys.map(key => body[key] ? 1 : 0);
+    await pool.execute(
+      `INSERT INTO user_notification_preferences (user_id, ${keys.join(', ')}) VALUES (${['?'].concat(keys.map(() => '?')).join(', ')})
        ON DUPLICATE KEY UPDATE ${keys.map(key => `${key}=VALUES(${key})`).join(', ')}`,
       [req.session.user.id, ...values]
     );
@@ -5041,10 +5198,19 @@ app.patch('/api/account/notification-preferences', requireAuth, requireRole('ten
   } catch (error) { next(error); }
 });
 
-app.get('/api/account/notification-preferences', requireAuth, requireRole('tenant'), async (req, res, next) => {
+app.get('/api/account/notification-preferences', requireAuth, async (req, res, next) => {
   try {
-    const [[preferences]] = await pool.query('SELECT saved_searches, price_drops, booking_updates, messages, followed_agents, marketing FROM user_notification_preferences WHERE user_id=?', [req.session.user.id]);
-    res.json({ preferences: preferences || { saved_searches: 1, price_drops: 1, booking_updates: 1, messages: 1, followed_agents: 1, marketing: 0 } });
+    const [[preferences]] = await pool.query(
+      'SELECT saved_searches,price_drops,booking_updates,messages,followed_agents,marketing,listing_updates,organization_updates,subscription_updates FROM user_notification_preferences WHERE user_id=?',
+      [req.session.user.id]
+    );
+    res.json({
+      preferences: preferences || {
+        saved_searches: 1, price_drops: 1, booking_updates: 1, messages: 1,
+        followed_agents: 1, marketing: 0, listing_updates: 1,
+        organization_updates: 1, subscription_updates: 1
+      }
+    });
   } catch (error) { next(error); }
 });
 
@@ -5061,16 +5227,29 @@ app.post('/api/account/change-password', requireAuth, async (req, res, next) => 
     await pool.execute('UPDATE users SET require_password_change=FALSE WHERE id=?', [req.session.user.id]);
     req.session.user.requirePasswordChange = false;
     await audit(req, 'password_changed', 'user', req.session.user.id);
+    void notifyUser(req.session.user.id, {
+      type: 'password_changed',
+      title: 'Your Makazi Go password was changed',
+      body: 'Your account password was changed. If you did not make this change, contact support immediately.',
+      channels: ['email']
+    }).catch(error => console.error('Password change notification could not be queued:', error.message));
     res.json({ ok: true });
   } catch (error) { next(error); }
 });
 
 app.delete('/api/account', requireAuth, async (req, res, next) => {
   try {
-    const [[user]] = await pool.query('SELECT password_hash passwordHash FROM users WHERE id=?', [req.session.user.id]);
+    const [[user]] = await pool.query('SELECT password_hash passwordHash,email FROM users WHERE id=?', [req.session.user.id]);
     if (!user?.passwordHash || !(await bcrypt.compare(String(req.body.password || ''), user.passwordHash))) return res.status(400).json({ error: 'Password is required to delete your account' });
     await pool.execute('INSERT INTO account_deletion_requests (user_id, reason) VALUES (?, ?) ON DUPLICATE KEY UPDATE reason=VALUES(reason)', [req.session.user.id, String(req.body.reason || '').slice(0, 500) || null]);
     await audit(req, 'account_deletion_requested', 'user', req.session.user.id);
+    void queueEmail({
+      userId: req.session.user.id,
+      to: user.email,
+      type: 'account_deletion_requested',
+      subject: 'We received your Makazi Go account deletion request',
+      text: 'We received your request to delete your account. The request is awaiting review; this message confirms receipt and does not mean the account has already been deleted.'
+    }).catch(error => console.error('Account deletion confirmation could not be queued:', error.message));
     req.session.destroy(() => res.json({ ok: true }));
   } catch (error) { next(error); }
 });
@@ -5827,7 +6006,32 @@ app.post('/api/admin/subscription-users/:userId/actions', requireAuth, requireAd
         before: result.before,
         after: result.after,
       }, connection);
+    let isDowngrade = false;
+    if (action === 'change_plan' && result.before?.id && result.after?.id) {
+      const [[beforePlan]] = await connection.query('SELECT amount FROM professional_subscriptions WHERE id=?', [result.before.id]);
+      const [[afterPlan]] = await connection.query('SELECT amount FROM professional_subscriptions WHERE id=?', [result.after.id]);
+      isDowngrade = Boolean(beforePlan && afterPlan && Number(afterPlan.amount) < Number(beforePlan.amount));
+    }
     await connection.commit();
+    void notifyUser(userId, {
+      type: action === 'cancel' ? 'subscription_cancelled'
+        : action === 'extend' ? 'subscription_extended'
+          : isDowngrade ? 'subscription_downgrade_applied' : 'subscription_activated',
+      title: action === 'cancel' ? 'Your subscription was cancelled'
+        : action === 'extend' ? 'Your subscription was extended'
+          : isDowngrade ? 'Your plan was downgraded' : 'Your plan is active',
+      body: `An administrator applied the requested subscription action. Reason: ${reason}`,
+      data: { subscriptionId: result.subscriptionId, action, plan: result.after },
+      channels: ['email', 'push'],
+      dedupeKey: `admin-subscription:${result.subscriptionId}:${action}:${Date.now()}`
+    }).catch(error => console.error('Admin subscription notification could not be queued:', error.message));
+    void notifyAdministrators({
+      type: 'admin_plan_change',
+      title: 'An administrator changed a subscription',
+      body: `Admin ${req.session.user.id} applied ${action} for user ${userId}.`,
+      data: { adminId: req.session.user.id, userId, subscriptionId: result.subscriptionId, action, reason },
+      channels: ['in_app']
+    }).catch(error => console.error('Admin subscription audit notification could not be queued:', error.message));
     res.json({
       ok: true,
       ...result,
@@ -6008,6 +6212,28 @@ app.post('/api/admin/subscriptions/:id/status', requireAuth, requireAdminAccess(
     }, connection);
     await connection.commit();
     transactionStarted = false;
+    const userEvent = status === 'grace' ? 'subscription_grace_started'
+      : status === 'active' ? 'subscription_activated'
+        : status === 'expired' ? 'subscription_expired' : 'subscription_cancelled';
+    void notifyUser(subscription.userId, {
+      type: userEvent,
+      title: status === 'grace' ? 'Your plan is in its grace period'
+        : status === 'active' ? 'Your Makazi Go plan is active'
+          : status === 'expired' ? 'Your Makazi Go plan has expired' : 'Your subscription was cancelled',
+      body: status === 'grace'
+        ? `Your paid limits remain available until ${graceEndsAt}. Listings above the free-plan limit may be hidden afterward. Reason: ${reason}`
+        : `An administrator changed your subscription status to ${status}. Reason: ${reason}`,
+      data: { subscriptionId: id, graceEndsAt, reason },
+      channels: ['email', 'push'],
+      dedupeKey: `admin-subscription-status:${id}:${status}:${Date.now()}`
+    }).catch(error => console.error('Admin subscription status notification could not be queued:', error.message));
+    void notifyAdministrators({
+      type: 'admin_plan_change',
+      title: 'An administrator changed a subscription',
+      body: `Admin ${req.session.user.id} changed subscription ${id} to ${status}.`,
+      data: { adminId: req.session.user.id, userId: Number(subscription.userId), subscriptionId: id, status, reason },
+      channels: ['in_app']
+    }).catch(error => console.error('Admin subscription audit notification could not be queued:', error.message));
     res.json({ ok: true, id, status });
   } catch (error) {
     if (transactionStarted) await connection.rollback();
@@ -6193,7 +6419,7 @@ app.delete('/api/admin/users/:id', requireAuth, requireAdminAccess('users'), asy
     transactionStarted = true;
     const [[adminRole]] = await connection.query('SELECT id FROM roles WHERE name="administrator"');
     const [[target]] = await connection.query(
-      `SELECT u.id, EXISTS(
+      `SELECT u.id,u.email, EXISTS(
          SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id AND ur.role_id=?
        ) isAdministrator FROM users u WHERE u.id=? FOR UPDATE`,
       [adminRole?.id || 0, userId],
@@ -6213,6 +6439,12 @@ app.delete('/api/admin/users/:id', requireAuth, requireAdminAccess('users'), asy
     await connection.commit();
     transactionStarted = false;
     await sessionStore.destroyUserSessions(userId);
+    void queueEmail({
+      to: target.email,
+      type: 'account_deleted',
+      subject: 'Your Makazi Go account was deleted',
+      text: 'Your Makazi Go account has been permanently deleted by an authorized administrator. If you believe this was a mistake, contact support.'
+    }).catch(error => console.error('Account deletion confirmation could not be queued:', error.message));
     res.json({ ok: true, id: userId });
   } catch (error) {
     if (transactionStarted) await connection.rollback();
@@ -6993,6 +7225,10 @@ app.post('/api/admin/users/:id/role', requireAuth, requireAdminAccess('access'),
       return res.status(403).json({ error: 'Only the founder administrator can assign this role' });
     }
     await connection.beginTransaction();
+    await connection.execute('INSERT IGNORE INTO roles (name) VALUES (?)', [role]);
+    if (role === 'property_owner') {
+      await connection.execute('INSERT IGNORE INTO roles (name) VALUES (?)', ['tenant']);
+    }
     const [roleRows] = await connection.execute('SELECT id FROM roles WHERE name=?', [role]);
     if (!roleRows.length) { await connection.rollback(); return res.status(400).json({ error: 'Role not found' }); }
     const [userRows] = await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [userId]);
@@ -7252,6 +7488,8 @@ app.post('/api/admin/listings/:id/moderation', requireAuth, requireAdminAccess('
   try {
     const status = ['published', 'rejected', 'unpublished'].includes(req.body.status) ? req.body.status : null;
     if (!status) return res.status(400).json({ error: 'Invalid listing moderation status' });
+    const reason = String(req.body.reason || '').trim().slice(0, 500);
+    if (status === 'rejected' && !reason) return res.status(400).json({ error: 'Add a rejection reason' });
     const [[listing]] = await pool.query('SELECT id, title, agent_user_id, owner_user_id FROM listings WHERE id=? AND status != "archived"', [req.params.id]);
     if (!listing) return res.status(404).json({ error: 'Listing not found' });
     if (status === 'published') {
@@ -7278,13 +7516,13 @@ app.post('/api/admin/listings/:id/moderation', requireAuth, requireAdminAccess('
     }
     const [result] = await pool.execute('UPDATE listings SET status=?, published_at=IF(?="published", COALESCE(published_at, UTC_TIMESTAMP()), published_at) WHERE id=? AND status != "archived"', [status, status, req.params.id]);
     if (!result.affectedRows) return res.status(404).json({ error: 'Listing not found' });
-    await audit(req, `listing_${status}`, 'listing', req.params.id, { reason: String(req.body.reason || '') });
+    await audit(req, `listing_${status}`, 'listing', req.params.id, { reason });
     const recipient = listing.agent_user_id || listing.owner_user_id;
     void notifyUser(recipient, {
       type: `listing_${status}`,
       title: status === 'published' ? 'Listing approved' : status === 'rejected' ? 'Listing rejected' : 'Listing unpublished',
-      body: `"${listing.title}" was ${status === 'published' ? 'approved and published' : status}.`,
-      data: { listingId: listing.id, status }
+      body: `"${listing.title}" was ${status === 'published' ? 'approved and published' : status}.${reason ? ` Reason: ${reason}` : ''}`,
+      data: { listingId: listing.id, status, reason }
     }).catch(error => console.error('Listing moderation notification failed:', error.message));
     res.json({ ok: true, status });
   } catch (error) { next(error); }
@@ -7433,6 +7671,22 @@ app.post('/api/admin/verifications/:id/decision', requireAuth, requireAdminAcces
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Verification not found' });
     await audit(req, `verification_${status}`, 'identity_verification', req.params.id);
+    const [[verification]] = await pool.query(
+      'SELECT user_id userId,document_type documentType FROM identity_verifications WHERE id=?',
+      [req.params.id]
+    );
+    if (verification) {
+      void notifyUser(verification.userId, {
+        type: 'verification_status_changed',
+        title: status === 'approved' ? 'Your identity verification was approved' : 'Your identity verification needs attention',
+        body: status === 'approved'
+          ? 'Your identity verification was approved. Eligible Makazi Go features are now available.'
+          : `Your identity verification status is ${status}.${reason ? ` Reason: ${reason}` : ''}`,
+        data: { verificationId: Number(req.params.id), documentType: verification.documentType, status, reason },
+        channels: ['email', 'push'],
+        dedupeKey: `identity-verification:${req.params.id}:${status}`
+      }).catch(error => console.error('Identity verification notification could not be queued:', error.message));
+    }
     res.json({ ok: true });
   } catch (error) { next(error); }
 });
@@ -7606,6 +7860,13 @@ app.post('/api/identity-documents', requireAuth, requireAgentAccess('identity.ma
     if (submission.error) return res.status(400).json({ error: submission.error });
     const verificationId = await saveIdentityVerification(pool, req.session.user.id, submission.value);
     await audit(req, 'identity_document_uploaded', 'identity_verification', verificationId);
+    void notifyAdministrators({
+      type: 'identity_verification_pending',
+      title: 'New identity verification request',
+      body: `User ${req.session.user.id} submitted identity documents for review.`,
+      data: { verificationId, userId: req.session.user.id },
+      channels: ['email', 'in_app']
+    }).catch(error => console.error('Identity verification administrator alert could not be queued:', error.message));
     res.status(201).json({ id: verificationId, status: 'pending' });
   } catch (error) { next(error); }
 });
@@ -8230,6 +8491,21 @@ app.use((error, req, res, _next) => {
   const planLimit = planLimitResponse(error);
   if (planLimit) {
     Object.assign(response, planLimit);
+    if (req.session?.user?.id) {
+      void notifyUser(req.session.user.id, {
+        type: 'plan_limit_reached',
+        title: 'You reached a plan limit',
+        body: `You have reached the ${String(planLimit.limit || 'current plan')} limit. Upgrade your plan to unlock more usage.`,
+        data: {
+          limit: planLimit.limit,
+          currentUsage: planLimit.currentUsage,
+          limitValue: planLimit.limitValue,
+          suggestedUpgradePlan: planLimit.suggestedUpgradePlan
+        },
+        channels: ['in_app'],
+        dedupeKey: `plan-limit:${req.session.user.id}:${planLimit.limit}:${new Date().toISOString().slice(0, 10)}`
+      }).catch(notificationError => console.error('Plan limit notification could not be queued:', notificationError.message));
+    }
   } else if (error.code === 'PLAN_CONFIGURATION_MISSING') {
     response.code = error.code;
   }
@@ -8254,6 +8530,8 @@ assertDatabaseConnection()
       credentialsConfigured: Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS),
       credentialsPath: process.env.GOOGLE_APPLICATION_CREDENTIALS || null
     }));
+    startNotificationWorker();
+    startNotificationScheduler();
     setInterval(async () => {
       try {
         const [rows] = await pool.query('SELECT id, title, body, audience FROM announcements WHERE status="scheduled" AND scheduled_for IS NOT NULL AND scheduled_for<=UTC_TIMESTAMP() LIMIT 20');

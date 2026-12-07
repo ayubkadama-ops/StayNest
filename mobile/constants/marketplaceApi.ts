@@ -157,10 +157,26 @@ export type PublicAgentReview = {
   lastName: string | null;
 };
 
+export type PublicAgentListing = {
+  id: number;
+  title: string;
+  description: string | null;
+  city: string | null;
+  currency: string | null;
+  nightlyPrice: number | null;
+  monthlyPrice: number | null;
+  yearlyPrice: number | null;
+  status: string;
+  isFeatured: boolean;
+  coverUrl: string | null;
+};
+
 export type PublicAgentProfile = {
   id: number;
   firstName: string;
   lastName: string;
+  isOwner: boolean;
+  email: string | null;
   bio: string | null;
   profileImageUrl: string | null;
   agencyName: string | null;
@@ -171,8 +187,11 @@ export type PublicAgentProfile = {
   following: boolean;
   phone: string | null;
   city: string | null;
+  followers: number;
+  followingCount: number;
   specializations: string[];
   serviceAreas: string[];
+  listings: PublicAgentListing[];
 };
 
 export type AgentTeamSettings = {
@@ -569,6 +588,9 @@ export type NotificationPreferences = {
   messages: boolean;
   followed_agents: boolean;
   marketing: boolean;
+  listing_updates: boolean;
+  organization_updates: boolean;
+  subscription_updates: boolean;
 };
 
 export type MessageConversation = {
@@ -1035,7 +1057,8 @@ export type AdminBookingStatus =
   | 'confirmed'
   | 'completed'
   | 'cancelled'
-  | 'declined';
+  | 'declined'
+  | 'lapsed';
 
 export type AdminBooking = {
   id: number;
@@ -2272,6 +2295,9 @@ function parseNotificationPreferences(value: unknown): NotificationPreferences {
     messages: enabled('messages'),
     followed_agents: enabled('followed_agents'),
     marketing: enabled('marketing'),
+    listing_updates: enabled('listing_updates'),
+    organization_updates: enabled('organization_updates'),
+    subscription_updates: enabled('subscription_updates'),
   };
 }
 
@@ -5361,10 +5387,30 @@ export async function getPublicAgentProfile(id: string): Promise<PublicAgentProf
   if (count === null || !Number.isInteger(count) || count < 0) {
     throw new Error('The server returned an invalid agent review count.');
   }
+  const rawListings = Array.isArray(payload.listings)
+    ? payload.listings
+    : Array.isArray(payload.posts) ? payload.posts : [];
+  const parseStringArray = (value: unknown, field: string): string[] => {
+    let entries = value;
+    if (typeof entries === 'string') {
+      try {
+        entries = JSON.parse(entries) as unknown;
+      } catch {
+        throw new Error(`The server returned invalid ${field}.`);
+      }
+    }
+    if (entries === null || entries === undefined) return [];
+    if (!Array.isArray(entries) || entries.some((entry) => typeof entry !== 'string')) {
+      throw new Error(`The server returned invalid ${field}.`);
+    }
+    return entries;
+  };
   return {
     id: requiredId(profile.id),
     firstName: nullableString(profile.firstName, 'agent first name') ?? '',
     lastName: nullableString(profile.lastName, 'agent last name') ?? '',
+    isOwner: nullableBoolean(profile.isOwner, 'owner role') ?? false,
+    email: nullableString(profile.email, 'agent email'),
     bio: nullableString(profile.bio, 'agent biography'),
     profileImageUrl: nullableString(profile.profileImageUrl, 'agent photo'),
     agencyName: nullableString(profile.agencyName, 'agency name'),
@@ -5374,12 +5420,29 @@ export async function getPublicAgentProfile(id: string): Promise<PublicAgentProf
     following: payload.following === true,
     phone: nullableString(profile.phone, 'agent phone'),
     city: nullableString(profile.city, 'agent city'),
-    specializations: Array.isArray(profile.specializations)
-      ? profile.specializations.filter((value): value is string => typeof value === 'string')
-      : [],
-    serviceAreas: Array.isArray(profile.serviceAreas)
-      ? profile.serviceAreas.filter((value): value is string => typeof value === 'string')
-      : [],
+    followers: nullableNumber(profile.followers, 'agent follower count') ?? 0,
+    followingCount: nullableNumber(profile.following, 'agent following count') ?? 0,
+    specializations: parseStringArray(profile.specializations, 'agent specializations'),
+    serviceAreas: parseStringArray(profile.serviceAreas, 'agent service areas'),
+    listings: rawListings.map((value): PublicAgentListing => {
+      if (!isRecord(value)) throw new Error('The server returned an invalid agent listing.');
+      const title = nullableString(value.title, 'agent listing title');
+      const status = nullableString(value.status, 'agent listing status');
+      if (!title || !status) throw new Error('The server returned incomplete agent listing details.');
+      return {
+        id: requiredId(value.id),
+        title,
+        description: nullableString(value.description, 'agent listing description'),
+        city: nullableString(value.city, 'agent listing city'),
+        currency: nullableString(value.currency, 'agent listing currency'),
+        nightlyPrice: nullableNumber(value.nightlyPrice, 'nightly listing price'),
+        monthlyPrice: nullableNumber(value.monthlyPrice, 'monthly listing price'),
+        yearlyPrice: nullableNumber(value.yearlyPrice, 'yearly listing price'),
+        status,
+        isFeatured: nullableBoolean(value.isFeatured, 'listing featured status') ?? false,
+        coverUrl: nullableString(value.coverUrl, 'agent listing photo'),
+      };
+    }),
     reviews: payload.reviews.map((value): PublicAgentReview => {
       if (!isRecord(value)) throw new Error('The server returned an invalid agent review.');
       const reviewRating = nullableNumber(value.rating, 'agent review rating');

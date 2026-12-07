@@ -78,10 +78,7 @@ export default function SubscriptionPlansScreen() {
       setCurrentPlan(null);
       setEntitlements(null);
       setCheckoutAvailable(false);
-      if (user?.roles.includes('tenant')) {
-        const subscriptions = await getTenantSubscriptions();
-        setCurrentPlan(subscriptions.find((subscription) => subscription.status === 'active') ?? null);
-      } else if (user?.roles.some((role) => Object.values(audienceRole).includes(role))) {
+      if (user?.roles.some((role) => Object.values(audienceRole).includes(role))) {
         const roleAudience = Object.entries(audienceRole).find(([, role]) => user.roles.includes(role))?.[0];
         const audience = requestedAudience
           && Object.prototype.hasOwnProperty.call(audienceRole, requestedAudience)
@@ -105,6 +102,9 @@ export default function SubscriptionPlansScreen() {
           setNotice(`${currentEntitlements.plan.name} is now active.`);
         }
         previousPlanKey.current = currentEntitlements?.plan.planKey || null;
+      } else if (user?.roles.includes('tenant')) {
+        const subscriptions = await getTenantSubscriptions();
+        setCurrentPlan(subscriptions.find((subscription) => subscription.status === 'active') ?? null);
       }
     } catch (requestError: unknown) {
       setError(requestError instanceof Error ? requestError.message : 'Subscription plans could not be loaded.');
@@ -224,7 +224,11 @@ export default function SubscriptionPlansScreen() {
             </Text>
             <Pressable
               accessibilityRole="button"
-              onPress={() => openPlanManager(user?.roles.includes('tenant') ? 'tenants' : 'professional')}
+              onPress={() => openPlanManager(
+                user?.roles.some((role) => Object.values(audienceRole).includes(role))
+                  ? Object.entries(audienceRole).find(([, role]) => user.roles.includes(role))?.[0] || 'professional'
+                  : 'tenants',
+              )}
               style={styles.primaryButton}>
               <Text style={styles.primaryText}>Manage or change plan</Text>
             </Pressable>
