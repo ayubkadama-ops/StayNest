@@ -118,6 +118,39 @@ async function applyLegacyStatement(pool, statement) {
       }
       return;
     }
+    if (/unknown column ['`]?business_id['`]? in ['`]?agent_profiles|column does not exist:\s*business_id/i.test(error.message || '')
+      && /ALTER TABLE agent_profiles\s+ADD COLUMN approval_status\b/i.test(statement)) {
+      await addColumnIfMissing(
+        pool,
+        'agent_profiles',
+        'business_id',
+        'ALTER TABLE agent_profiles ADD COLUMN business_id BIGINT UNSIGNED NULL'
+      );
+      await addColumnIfMissing(
+        pool,
+        'agent_profiles',
+        'approval_status',
+        "ALTER TABLE agent_profiles ADD COLUMN approval_status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'approved' AFTER business_id"
+      );
+      return;
+    }
+    if (/unknown column ['`]?business_id['`]? in ['`]?listings|column does not exist:\s*business_id/i.test(error.message || '')
+      && /ALTER TABLE listings\s+ADD COLUMN business_id\b/i.test(statement)
+      && /\bADD INDEX idx_listings_business\b/i.test(statement)
+      && /\bADD CONSTRAINT fk_listing_business\b/i.test(statement)) {
+      await addColumnIfMissing(
+        pool,
+        'listings',
+        'business_id',
+        'ALTER TABLE listings ADD COLUMN business_id BIGINT UNSIGNED NULL AFTER owner_user_id'
+      );
+      await applyLegacyStatement(pool, 'CREATE INDEX idx_listings_business ON listings (business_id, status, deleted_at)');
+      await applyLegacyStatement(
+        pool,
+        'ALTER TABLE listings ADD CONSTRAINT fk_listing_business FOREIGN KEY (business_id) REFERENCES businesses(id) ON DELETE SET NULL'
+      );
+      return;
+    }
     if (/unknown column ['`]?specializations['`]? in ['`]?agent_profiles/i.test(error.message || '')
       && /ALTER TABLE agent_profiles\s+ADD COLUMN specializations\b/i.test(statement)
       && /\bADD COLUMN service_areas\b/i.test(statement)

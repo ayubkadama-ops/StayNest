@@ -159,6 +159,109 @@ test('TiDB owner organization migration retries dependent publicity columns sepa
   assert.ok(statements.some((statement) => /^ALTER TABLE businesses ADD COLUMN public_description/i.test(statement)));
 });
 
+test('TiDB professional approval migration restores missing agent business_id before adding approval status', async () => {
+  const migration = await readFile(
+    new URL('../database/professional-approval-google-handoff-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const statements = [];
+  const existingColumns = new Set();
+  let firstApprovalAttempt = true;
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+    async query(sql, values = []) {
+      if (sql.startsWith('SELECT checksum FROM schema_migrations')) return [[], []];
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+        const columnName = values[1] || sql.match(/COLUMN_NAME='(\w+)'/)?.[1];
+        return [columnName && existingColumns.has(columnName) ? [{ COLUMN_NAME: columnName }] : [], []];
+      }
+      if (firstApprovalAttempt && /^ALTER TABLE agent_profiles\s+ADD COLUMN approval_status/i.test(sql)) {
+        firstApprovalAttempt = false;
+        const error = new Error('column does not exist: business_id');
+        error.code = 'ER_BAD_FIELD_ERROR';
+        throw error;
+      }
+      const addedColumn = sql.match(/^ALTER TABLE agent_profiles\s+ADD COLUMN (\w+)/i)?.[1];
+      if (addedColumn) existingColumns.add(addedColumn);
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+
+  await applySchemaMigrations(
+    pool,
+    'database',
+    ['professional-approval-google-handoff-migration.sql'],
+    async () => migration,
+  );
+
+  assert.ok(existingColumns.has('business_id'));
+  assert.ok(existingColumns.has('approval_status'));
+  assert.ok(statements.some((statement) => /^ALTER TABLE agent_profiles ADD COLUMN business_id/i.test(statement)));
+  assert.ok(statements.some((statement) => /^ALTER TABLE agent_profiles ADD COLUMN approval_status/i.test(statement)));
+});
+
+test('TiDB owner organization migration adds listing business column before its index and foreign key', async () => {
+  const migration = await readFile(
+    new URL('../database/owner-organizations-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const statements = [];
+  const existingColumns = new Set();
+  const existingIndexes = new Set();
+  const existingConstraints = new Set();
+  let firstListingAlter = true;
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+    async query(sql, values = []) {
+      if (sql.startsWith('SELECT checksum FROM schema_migrations')) return [[], []];
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+        return [existingColumns.has(values[1]) ? [{ COLUMN_NAME: values[1] }] : [], []];
+      }
+      if (sql.includes('INFORMATION_SCHEMA.STATISTICS')) {
+        return [existingIndexes.has(values[1]) ? [{ INDEX_NAME: values[1] }] : [], []];
+      }
+      if (sql.includes('INFORMATION_SCHEMA.TABLE_CONSTRAINTS')) {
+        return [existingConstraints.has(values[1]) ? [{ CONSTRAINT_NAME: values[1] }] : [], []];
+      }
+      if (firstListingAlter && /^ALTER TABLE listings\s+ADD COLUMN business_id[\s\S]*ADD INDEX idx_listings_business[\s\S]*ADD CONSTRAINT fk_listing_business/i.test(sql)) {
+        firstListingAlter = false;
+        const error = new Error('column does not exist: business_id');
+        error.code = 'ER_BAD_FIELD_ERROR';
+        throw error;
+      }
+      const addedColumn = sql.match(/^ALTER TABLE listings\s+ADD COLUMN (\w+)/i)?.[1];
+      const createdIndex = sql.match(/^CREATE INDEX (\w+)/i)?.[1];
+      const addedConstraint = sql.match(/^ALTER TABLE listings\s+ADD CONSTRAINT (\w+)/i)?.[1];
+      if (addedColumn) existingColumns.add(addedColumn);
+      if (createdIndex) existingIndexes.add(createdIndex);
+      if (addedConstraint) existingConstraints.add(addedConstraint);
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+
+  await applySchemaMigrations(
+    pool,
+    'database',
+    ['owner-organizations-migration.sql'],
+    async () => migration,
+  );
+
+  assert.ok(existingColumns.has('business_id'));
+  assert.ok(existingIndexes.has('idx_listings_business'));
+  assert.ok(existingConstraints.has('fk_listing_business'));
+  assert.ok(statements.some((statement) => /^ALTER TABLE listings ADD COLUMN business_id/i.test(statement)));
+  assert.ok(statements.some((statement) => /^CREATE INDEX idx_listings_business/i.test(statement)));
+  assert.ok(statements.some((statement) => /^ALTER TABLE listings ADD CONSTRAINT fk_listing_business/i.test(statement)));
+});
+
 test('role catalog and listing-like repairs are additive and registered', async () => {
   const pool = createMigrationPool();
 
