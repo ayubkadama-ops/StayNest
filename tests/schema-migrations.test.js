@@ -262,6 +262,56 @@ test('TiDB owner organization migration adds listing business column before its 
   assert.ok(statements.some((statement) => /^ALTER TABLE listings ADD CONSTRAINT fk_listing_business/i.test(statement)));
 });
 
+test('TiDB organization membership migration adds organization role before its composite index', async () => {
+  const migration = await readFile(
+    new URL('../database/organization-membership-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const statements = [];
+  const existingColumns = new Set();
+  const existingIndexes = new Set();
+  let firstMembershipAlter = true;
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+    async query(sql, values = []) {
+      if (sql.startsWith('SELECT checksum FROM schema_migrations')) return [[], []];
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+        return [existingColumns.has(values[1]) ? [{ COLUMN_NAME: values[1] }] : [], []];
+      }
+      if (sql.includes('INFORMATION_SCHEMA.STATISTICS')) {
+        return [existingIndexes.has(values[1]) ? [{ INDEX_NAME: values[1] }] : [], []];
+      }
+      if (firstMembershipAlter && /^ALTER TABLE business_agent_invitations\s+MODIFY COLUMN status[\s\S]*ADD COLUMN organization_role[\s\S]*ADD INDEX idx_business_agent_membership/i.test(sql)) {
+        firstMembershipAlter = false;
+        const error = new Error('column does not exist: organization_role');
+        error.code = 'ER_BAD_FIELD_ERROR';
+        throw error;
+      }
+      const addedColumn = sql.match(/^ALTER TABLE business_agent_invitations\s+ADD COLUMN (\w+)/i)?.[1];
+      const createdIndex = sql.match(/^CREATE INDEX (\w+)/i)?.[1];
+      if (addedColumn) existingColumns.add(addedColumn);
+      if (createdIndex) existingIndexes.add(createdIndex);
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+
+  await applySchemaMigrations(
+    pool,
+    'database',
+    ['organization-membership-migration.sql'],
+    async () => migration,
+  );
+
+  assert.ok(existingColumns.has('organization_role'));
+  assert.ok(existingIndexes.has('idx_business_agent_membership'));
+  assert.ok(statements.some((statement) => /^ALTER TABLE business_agent_invitations ADD COLUMN organization_role/i.test(statement)));
+  assert.ok(statements.some((statement) => /^CREATE INDEX idx_business_agent_membership/i.test(statement)));
+});
+
 test('role catalog and listing-like repairs are additive and registered', async () => {
   const pool = createMigrationPool();
 

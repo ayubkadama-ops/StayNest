@@ -151,6 +151,26 @@ async function applyLegacyStatement(pool, statement) {
       );
       return;
     }
+    if (/unknown column ['`]?organization_role['`]? in ['`]?business_agent_invitations|column does not exist:\s*organization_role/i.test(error.message || '')
+      && /ALTER TABLE business_agent_invitations\s+MODIFY COLUMN status\b/i.test(statement)
+      && /\bADD COLUMN organization_role\b/i.test(statement)
+      && /\bADD INDEX idx_business_agent_membership\b/i.test(statement)) {
+      await applyLegacyStatement(
+        pool,
+        "ALTER TABLE business_agent_invitations MODIFY COLUMN status ENUM('pending','accepted','declined','revoked','suspended') NOT NULL DEFAULT 'pending'"
+      );
+      await addColumnIfMissing(
+        pool,
+        'business_agent_invitations',
+        'organization_role',
+        "ALTER TABLE business_agent_invitations ADD COLUMN organization_role ENUM('manager','agent') NOT NULL DEFAULT 'agent' AFTER status"
+      );
+      await applyLegacyStatement(
+        pool,
+        'CREATE INDEX idx_business_agent_membership ON business_agent_invitations (business_id, status, organization_role)'
+      );
+      return;
+    }
     if (/unknown column ['`]?specializations['`]? in ['`]?agent_profiles/i.test(error.message || '')
       && /ALTER TABLE agent_profiles\s+ADD COLUMN specializations\b/i.test(statement)
       && /\bADD COLUMN service_areas\b/i.test(statement)
