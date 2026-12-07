@@ -117,6 +117,48 @@ test('owner organization repair restores missing business fields after a recorde
   assert.ok(statements.every((statement) => !/\bDROP\s+(TABLE|COLUMN)\b/i.test(statement)));
 });
 
+test('TiDB owner organization migration retries dependent publicity columns separately', async () => {
+  const migration = await readFile(
+    new URL('../database/owner-organizations-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const statements = [];
+  const existingColumns = new Set(['direct_publish_enabled']);
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+    async query(sql, values = []) {
+      if (sql.startsWith('SELECT checksum FROM schema_migrations')) return [[], []];
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+        return [existingColumns.has(values[1]) ? [{ COLUMN_NAME: values[1] }] : [], []];
+      }
+      if (/^ALTER TABLE businesses\s+ADD COLUMN public_profile_enabled[\s\S]*ADD COLUMN public_description/i.test(sql)) {
+        const error = new Error("Unknown column 'public_profile_enabled' in 'businesses'");
+        error.code = 'ER_BAD_FIELD_ERROR';
+        throw error;
+      }
+      const addedColumn = sql.match(/^ALTER TABLE businesses\s+ADD COLUMN (\w+)/i)?.[1];
+      if (addedColumn) existingColumns.add(addedColumn);
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+
+  await applySchemaMigrations(
+    pool,
+    'database',
+    ['owner-organizations-migration.sql'],
+    async () => migration,
+  );
+
+  assert.ok(existingColumns.has('public_profile_enabled'));
+  assert.ok(existingColumns.has('public_description'));
+  assert.ok(statements.some((statement) => /^ALTER TABLE businesses ADD COLUMN public_profile_enabled/i.test(statement)));
+  assert.ok(statements.some((statement) => /^ALTER TABLE businesses ADD COLUMN public_description/i.test(statement)));
+});
+
 test('role catalog and listing-like repairs are additive and registered', async () => {
   const pool = createMigrationPool();
 

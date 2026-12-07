@@ -106,6 +106,18 @@ async function applyLegacyStatement(pool, statement) {
       && await indexExists(pool, 'business_agent_invitations', 'idx_business_agent_membership')) {
       return;
     }
+    if (/unknown column ['`]?public_profile_enabled['`]? in ['`]?businesses/i.test(error.message || '')
+      && /ALTER TABLE businesses\s+ADD COLUMN public_profile_enabled\b/i.test(statement)
+      && /\bADD COLUMN public_description\b/i.test(statement)) {
+      for (const column of [
+        'ALTER TABLE businesses ADD COLUMN public_profile_enabled BOOLEAN NOT NULL DEFAULT FALSE',
+        'ALTER TABLE businesses ADD COLUMN public_description VARCHAR(500) NULL'
+      ]) {
+        const [, tableName, columnName] = column.match(/^ALTER TABLE (\w+) ADD COLUMN (\w+)/i) || [];
+        await addColumnIfMissing(pool, tableName, columnName, column);
+      }
+      return;
+    }
     if (/unknown column ['`]?specializations['`]? in ['`]?agent_profiles/i.test(error.message || '')
       && /ALTER TABLE agent_profiles\s+ADD COLUMN specializations\b/i.test(statement)
       && /\bADD COLUMN service_areas\b/i.test(statement)
