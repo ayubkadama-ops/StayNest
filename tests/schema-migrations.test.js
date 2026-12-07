@@ -49,6 +49,8 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('owner-workspace-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('selcom-payments-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-audiences-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('subscription-lifecycle-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('subscription-entitlements-migration.sql'));
   assert.ok(
     SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
       > SCHEMA_MIGRATIONS.indexOf('agent-profile-columns-repair-migration.sql')
@@ -122,6 +124,18 @@ test('Selcom migration supports booking and subscription payments without seedin
   assert.ok(pool.statements.some(statement => statement.includes("purpose ENUM('booking','subscription')")));
   assert.ok(pool.statements.some(statement => statement.includes('ADD CONSTRAINT fk_payment_subscription')));
   assert.ok(pool.statements.some(statement => statement.includes('ADD INDEX idx_payment_subscription')));
+  assert.ok(pool.statements.some(statement => statement.startsWith('INSERT INTO schema_migrations')));
+});
+
+test('entitlement migration adds a grace end date, promotion ledger, and listing indexes', async () => {
+  const pool = createMigrationPool();
+
+  await applySchemaMigrations(pool, 'database', ['subscription-entitlements-migration.sql']);
+
+  assert.ok(pool.statements.some(statement => statement.includes('ADD COLUMN grace_ends_at DATETIME NULL')));
+  assert.ok(pool.statements.some(statement => statement.includes('CREATE INDEX idx_listings_owner_active_plan')));
+  assert.ok(pool.statements.some(statement => statement.includes('CREATE INDEX idx_listings_agent_active_plan')));
+  assert.ok(pool.statements.some(statement => statement.includes('CREATE TABLE IF NOT EXISTS listing_featured_promotions')));
   assert.ok(pool.statements.some(statement => statement.startsWith('INSERT INTO schema_migrations')));
 });
 

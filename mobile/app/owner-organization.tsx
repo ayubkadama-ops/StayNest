@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import {
+  Alert,
   ActivityIndicator,
   Pressable,
   ScrollView,
@@ -17,11 +18,14 @@ import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import { playHaptic } from '@/constants/haptics';
 import {
+  assignOrganizationListingAgent,
   getAgentDirectory,
+  getMyEntitlements,
   getOwnerDashboard,
   getOwnerOrganizations,
   inviteAgentToOrganization,
   linkOwnerPropertyToOrganization,
+  MarketplaceApiError,
   setOwnerOrganizationPublicity,
   submitOwnerOrganization,
   updateOrganizationAgent,
@@ -49,6 +53,11 @@ const emptyForm = {
 };
 
 function messageOf(error: unknown, fallback: string) {
+  if (error instanceof MarketplaceApiError && error.code === 'PLAN_LIMIT_REACHED') {
+    const limit = error.limit?.replaceAll('_', ' ') || 'this plan feature';
+    const value = typeof error.limitValue === 'number' ? ` (${error.currentUsage} of ${error.limitValue} used)` : '';
+    return `You've reached your ${limit} limit${value}. Upgrade your plan to continue.`;
+  }
   return error instanceof Error ? error.message : fallback;
 }
 
@@ -80,7 +89,9 @@ export default function OwnerOrganizationScreen() {
   const [allProperties, setAllProperties] = useState<Awaited<ReturnType<typeof getOwnerDashboard>>['listings']>([]);
   const [agents, setAgents] = useState<AgentDirectoryItem[]>([]);
   const [agentId, setAgentId] = useState<number | null>(null);
-  const [manageOrganization, setManageOrganization] = useState(false);
+  const [agentContact, setAgentContact] = useState('');
+  const [organizationRole, setOrganizationRole] = useState<'manager' | 'agent'>('agent');
+  const [ownerEntitlements, setOwnerEntitlements] = useState<Awaited<ReturnType<typeof getMyEntitlements>>['audiences']['owners']>(undefined);
   const [manageProperties, setManageProperties] = useState(true);
   const [form, setForm] = useState(emptyForm);
   const [documents, setDocuments] = useState<Partial<Record<DocumentType, SelectedDocument>>>({});
@@ -89,6 +100,7 @@ export default function OwnerOrganizationScreen() {
   const [busyProperty, setBusyProperty] = useState<number | null>(null);
   const [busyAgent, setBusyAgent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [planLimitError, setPlanLimitError] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const isOwner = user?.roles.includes('property_owner') === true;
   const organization = organizations.find((item) => item.id === businessId) || null;
@@ -102,16 +114,18 @@ export default function OwnerOrganizationScreen() {
     setLoading(true);
     setError(null);
     try {
-      const [catalog, dashboard, directory] = await Promise.all([
+      const [catalog, dashboard, directory, entitlements] = await Promise.all([
         getOwnerOrganizations(),
         getOwnerDashboard(),
         getAgentDirectory(1),
+        getMyEntitlements(),
       ]);
       setOrganizations(catalog.organizations);
       setOrganizationLimit(catalog.organizationLimit);
       setOwnerPlanName(catalog.subscription.planName);
       setAllProperties(dashboard.listings);
       setAgents(directory.agents);
+      setOwnerEntitlements(entitlements.audiences.owners);
       if (businessId) {
         const selected = catalog.organizations.find((item) => item.id === businessId);
         if (!selected) throw new Error('This organization is not available in your owner workspace.');
@@ -168,6 +182,7 @@ export default function OwnerOrganizationScreen() {
     }
     setBusy(true);
     setError(null);
+    setPlanLimitError(false);
     setMessage(null);
     try {
       const saved = await submitOwnerOrganization({
@@ -183,6 +198,8 @@ export default function OwnerOrganizationScreen() {
         await refresh();
       }
     } catch (requestError: unknown) {
+      setPlanLimitError(requestError instanceof MarketplaceApiError && requestError.code === 'PLAN_LIMIT_REACHED');
+      void playHaptic('error');
       setError(messageOf(requestError, 'Organization documents could not be submitted.'));
     } finally {
       setBusy(false);
@@ -206,20 +223,24 @@ export default function OwnerOrganizationScreen() {
   };
 
   const inviteAgent = async () => {
-    if (!organization || !agentId || busy) return;
-    if (!manageOrganization && !manageProperties) {
-      setError('Choose organization management, property management, or both.');
-      return;
-    }
+    if (!organization || (!agentId && !agentContact.trim()) || busy) return;
     setBusy(true);
     setError(null);
+    setPlanLimitError(false);
     try {
-      await inviteAgentToOrganization(organization.id, agentId, manageOrganization, manageProperties);
+      await inviteAgentToOrganization(organization.id, {
+        ...(agentContact.trim() ? { contact: agentContact.trim() } : { agentId: agentId || undefined }),
+        organizationRole,
+        canManageProperties: organizationRole === 'manager' || manageProperties,
+      });
       void playHaptic('success');
       setMessage('Invitation sent. The agent must accept before appearing on the public organization profile.');
       setAgentId(null);
+      setAgentContact('');
       await refresh();
     } catch (requestError: unknown) {
+      setPlanLimitError(requestError instanceof MarketplaceApiError && requestError.code === 'PLAN_LIMIT_REACHED');
+      void playHaptic('error');
       setError(messageOf(requestError, 'The agent could not be invited.'));
     } finally {
       setBusy(false);
@@ -267,18 +288,40 @@ export default function OwnerOrganizationScreen() {
     }
   };
 
-  const revokeIndependentAgent = async (assignmentId: number) => {
+  const updateIndependentAgent = async (
+    assignmentId: number,
+    status: 'suspended' | 'accepted' | 'revoked',
+  ) => {
     if (!organization || busyAgent !== null) return;
     setBusyAgent(assignmentId);
     setError(null);
     try {
-      await updateOrganizationAgent(organization.id, assignmentId, { status: 'revoked' });
+      await updateOrganizationAgent(organization.id, assignmentId, { status });
       void playHaptic('success');
+      setMessage(status === 'accepted' ? 'Agent access reactivated.' : status === 'suspended' ? 'Agent access suspended.' : 'Agent removed.');
       await refresh();
     } catch (requestError: unknown) {
-      setError(messageOf(requestError, 'Agent access could not be removed.'));
+      void playHaptic('error');
+      setError(messageOf(requestError, 'Agent access could not be updated.'));
     } finally {
       setBusyAgent(null);
+    }
+  };
+
+  const assignProperty = async (listingId: number, assignedAgentId: number | null) => {
+    if (!organization || busyProperty !== null) return;
+    setBusyProperty(listingId);
+    setError(null);
+    try {
+      await assignOrganizationListingAgent(organization.id, listingId, assignedAgentId);
+      void playHaptic('success');
+      setMessage('Listing assignment updated.');
+      await refresh();
+    } catch (requestError: unknown) {
+      void playHaptic('error');
+      setError(messageOf(requestError, 'The listing assignment could not be updated.'));
+    } finally {
+      setBusyProperty(null);
     }
   };
 
@@ -331,6 +374,18 @@ export default function OwnerOrganizationScreen() {
             <Text style={styles.bodyText}>
               {organizations.length} of {organizationLimit} organization(s) used on {ownerPlanName}.
             </Text>
+                {ownerEntitlements ? (
+                  <>
+                    <Text style={styles.meta}>Plan status: {ownerEntitlements.plan.status}
+                      {ownerEntitlements.plan.status === 'grace' && ownerEntitlements.plan.graceEndsAt
+                        ? ` · grace ends ${ownerEntitlements.plan.graceEndsAt.slice(0, 10)}`
+                        : ''}
+                    </Text>
+                    <Text style={styles.meta}>Listings: {ownerEntitlements.usage.activeListings} of {ownerEntitlements.limits.max_active_listings ?? 'unlimited'}</Text>
+                    <Text style={styles.meta}>Agents: {ownerEntitlements.usage.agents} of {ownerEntitlements.limits.max_agents_across_organizations ?? 'unlimited'}</Text>
+                    <Text style={styles.meta}>Requests this month: {ownerEntitlements.usage.requestsThisMonth} of {ownerEntitlements.limits.max_booking_requests_per_month ?? 'unlimited'}</Text>
+                  </>
+                ) : null}
             <Link href={'/subscription-plans' as Href} asChild>
               <Pressable accessibilityRole="link" style={styles.secondaryButton}>
                 <Text style={styles.secondaryText}>View plan details and organization limits</Text>
@@ -420,6 +475,7 @@ export default function OwnerOrganizationScreen() {
                     <View style={styles.propertyCopy}>
                       <Text style={styles.propertyTitle}>{property.title}</Text>
                       <Text style={styles.meta}>{property.city || 'Location not set'} · {property.status.replace(/_/g, ' ')}</Text>
+                      {linked ? <Text style={styles.meta}>Assigned agent: {organization.agents.find((agent) => agent.userId === organization.properties.find((item) => item.id === property.id)?.agentUserId)?.firstName || (organization.properties.find((item) => item.id === property.id)?.agentUserId ? 'Assigned' : 'Unassigned')}</Text> : null}
                     </View>
                     <Pressable
                       accessibilityRole="button"
@@ -430,6 +486,26 @@ export default function OwnerOrganizationScreen() {
                         {busyProperty === property.id ? 'Saving…' : linked ? 'Remove' : 'Link property'}
                       </Text>
                     </Pressable>
+                    {linked ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={busyProperty === property.id}
+                        onPress={() => {
+                          const eligible = organization.agents.filter((agent) => agent.source === 'independent' && agent.status === 'accepted');
+                          const actions = eligible.map((agent) => ({
+                            text: [agent.firstName, agent.lastName].filter(Boolean).join(' ') || agent.email,
+                            onPress: () => void assignProperty(property.id, agent.userId),
+                          }));
+                          actions.push({ text: 'Unassign', onPress: () => void assignProperty(property.id, null) });
+                          Alert.alert('Assign listing to agent', property.title, [
+                            { text: 'Cancel', style: 'cancel' },
+                            ...actions,
+                          ]);
+                        }}
+                        style={styles.secondaryButton}>
+                        <Text style={styles.secondaryText}>Assign agent</Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                 );
               })}
@@ -450,18 +526,36 @@ export default function OwnerOrganizationScreen() {
                     <Text style={styles.propertyTitle}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ') || agent.label}</Text>
                     <Text style={styles.meta}>{agent.email} · {agent.status.replace(/_/g, ' ')}</Text>
                     <Text style={styles.meta}>{agent.source === 'owner_created' ? 'Owner-created account' : 'Independent system agent'}</Text>
+                    {agent.source === 'independent' ? <Text style={styles.meta}>Role: {agent.organizationRole}</Text> : null}
                   </View>
                   {agent.source === 'independent' && agent.status !== 'revoked' ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={busyAgent === agent.assignmentId}
-                      onPress={() => void revokeIndependentAgent(agent.assignmentId)}
-                      style={styles.dangerButton}>
-                      <Text style={styles.dangerText}>{busyAgent === agent.assignmentId ? 'Saving…' : 'Revoke'}</Text>
-                    </Pressable>
+                    <View style={styles.agentActions}>
+                      {agent.status === 'accepted' ? (
+                        <Pressable accessibilityRole="button" disabled={busyAgent === agent.assignmentId} onPress={() => void updateIndependentAgent(agent.assignmentId, 'suspended')} style={styles.secondaryButton}>
+                          <Text style={styles.secondaryText}>Suspend</Text>
+                        </Pressable>
+                      ) : agent.status === 'suspended' ? (
+                        <Pressable accessibilityRole="button" disabled={busyAgent === agent.assignmentId} onPress={() => void updateIndependentAgent(agent.assignmentId, 'accepted')} style={styles.secondaryButton}>
+                          <Text style={styles.secondaryText}>Reactivate</Text>
+                        </Pressable>
+                      ) : null}
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={busyAgent === agent.assignmentId}
+                        onPress={() => void updateIndependentAgent(agent.assignmentId, 'revoked')}
+                        style={styles.dangerButton}>
+                        <Text style={styles.dangerText}>{busyAgent === agent.assignmentId ? 'Saving…' : 'Remove'}</Text>
+                      </Pressable>
+                    </View>
                   ) : null}
                 </View>
               ))}
+              <Field
+                label="Invite by registered agent email or phone"
+                value={agentContact}
+                onChangeText={setAgentContact}
+              />
+              <Text style={styles.note}>The email or phone must belong to an active Makazi Go agent account. Pending invitations count toward your plan's agent seats.</Text>
               {agents.filter((item) => item.id !== user.id).map((agent) => (
                 <Pressable
                   accessibilityRole="button"
@@ -473,23 +567,32 @@ export default function OwnerOrganizationScreen() {
                   <Text style={styles.meta}>{agent.city || agent.agencyName || 'Independent Makazi Go agent'}</Text>
                 </Pressable>
               ))}
-              {agentId ? (
+              {agentId || agentContact.trim() ? (
                 <>
-                  <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: manageOrganization }} onPress={() => setManageOrganization((value) => !value)} style={styles.checkRow}>
-                    <Text style={styles.checkbox}>{manageOrganization ? '☑' : '☐'}</Text><Text style={styles.bodyText}>May manage organization profile</Text>
+                  <Pressable accessibilityRole="button" onPress={() => setOrganizationRole((role) => role === 'agent' ? 'manager' : 'agent')} style={styles.checkRow}>
+                    <Text style={styles.checkbox}>{organizationRole === 'manager' ? '✓' : '•'}</Text><Text style={styles.bodyText}>Organization role: {organizationRole} (tap to change)</Text>
                   </Pressable>
-                  <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: manageProperties }} onPress={() => setManageProperties((value) => !value)} style={styles.checkRow}>
+                  {organizationRole === 'agent' ? <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: manageProperties }} onPress={() => setManageProperties((value) => !value)} style={styles.checkRow}>
                     <Text style={styles.checkbox}>{manageProperties ? '☑' : '☐'}</Text><Text style={styles.bodyText}>May manage linked properties</Text>
-                  </Pressable>
+                  </Pressable> : null}
                   <Pressable accessibilityRole="button" disabled={busy} onPress={() => void inviteAgent()} style={[styles.primaryButton, busy && styles.disabled]}>
-                    <Text style={styles.primaryText}>Invite selected agent</Text>
+                    <Text style={styles.primaryText}>Invite agent · {organizationRole}</Text>
                   </Pressable>
                 </>
               ) : null}
             </View>
           </>
         ) : null}
-        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+        {error ? (
+          <View accessibilityRole="alert" style={styles.error}>
+            <Text style={styles.errorText}>{error}</Text>
+            {planLimitError || error.toLowerCase().includes('plan limit') || error.toLowerCase().includes('plan allows') ? (
+              <Link href={'/subscription-plans?audience=owners' as Href} asChild>
+                <Pressable accessibilityRole="link" style={styles.primaryButton}><Text style={styles.primaryText}>Upgrade plan</Text></Pressable>
+              </Link>
+            ) : null}
+          </View>
+        ) : null}
         {message ? <Text accessibilityRole="status" style={styles.success}>{message}</Text> : null}
       </ScrollView>
     </SafeAreaView>
@@ -545,6 +648,7 @@ const styles = StyleSheet.create({
   dangerText: { color: '#a33227', fontSize: 13, fontWeight: '700' },
   propertyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#edf1ee' },
   agentRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#edf1ee' },
+  agentActions: { gap: 6 },
   propertyCopy: { flex: 1, gap: 3 },
   propertyTitle: { color: '#19392d', fontSize: 14, fontWeight: '700' },
   agentChoice: { padding: 11, borderWidth: 1, borderColor: '#dce8df', borderRadius: 10 },
@@ -552,6 +656,7 @@ const styles = StyleSheet.create({
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
   checkbox: { color: '#087f5b', fontSize: 18, fontWeight: '800' },
   disabled: { opacity: 0.55 },
-  error: { color: '#a33227', fontSize: 13 },
+  error: { backgroundColor: '#fff1ef', borderRadius: 12, gap: 10, padding: 14 },
+  errorText: { color: '#a33227', fontSize: 13, lineHeight: 19 },
   success: { color: '#087f5b', fontSize: 13 },
 });

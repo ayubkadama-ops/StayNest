@@ -1303,6 +1303,65 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertEqual(response.status_code, 403)
         has_feature_access.assert_called_once_with(response.wsgi_request, 'monetization')
 
+    @patch('console.views.audit')
+    @patch('console.views.manual_subscription_change', return_value=(
+        91,
+        {'id': 90, 'planKey': 'owner-free-v2', 'planName': 'Owner Free', 'status': 'active', 'expiresAt': None},
+        {'id': 91, 'planKey': 'owner-plus-monthly-v2', 'planName': 'Owner Plus', 'status': 'active', 'expiresAt': '2027-01-07'},
+    ))
+    @patch('console.views.transaction.atomic', return_value=nullcontext())
+    def test_admin_subscription_activation_requires_confirmation_and_audits_reason(self, atomic, change, audit):
+        self.authenticate_admin()
+
+        response = self.client.post('/admin/action/manual-subscription/', {
+            'section': 'monetization',
+            'user_id': '5',
+            'audience': 'owners',
+            'operation': 'activate',
+            'plan_key': 'owner-plus-monthly-v2',
+            'duration_months': '1',
+            'reason': 'Verified bank transfer with finance',
+            'confirmed': '1',
+        })
+
+        self.assertRedirects(response, '/admin/?section=monetization', fetch_redirect_response=False)
+        change.assert_called_once_with(5, 'owners', 'activate', 'owner-plus-monthly-v2', '1', '')
+        metadata = audit.call_args.args[3]
+        self.assertEqual(metadata['reason'], 'Verified bank transfer with finance')
+        self.assertEqual(metadata['before']['planKey'], 'owner-free-v2')
+        self.assertEqual(metadata['after']['planKey'], 'owner-plus-monthly-v2')
+        self.assertEqual(audit.call_args.args[:3], (
+            'subscription_admin_activate', 'professional_subscription', 91,
+        ))
+
+    @patch('console.views.manual_subscription_change')
+    @patch('console.views.admin_has_feature_access', return_value=False)
+    @patch('console.views.scalar', return_value=1)
+    def test_delegated_admin_without_monetization_access_cannot_activate_a_subscription(
+        self, scalar, has_feature_access, change,
+    ):
+        self.authenticate_admin()
+        session = self.client.session
+        session['admin_authenticated'] = True
+        session['admin_is_founder'] = False
+        session['admin_user_id'] = 42
+        session.save()
+
+        response = self.client.post('/admin/action/manual-subscription/', {
+            'section': 'monetization',
+            'user_id': '5',
+            'audience': 'owners',
+            'operation': 'activate',
+            'plan_key': 'owner-plus-monthly-v2',
+            'duration_months': '1',
+            'reason': 'Test action',
+            'confirmed': '1',
+        })
+
+        self.assertEqual(response.status_code, 403)
+        has_feature_access.assert_called_once_with(response.wsgi_request, 'monetization')
+        change.assert_not_called()
+
     @patch('console.views.rows', side_effect=[
         [{'id': 12, 'email': 'agent@example.test', 'status': 'active', 'mfa_enabled': True, 'name': 'Asha Mrema'}],
         [{'user_id': 12, 'name': 'agent'}],

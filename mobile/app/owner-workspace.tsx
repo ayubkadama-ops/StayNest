@@ -15,6 +15,7 @@ import { Text, View } from '@/components/Themed';
 import { playHaptic } from '@/constants/haptics';
 import {
   getAgentDirectory,
+  getMyEntitlements,
   getOwnerDashboard,
   getOwnerOrganizations,
   inviteAgentToOwnerListing,
@@ -22,6 +23,7 @@ import {
   type AgentDirectoryItem,
   type OwnerDashboard,
   type OwnerManagedOrganization,
+  type AudienceEntitlements,
 } from '@/constants/marketplaceApi';
 
 function messageOf(error: unknown, fallback: string): string {
@@ -33,6 +35,7 @@ export default function OwnerWorkspaceScreen() {
   const [dashboard, setDashboard] = useState<OwnerDashboard | null>(null);
   const [organizations, setOrganizations] = useState<OwnerManagedOrganization[]>([]);
   const [organizationLimit, setOrganizationLimit] = useState(1);
+  const [entitlements, setEntitlements] = useState<AudienceEntitlements | null>(null);
   const [agents, setAgents] = useState<AgentDirectoryItem[]>([]);
   const [agentPickerListing, setAgentPickerListing] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -52,12 +55,13 @@ export default function OwnerWorkspaceScreen() {
     let active = true;
     setLoading(true);
     setError(null);
-    void Promise.all([getOwnerDashboard(), getOwnerOrganizations()])
-      .then(([result, catalog]) => {
+    void Promise.all([getOwnerDashboard(), getOwnerOrganizations(), getMyEntitlements()])
+      .then(([result, catalog, entitlementData]) => {
         if (!active) return;
         setDashboard(result);
         setOrganizations(catalog.organizations);
         setOrganizationLimit(catalog.organizationLimit);
+        setEntitlements(entitlementData.audiences.owners || null);
       })
       .catch((requestError: unknown) => {
         if (active) setError(messageOf(requestError, 'Owner workspace could not be loaded.'));
@@ -153,6 +157,22 @@ export default function OwnerWorkspaceScreen() {
         <Text style={styles.eyebrow}>PROPERTY OWNER</Text>
         <Text accessibilityRole="header" style={styles.title}>Your owner workspace</Text>
         <Text style={styles.bodyText}>Manage properties, organization verification, and the agents who support your listings.</Text>
+
+        {entitlements ? (
+          <View style={styles.statusCard}>
+            <Text style={styles.sectionTitle}>{entitlements.plan.name} · {entitlements.plan.status}</Text>
+            {entitlements.plan.status === 'grace' && entitlements.plan.graceEndsAt ? (
+              <Text style={styles.note}>Your paid limits remain active through {entitlements.plan.graceEndsAt.slice(0, 10)}.</Text>
+            ) : null}
+            <UsageLine label="Listings" used={entitlements.usage.activeListings} limit={entitlements.limits.max_active_listings} />
+            <UsageLine label="Organizations" used={entitlements.usage.organizations} limit={entitlements.limits.max_organizations} />
+            <UsageLine label="Agents" used={entitlements.usage.agents} limit={entitlements.limits.max_agents_across_organizations} />
+            <UsageLine label="Booking requests this month" used={entitlements.usage.requestsThisMonth} limit={entitlements.limits.max_booking_requests_per_month} />
+            <Link href={'/subscription-plans?audience=owners' as Href} asChild>
+              <Pressable accessibilityRole="link" style={styles.secondaryButton}><Text style={styles.secondaryText}>Compare owner plans</Text></Pressable>
+            </Link>
+          </View>
+        ) : null}
 
         <View style={styles.statusCard}>
           <StatusLine label="Identity check" value={dashboard?.identity.status || 'not submitted'} />
@@ -275,6 +295,21 @@ function Stat({ label, value }: { label: string; value: number | undefined }) {
   );
 }
 
+function UsageLine({ label, used, limit }: { label: string; used: number; limit: number | undefined }) {
+  const maximum = Number.isSafeInteger(limit) ? Number(limit) : null;
+  return (
+    <View style={styles.usageLine}>
+      <Text style={styles.bodyText}>{label}</Text>
+      <Text style={styles.meta}>{used} of {maximum ?? 'unlimited'}</Text>
+      {maximum !== null ? (
+        <View style={styles.usageTrack}>
+          <View style={[styles.usageFill, { width: `${maximum > 0 ? Math.min(100, used / maximum * 100) : 100}%` }]} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f3f6f2' },
   content: { padding: 18, paddingBottom: 42, gap: 14 },
@@ -283,8 +318,12 @@ const styles = StyleSheet.create({
   title: { color: '#102d23', fontSize: 28, fontWeight: '800' },
   sectionTitle: { color: '#102d23', fontSize: 19, fontWeight: '800', marginBottom: 8 },
   bodyText: { color: '#52665c', fontSize: 14, lineHeight: 21 },
+  meta: { color: '#687a71', fontSize: 12, lineHeight: 18 },
   note: { color: '#687a71', fontSize: 12, lineHeight: 18, marginTop: 6 },
   statusCard: { backgroundColor: 'rgba(255,255,255,0.82)', borderColor: 'rgba(20,60,44,0.12)', borderWidth: 1, borderRadius: 18, padding: 16, gap: 7 },
+  usageLine: { gap: 3 },
+  usageTrack: { height: 6, backgroundColor: '#e3ece6', borderRadius: 99, overflow: 'hidden' },
+  usageFill: { height: 6, backgroundColor: '#087f5b', borderRadius: 99 },
   statusLine: { color: '#55695e', fontSize: 14 },
   statusValue: { color: '#102d23', fontWeight: '800' },
   stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },

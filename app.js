@@ -105,10 +105,41 @@ async function apiJson(url,options={},retryInvalidCsrf=true){
   if(!response.ok){
     if(response.status===429)throw new Error('Too many attempts. Please wait a few minutes and try again.');
     const message=data.error||`Makazi Go could not complete the request (HTTP ${response.status}).`;
-    throw new Error(data.requestId?`${message} Reference: ${data.requestId}`:message);
+    const requestError=new Error(data.requestId?`${message} Reference: ${data.requestId}`:message);
+    if(data.code==='PLAN_LIMIT_REACHED'){
+      Object.assign(requestError,{code:data.code,limit:data.limit,currentUsage:data.currentUsage,limitValue:data.limitValue,suggestedUpgradePlan:data.suggestedUpgradePlan});
+      window.dispatchEvent(new CustomEvent('makazi:plan-limit',{detail:data}));
+    }
+    throw requestError;
   }
   return data;
 }
+window.addEventListener('makazi:plan-limit',event=>{
+  const detail=event.detail||{},existing=document.querySelector('[data-plan-limit-alert]');
+  existing?.remove();
+  const audience=currentUser?.roles?.includes('property_owner')?'owners':'agents';
+  const alert=document.createElement('aside');
+  alert.dataset.planLimitAlert='true';
+  alert.setAttribute('role','alert');
+  Object.assign(alert.style,{position:'fixed',zIndex:'10000',right:'18px',bottom:'18px',maxWidth:'min(440px,calc(100vw - 36px))',padding:'18px',border:'1px solid #d6e5dc',borderRadius:'16px',background:'#fff',boxShadow:'0 16px 48px rgba(13,42,29,.22)',color:'#173a2d'});
+  const title=document.createElement('strong');
+  title.textContent='Plan limit reached';
+  const description=document.createElement('p');
+  const usage=Number.isFinite(detail.currentUsage)&&Number.isFinite(detail.limitValue)?` (${detail.currentUsage} of ${detail.limitValue})`:'';
+  description.textContent=`${String(detail.limit||'This feature').replaceAll('_',' ')} limit reached${usage}. ${detail.suggestedUpgradePlan?.name?`Upgrade to ${detail.suggestedUpgradePlan.name}.`:'Compare plans to unlock more.'}`;
+  const link=document.createElement('a');
+  link.href=`/subscription-plans.html?audience=${audience}`;
+  link.textContent='Compare plans';
+  link.className='primary';
+  link.style.marginRight='10px';
+  const close=document.createElement('button');
+  close.type='button';
+  close.textContent='Dismiss';
+  close.className='outline-btn';
+  close.addEventListener('click',()=>alert.remove());
+  alert.append(title,description,link,close);
+  document.body.append(alert);
+});
 function render(filter='all'){const data=filter==='popular'?currentListings.filter(x=>Number(x.rating||0)>0||Number(x.reviewCount||0)>0):filter==='new'?currentListings.slice().sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))):filter==='short'?currentListings.filter(x=>x.rentalMode==='short_term'||x.rentalMode==='both'):filter==='long'?currentListings.filter(x=>x.rentalMode==='long_term'||x.rentalMode==='both'):filter==='venues'?currentListings.filter(x=>x.propertyType==='venue'||x.structureType==='venue'):currentListings;if(!grid)return;if(!data.length){grid.innerHTML='<div class="feed-empty">No published homes match these filters yet. Try another location or clear the filters.</div>';return}grid.innerHTML=data.map(x=>{const price=x.nightlyPrice?`${x.currency} ${Number(x.nightlyPrice).toLocaleString()} / night`:x.monthlyPrice?`${x.currency} ${Number(x.monthlyPrice).toLocaleString()} / month`:`${x.currency} ${Number(x.yearlyPrice||0).toLocaleString()} / year`;const image=safeMediaUrl(x.coverUrl||'/assets/ezgif-frame-018.jpg');const rating=Number(x.rating||0);return `<article class="listing-card reveal-on-scroll is-visible" data-listing-id="${escapeHtml(x.id)}"><div class="listing-photo"><img class="listing-card-image" src="${escapeHtml(image)}" alt="${escapeHtml(x.title)}" loading="lazy" data-image-fallback="/assets/ezgif-frame-018.jpg"><button class="heart ${x.saved?'saved':''}" data-id="${escapeHtml(x.id)}" aria-label="${x.saved?'Remove':'Save'} ${escapeHtml(x.title)}" aria-pressed="${Boolean(x.saved)}">${x.saved?'♥':'♡'}</button>${x.propertyType?`<span class="rating">${escapeHtml(x.propertyType)}</span>`:''}</div><div class="listing-info"><h3>${escapeHtml(x.title)}</h3><div class="listing-meta">${escapeHtml([x.neighborhood,x.city].filter(Boolean).join(', '))} · ${escapeHtml(x.propertyType||'Home')} · ${bedroomSummary(x)}</div><div class="listing-price"><strong>${escapeHtml(price)}</strong> <span class="listing-meta">${rating?` · ★ ${rating.toFixed(1)} (${x.reviewCount||0})`: ' · New listing'}</span></div></div></article>`}).join('');grid.querySelectorAll('.heart').forEach(btn=>btn.addEventListener('click',async event=>{event.stopPropagation();if(!requireAccount('save homes'))return;const saved=btn.classList.contains('saved');btn.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/listings/${encodeURIComponent(btn.dataset.id)}/save`,{method:saved?'DELETE':'POST',headers:{'X-CSRF-Token':csrf}});btn.classList.toggle('saved',!saved);btn.textContent=saved?'♡':'♥';btn.setAttribute('aria-pressed',String(!saved));btn.setAttribute('aria-label',`${saved?'Save':'Remove'} ${btn.getAttribute('aria-label').replace(/^(Save|Remove) /,'')}`);showToast(saved?'Removed from your wishlist':'Saved to your wishlist')}catch(error){showToast(error.message,'error')}finally{btn.disabled=false}}));grid.querySelectorAll('.listing-card').forEach(card=>card.addEventListener('click',e=>{if(e.target.closest('.heart'))return;void openListingDetails({id:card.dataset.listingId})}))}
 const initialHomeSearchParams=new URLSearchParams(location.search);
 const initialHomeFilters={};
@@ -2303,10 +2334,12 @@ showToast=(message,type='success')=>{
 
 async function openOwnerWorkspace(){
   try{
-    const [dashboard,catalog]=await Promise.all([
+    const [dashboard,catalog,entitlementResponse]=await Promise.all([
       apiJson('/api/owner/dashboard'),
-      apiJson('/api/owner/organizations')
+      apiJson('/api/owner/organizations'),
+      apiJson('/api/me/entitlements')
     ]);
+    const entitlements=entitlementResponse.entitlements?.audiences?.owners||null;
     const organization=dashboard.organization||null;
     const identityStatus=String(dashboard.identity?.status||'not submitted').replaceAll('_',' ');
     const organizationStatus=String(organization?.status||'not submitted').replaceAll('_',' ');
@@ -2349,6 +2382,7 @@ async function openOwnerWorkspace(){
       <section class="professional-workspace-section">
         <p class="eyebrow">Organizations</p><h3>Companies and property teams</h3>
         <p class="professional-help">${organizations.length} of ${catalog.organizationLimit} organization(s) used on ${escapeHtml(catalog.subscription?.planName||'your current owner plan')}.</p>
+        ${entitlements?`<p class="professional-help">Plan status: ${escapeHtml(entitlements.plan.status)}${entitlements.plan.status==='grace'&&entitlements.plan.graceEndsAt?` · grace ends ${escapeHtml(String(entitlements.plan.graceEndsAt).slice(0,10))}`:''}</p><div class="professional-kpi-grid"><article class="professional-kpi"><span>Listings</span><strong>${Number(entitlements.usage.activeListings||0)} / ${entitlements.limits.max_active_listings??'∞'}</strong></article><article class="professional-kpi"><span>Organizations</span><strong>${Number(entitlements.usage.organizations||0)} / ${entitlements.limits.max_organizations??'∞'}</strong></article><article class="professional-kpi"><span>Agents</span><strong>${Number(entitlements.usage.agents||0)} / ${entitlements.limits.max_agents_across_organizations??'∞'}</strong></article><article class="professional-kpi"><span>Requests this month</span><strong>${Number(entitlements.usage.requestsThisMonth||0)} / ${entitlements.limits.max_booking_requests_per_month??'∞'}</strong></article></div>`:''}
         <p class="professional-help">Register each company with its required documents, then link properties and independent or owner-created agents.</p>
         <div class="owner-organization-list">${organizationCards}</div>
         <button type="button" class="primary" id="ownerCreateOrganization" ${organizations.length>=catalog.organizationLimit?'disabled':''}>Register an organization</button>
@@ -2391,12 +2425,15 @@ async function openOwnerOrganizationManager(businessId){
     const properties=dashboard.listings||[];
     const agents=(directory.agents||[]).filter(agent=>Number(agent.id)!==Number(currentUser?.id));
     const propertyMarkup=organization?properties.map(property=>{
-      const linked=organization.properties.some(item=>Number(item.id)===Number(property.id));
-      return `<label class="owner-organization-property"><input type="checkbox" data-org-property="${escapeHtml(property.id)}" ${linked?'checked':''}><span><strong>${escapeHtml(property.title)}</strong><small>${escapeHtml([property.city,property.status?.replaceAll('_',' ')].filter(Boolean).join(' · '))}</small></span></label>`;
+      const linkedProperty=organization.properties.find(item=>Number(item.id)===Number(property.id));
+      const linked=Boolean(linkedProperty);
+      const acceptedAgents=organization.agents.filter(agent=>agent.source==='independent'&&agent.status==='accepted');
+      const agentOptions=acceptedAgents.map(agent=>`<option value="${escapeHtml(agent.userId)}" ${Number(linkedProperty?.agentUserId)===Number(agent.userId)?'selected':''}>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.email)}</option>`).join('');
+      return `<label class="owner-organization-property"><input type="checkbox" data-org-property="${escapeHtml(property.id)}" ${linked?'checked':''}><span><strong>${escapeHtml(property.title)}</strong><small>${escapeHtml([property.city,property.status?.replaceAll('_',' ')].filter(Boolean).join(' · '))}</small></span>${linked?`<select aria-label="Assign ${escapeHtml(property.title)} to an agent" data-org-property-agent="${escapeHtml(property.id)}"><option value="">Unassigned</option>${agentOptions}</select>`:''}</label>`;
     }).join('')||'<p class="professional-empty">Create a property listing first.</p>':'';
     const members=organization?organization.agents.map(agent=>`<article class="owner-organization-member">
-      <span><strong>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)}</strong><small>${escapeHtml(agent.email)} · ${escapeHtml(agent.status.replaceAll('_',' '))} · ${agent.source==='owner_created'?'Owner-created agent':'Independent agent'}</small></span>
-      ${agent.source==='independent'&&agent.status!=='revoked'?`<button type="button" class="outline-btn" data-org-revoke="${escapeHtml(agent.assignmentId)}">Revoke</button>`:''}
+      <span><strong>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)}</strong><small>${escapeHtml(agent.email)} · ${escapeHtml(agent.status.replaceAll('_',' '))} · ${escapeHtml(agent.organizationRole||'agent')} · ${agent.source==='owner_created'?'Owner-created agent':'Independent agent'}</small></span>
+      ${agent.source==='independent'&&agent.status!=='revoked'?`<button type="button" class="outline-btn" data-org-status="${escapeHtml(agent.assignmentId)}" data-status="${agent.status==='suspended'?'accepted':'suspended'}">${agent.status==='suspended'?'Reactivate':'Suspend'}</button><button type="button" class="outline-btn" data-org-status="${escapeHtml(agent.assignmentId)}" data-status="revoked">Remove</button>`:''}
     </article>`).join('')||'<p class="professional-empty">No agents are currently assigned.</p>':'';
     openModal(`<p class="eyebrow">Owner workspace</p><h2>${organization?'Manage organization':'Register an organization'}</h2>
       <p class="modal-intro">${organization?`${escapeHtml(organization.legalName)} · ${escapeHtml(organization.status.replaceAll('_',' '))}`:`${catalog.organizations.length} of ${catalog.organizationLimit} organizations used on ${escapeHtml(catalog.subscription?.planName||'your current owner plan')}.`}</p>
@@ -2419,10 +2456,11 @@ async function openOwnerOrganizationManager(businessId){
       </section>
       <section class="professional-workspace-section"><h3>Properties under this organization</h3><p class="professional-help">Property booking behavior remains controlled by its category and booking mode.</p><div class="owner-organization-properties">${propertyMarkup}</div></section>
       <section class="professional-workspace-section"><h3>Independent agent invitations</h3>
-        ${agents.length?`<form id="ownerOrganizationAgentForm"><label>Agent<select name="agentId" required>${agents.map(agent=>`<option value="${escapeHtml(agent.id)}">${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' '))}${agent.city?` · ${escapeHtml(agent.city)}`:''}</option>`).join('')}</select></label>
-          <label class="preference-row"><input type="checkbox" name="canManageOrganization"> May manage organization profile</label>
-          <label class="preference-row"><input type="checkbox" name="canManageProperties" checked> May manage linked properties</label>
-          <p class="form-error" role="alert"></p><button class="primary" type="submit">Invite agent</button></form>`:'<p class="professional-help">No active independent agents are available to invite.</p>'}
+        <form id="ownerOrganizationAgentForm"><label>Existing agent<select name="agentId"><option value="">Choose by email/phone instead</option>${agents.map(agent=>`<option value="${escapeHtml(agent.id)}">${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' '))}${agent.city?` · ${escapeHtml(agent.city)}`:''}</option>`).join('')}</select></label>
+            <label>Registered agent email or phone<input name="contact" maxlength="254" placeholder="name@example.com or +255..."></label>
+            <label>Organization role<select name="organizationRole"><option value="agent">Agent · assigned listings and leads</option><option value="manager">Manager · organization listings and agents</option></select></label>
+            <p class="professional-help">Invitations by contact must match an active Makazi Go agent account. Pending invitations use an agent seat.</p>
+            <p class="form-error" role="alert"></p><button class="primary" type="submit">Invite agent</button></form>
         <h4>Current team</h4><div class="owner-organization-members">${members}</div>
         <button type="button" class="outline-btn" id="ownerOrganizationCreatedAgents">Manage owner-created agents</button>
       </section>`:''}`);
@@ -2467,12 +2505,20 @@ async function openOwnerOrganizationManager(businessId){
         showToast(input.checked?'Property linked.':'Property removed from organization.');
       }catch(error){input.checked=!input.checked;showToast(error.message,'error')}finally{input.disabled=false}
     }));
-    content.querySelectorAll('[data-org-revoke]').forEach(button=>button.addEventListener('click',async()=>{
+    content.querySelectorAll('[data-org-property-agent]').forEach(select=>select.addEventListener('change',async()=>{
+      select.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${organization.id}/properties/${select.dataset.orgPropertyAgent}/agent`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({agentId:select.value?Number(select.value):null})});
+        showToast('Listing agent assignment updated.');
+      }catch(error){showToast(error.message,'error');await openOwnerOrganizationManager(organization.id)}finally{select.disabled=false}
+    }));
+    content.querySelectorAll('[data-org-status]').forEach(button=>button.addEventListener('click',async()=>{
       button.disabled=true;
       try{
         const csrf=(await apiJson('/api/auth/csrf')).token;
-        await apiJson(`/api/owner/organizations/${organization.id}/agents/${button.dataset.orgRevoke}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status:'revoked'})});
-        showToast('Agent access revoked.');
+        await apiJson(`/api/owner/organizations/${organization.id}/agents/${button.dataset.orgStatus}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status:button.dataset.status})});
+        showToast(button.dataset.status==='suspended'?'Agent access suspended.':button.dataset.status==='accepted'?'Agent access reactivated.':'Agent access removed.');
         await openOwnerOrganizationManager(organization.id);
       }catch(error){showToast(error.message,'error');button.disabled=false}
     }));
@@ -2480,13 +2526,13 @@ async function openOwnerOrganizationManager(businessId){
       event.preventDefault();
       const form=event.currentTarget,errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
       errorNode.textContent='';
-      const canManageOrganization=form.elements.canManageOrganization.checked;
-      const canManageProperties=form.elements.canManageProperties.checked;
-      if(!canManageOrganization&&!canManageProperties){errorNode.textContent='Choose at least one permission.';return}
+      const agentId=Number(form.elements.agentId.value)||null;
+      const contact=String(form.elements.contact.value||'').trim();
+      if(!agentId&&!contact){errorNode.textContent='Choose an agent account or enter their registered email or phone.';return}
       button.disabled=true;
       try{
         const csrf=(await apiJson('/api/auth/csrf')).token;
-        await apiJson(`/api/owner/organizations/${organization.id}/agents`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({agentId:Number(form.elements.agentId.value),canManageOrganization,canManageProperties})});
+        await apiJson(`/api/owner/organizations/${organization.id}/agents`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({agentId,contact,organizationRole:form.elements.organizationRole.value,canManageProperties:true})});
         showToast('Organization invitation sent.');
         await openOwnerOrganizationManager(organization.id);
       }catch(error){errorNode.textContent=error.message;button.disabled=false}

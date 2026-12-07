@@ -5,7 +5,7 @@ import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, DeviceEventEmitter, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
@@ -132,6 +132,30 @@ function RootLayoutNav() {
       });
     return () => { active = false; };
   }, [loading, pathname, router, searchParamsKey, user?.id, user?.roles, welcomeDismissed]);
+
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener('makazigo:plan-limit', (detail: {
+      message: string;
+      limit: string | null;
+      currentUsage: number | null;
+      limitValue: number | null;
+    }) => {
+      void playHaptic('error');
+      const usage = detail.currentUsage !== null && detail.limitValue !== null
+        ? ` (${detail.currentUsage} of ${detail.limitValue} used)`
+        : '';
+      const audience = user?.roles.includes('property_owner') ? 'owners' : 'agents';
+      Alert.alert(
+        'Plan limit reached',
+        `You've reached your ${detail.limit?.replaceAll('_', ' ') || 'plan'} limit${usage}. ${detail.message}`,
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Compare plans', onPress: () => router.push(`/subscription-plans?audience=${audience}` as Href) },
+        ],
+      );
+    });
+    return () => subscription.remove();
+  }, [router, user?.roles]);
 
   const finishWelcome = async (destination: '/(tabs)/account' | '/signup' | null) => {
     try {

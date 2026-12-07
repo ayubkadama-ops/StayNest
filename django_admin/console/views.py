@@ -6,7 +6,7 @@ import os
 import re
 import secrets
 from functools import wraps
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import bcrypt
@@ -111,6 +111,7 @@ ADMIN_ACTION_FEATURES = {
     'setting': 'settings',
     'monetization-plan': 'monetization',
     'subscription-status': 'monetization',
+    'manual-subscription': 'monetization',
 }
 FOUNDER_ONLY_ACTIONS = {'admin-create', 'admin-access-save', 'admin-delete'}
 logger = logging.getLogger(__name__)
@@ -201,11 +202,144 @@ def strong_password(value):
         )) >= 3
     )
 
-def audit(action_name, entity_type, entity_id=None, metadata=None):
+def audit(action_name, entity_type, entity_id=None, metadata=None, actor_user_id=None):
     execute(
-        'INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, ip_address, user_agent, metadata) VALUES (NULL, %s, %s, %s, NULL, %s, %s)',
-        [action_name, entity_type, entity_id, 'django-admin', json.dumps(metadata or {})],
+        'INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, ip_address, user_agent, metadata) VALUES (%s, %s, %s, %s, NULL, %s, %s)',
+        [actor_user_id, action_name, entity_type, entity_id, 'django-admin', json.dumps(metadata or {})],
     )
+
+def manual_subscription_change(user_id, audience, action_name, plan_key, duration_months, ends_on):
+    user_rows = rows('SELECT id FROM users WHERE id=%s FOR UPDATE', [user_id])
+    if not user_rows:
+        raise ValueError('The selected user no longer exists')
+    current_rows = rows(
+        """SELECT id,plan_key,plan_name,status,subscription_status,expires_at
+           FROM professional_subscriptions
+           WHERE user_id=%s AND audience=%s
+             AND (status='active' OR subscription_status IN ('active','grace'))
+           ORDER BY starts_at DESC,id DESC LIMIT 1 FOR UPDATE""",
+        [user_id, audience],
+    )
+    current = current_rows[0] if current_rows else None
+    before = None
+    if current:
+        before = {
+            'id': int(current['id']),
+            'planKey': current['plan_key'],
+            'planName': current['plan_name'],
+            'status': current.get('subscription_status') or current['status'],
+            'expiresAt': str(current['expires_at']) if current.get('expires_at') else None,
+        }
+
+    if action_name == 'cancel':
+        if not current:
+            raise ValueError('There is no active subscription to cancel')
+        execute(
+            """UPDATE professional_subscriptions
+               SET status='cancelled',subscription_status='cancelled',source='admin',
+                   grace_ends_at=NULL WHERE id=%s""",
+            [current['id']],
+        )
+        return int(current['id']), before, {**before, 'status': 'cancelled'}
+
+    months = None
+    if duration_months:
+        try:
+            months = int(duration_months)
+        except (TypeError, ValueError) as error:
+            raise ValueError('Subscription duration must be between 1 and 120 months') from error
+        if months < 1 or months > 120 or str(months) != str(duration_months).strip():
+            raise ValueError('Subscription duration must be between 1 and 120 whole months')
+    custom_end = None
+    if ends_on:
+        try:
+            parsed_end = datetime.strptime(ends_on, '%Y-%m-%d').date()
+        except (TypeError, ValueError) as error:
+            raise ValueError('Enter a valid custom end date') from error
+        if parsed_end <= date.today():
+            raise ValueError('The custom end date must be in the future')
+        custom_end = f'{parsed_end.isoformat()} 23:59:59'
+    if action_name == 'extend':
+        if not current:
+            raise ValueError('There is no active subscription to extend')
+        if months is None and not custom_end:
+            raise ValueError('Enter a duration or custom end date')
+        if custom_end and current.get('expires_at') and str(current['expires_at']) >= custom_end:
+            raise ValueError('The new end date must be later than the current end date')
+        if custom_end:
+            execute(
+                """UPDATE professional_subscriptions SET expires_at=%s,
+                   status='active',subscription_status='active',source='admin',
+                   grace_ends_at=NULL WHERE id=%s""",
+                [custom_end, current['id']],
+            )
+        else:
+            execute(
+                """UPDATE professional_subscriptions SET
+                   expires_at=DATE_ADD(COALESCE(expires_at,UTC_TIMESTAMP()),INTERVAL %s MONTH),
+                   status='active',subscription_status='active',source='admin',
+                   grace_ends_at=NULL WHERE id=%s""",
+                [months, current['id']],
+            )
+        after_rows = rows('SELECT expires_at FROM professional_subscriptions WHERE id=%s', [current['id']])
+        after = {**before, 'status': 'active', 'expiresAt': str(after_rows[0]['expires_at'])}
+        return int(current['id']), before, after
+
+    if action_name not in {'activate', 'change_plan'}:
+        raise ValueError('Choose a valid subscription action')
+    if months is None and not custom_end:
+        raise ValueError('Enter a duration or custom end date')
+    plan_rows = rows(
+        """SELECT plan_key, name, price_amount, currency, billing_interval, features_json
+           FROM monetization_plans WHERE plan_key=%s AND audience=%s AND is_enabled=TRUE""",
+        [plan_key, audience],
+    )
+    if not plan_rows:
+        raise ValueError('The selected plan is unavailable for this user')
+    plan = plan_rows[0]
+    features = plan['features_json']
+    if not isinstance(features, str):
+        features = json.dumps(features or {}, ensure_ascii=False)
+    if current:
+        execute(
+            """UPDATE professional_subscriptions
+               SET status='expired',subscription_status='expired',grace_ends_at=NULL
+               WHERE user_id=%s AND audience=%s AND status='active'""",
+            [user_id, audience],
+        )
+    if custom_end:
+        execute(
+            """INSERT INTO professional_subscriptions
+               (user_id,audience,plan_key,plan_name,amount,currency,billing_interval,
+                features_snapshot_json,status,subscription_status,source,starts_at,expires_at,grace_ends_at)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'active','active','admin',UTC_TIMESTAMP(),%s,NULL)""",
+            [user_id, audience, plan['plan_key'], plan['name'], plan['price_amount'],
+             plan['currency'], plan['billing_interval'], features, custom_end],
+        )
+    else:
+        execute(
+            """INSERT INTO professional_subscriptions
+               (user_id,audience,plan_key,plan_name,amount,currency,billing_interval,
+                features_snapshot_json,status,subscription_status,source,starts_at,expires_at,grace_ends_at)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'active','active','admin',UTC_TIMESTAMP(),
+                       DATE_ADD(UTC_TIMESTAMP(),INTERVAL %s MONTH),NULL)""",
+            [user_id, audience, plan['plan_key'], plan['name'], plan['price_amount'],
+             plan['currency'], plan['billing_interval'], features, months],
+        )
+    created_rows = rows('SELECT LAST_INSERT_ID() id')
+    subscription_id = int(created_rows[0]['id'])
+    after_rows = rows(
+        'SELECT expires_at FROM professional_subscriptions WHERE id=%s',
+        [subscription_id],
+    )
+    after = {
+        'id': subscription_id,
+        'planKey': plan['plan_key'],
+        'planName': plan['name'],
+        'status': 'active',
+        'expiresAt': str(after_rows[0]['expires_at']) if after_rows[0]['expires_at'] else None,
+    }
+    return subscription_id, before, after
 
 def invalidate_api_sessions(user_id):
     for row in rows('SELECT sid,data FROM web_sessions'):
@@ -484,7 +618,7 @@ def dashboard(request):
         section = 'overview'
     if section not in permissions:
         return redirect(f'/admin/?section={available_sections[0][0]}')
-    data = {'section': section, 'sections': available_sections, 'is_founder': is_founder, 'can_manage_users': is_founder or 'users' in permissions, 'agent_decisions': [('approved', 'Approve'), ('rejected', 'Reject')], 'stats': {}, 'rows': [], 'duplicate_candidates': [], 'duplicate_error': '', 'duplicate_decisions_available': True, 'access_rows': [], 'admin_rows': [], 'agents': [], 'businesses': [], 'badges': [], 'reports': [], 'reviews': [], 'recovery_requests': [], 'locked_accounts': [], 'settings': [], 'footer_settings': [], 'features': [], 'templates': [], 'rules': [], 'error': '', 'marketplace_url': os.getenv('MARKETPLACE_URL', 'http://127.0.0.1:8000').rstrip('/')}
+    data = {'section': section, 'sections': available_sections, 'is_founder': is_founder, 'can_manage_users': is_founder or 'users' in permissions, 'agent_decisions': [('approved', 'Approve'), ('rejected', 'Reject')], 'subscription_audiences': ['owners', 'agents'], 'stats': {}, 'rows': [], 'duplicate_candidates': [], 'duplicate_error': '', 'duplicate_decisions_available': True, 'access_rows': [], 'admin_rows': [], 'agents': [], 'businesses': [], 'badges': [], 'reports': [], 'reviews': [], 'recovery_requests': [], 'locked_accounts': [], 'settings': [], 'footer_settings': [], 'features': [], 'templates': [], 'rules': [], 'error': '', 'marketplace_url': os.getenv('MARKETPLACE_URL', 'http://127.0.0.1:8000').rstrip('/')}
     data['founder_name'] = request.session.get('admin_name') or request.session.get('admin_label') or 'Founder administrator'
     data['founder_username'] = request.session.get('admin_username') or request.session.get('admin_label') or ''
     try:
@@ -851,6 +985,69 @@ def dashboard(request):
             for plan in data['monetization_plans']:
                 if not isinstance(plan.get('features_json'), str):
                     plan['features_json'] = json.dumps(plan.get('features_json') or {}, ensure_ascii=False)
+            subscription_query = request.GET.get('subscription_q', '').strip()[:100]
+            selected_user_id = request.GET.get('subscription_user_id', '').strip()
+            data['subscription_query'] = subscription_query
+            data['subscription_users'] = []
+            data['subscription_user'] = None
+            data['subscription_usage'] = {}
+            if len(subscription_query) >= 2:
+                term = f'%{subscription_query}%'
+                data['subscription_users'] = rows(
+                    """SELECT u.id,u.email,u.phone,u.status,
+                              COALESCE(p.first_name,'') first_name,
+                              COALESCE(p.last_name,'') last_name
+                       FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+                       WHERE CAST(u.id AS CHAR)=%s OR u.email LIKE %s OR u.phone LIKE %s
+                          OR p.first_name LIKE %s OR p.last_name LIKE %s
+                       ORDER BY u.id DESC LIMIT 25""",
+                    [subscription_query, term, term, term, term],
+                )
+            selected_id = int(selected_user_id) if selected_user_id.isdigit() else 0
+            if selected_id:
+                selected_rows = rows(
+                    """SELECT u.id,u.email,u.phone,u.status,
+                              COALESCE(p.first_name,'') first_name,
+                              COALESCE(p.last_name,'') last_name
+                       FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+                       WHERE u.id=%s""",
+                    [selected_id],
+                )
+                if selected_rows:
+                    data['subscription_user'] = selected_rows[0]
+                    data['subscription_usage'] = {
+                        'listings': scalar(
+                            """SELECT COUNT(*) FROM listings WHERE deleted_at IS NULL
+                               AND (owner_user_id=%s OR agent_user_id=%s)""",
+                            [selected_id, selected_id],
+                        ),
+                        'organizations': scalar(
+                            "SELECT COUNT(*) FROM businesses WHERE owner_user_id=%s AND business_type='owner'",
+                            [selected_id],
+                        ),
+                        'agents': scalar(
+                            """SELECT COUNT(DISTINCT invitation.agent_user_id)
+                               FROM business_agent_invitations invitation
+                               JOIN businesses business ON business.id=invitation.business_id
+                               WHERE business.owner_user_id=%s AND invitation.status IN ('pending','accepted')""",
+                            [selected_id],
+                        ),
+                        'requests_this_month': scalar(
+                            """SELECT COUNT(*) FROM bookings b JOIN listings l ON l.id=b.listing_id
+                               WHERE (l.owner_user_id=%s OR l.agent_user_id=%s)
+                                 AND b.created_at>=DATE_FORMAT(UTC_TIMESTAMP(),'%%Y-%%m-01')""",
+                            [selected_id, selected_id],
+                        ),
+                        'max_photos_per_listing': scalar(
+                            """SELECT COALESCE(MAX(photo_count),0) FROM (
+                                 SELECT lm.listing_id,COUNT(*) photo_count
+                                 FROM listing_media lm JOIN listings l ON l.id=lm.listing_id
+                                 WHERE l.owner_user_id=%s OR l.agent_user_id=%s
+                                 GROUP BY lm.listing_id
+                               ) photo_usage""",
+                            [selected_id, selected_id],
+                        ),
+                    }
             data['subscription_records'] = rows(
                 """SELECT ps.id,ps.user_id,ps.audience,ps.plan_key,ps.plan_name,ps.amount,ps.currency,
                           ps.billing_interval,ps.features_snapshot_json,ps.status,ps.starts_at,ps.expires_at,
@@ -858,7 +1055,9 @@ def dashboard(request):
                    FROM professional_subscriptions ps
                    JOIN users u ON u.id=ps.user_id
                    LEFT JOIN user_profiles p ON p.user_id=ps.user_id
-                   ORDER BY ps.created_at DESC,ps.id DESC LIMIT 100"""
+                   WHERE (%s=0 OR ps.user_id=%s)
+                   ORDER BY ps.created_at DESC,ps.id DESC LIMIT 100""",
+                [selected_id, selected_id],
             )
             subscription_ids = [int(item['id']) for item in data['subscription_records']]
             if subscription_ids:
@@ -875,6 +1074,15 @@ def dashboard(request):
                     payments_by_subscription.setdefault(int(payment['subscription_id']), []).append(payment)
                 for item in data['subscription_records']:
                     item['payments'] = payments_by_subscription.get(int(item['id']), [])
+                data['subscription_audit_history'] = rows(
+                    f"""SELECT id,actor_user_id,action,entity_id,metadata,created_at
+                        FROM audit_logs WHERE entity_type='professional_subscription'
+                          AND entity_id IN ({placeholders})
+                        ORDER BY created_at DESC,id DESC LIMIT 100""",
+                    subscription_ids,
+                )
+            else:
+                data['subscription_audit_history'] = []
     except Exception as error:
         data['error'] = f'Admin data unavailable: {error}'
     user_links = []
@@ -2138,13 +2346,54 @@ def action(request, action):
                     'planKey': plan_key, 'audience': audience, 'currency': currency,
                     'billingInterval': billing_interval, 'enabled': is_enabled,
                 })
+            elif action == 'manual-subscription':
+                user_id = int(request.POST.get('user_id', '0'))
+                audience = request.POST.get('audience', '').strip()
+                operation = request.POST.get('operation', '').strip()
+                plan_key = request.POST.get('plan_key', '').strip()
+                duration_months = request.POST.get('duration_months', '').strip()
+                ends_on = request.POST.get('ends_on', '').strip()
+                reason = request.POST.get('reason', '').strip()
+                if user_id < 1 or audience not in {'owners', 'agents'}:
+                    raise ValueError('Choose a valid user and subscription audience')
+                if operation not in {'activate', 'extend', 'change_plan', 'cancel'}:
+                    raise ValueError('Choose a valid subscription action')
+                if not reason or len(reason) > 500:
+                    raise ValueError('A reason of 1 to 500 characters is required')
+                if request.POST.get('confirmed') != '1':
+                    raise ValueError('Confirm the subscription change before applying it')
+                subscription_id, before, after = manual_subscription_change(
+                    user_id, audience, operation, plan_key, duration_months, ends_on,
+                )
+                actor_user_id = request.session.get('admin_user_id') or None
+                actor_label = request.session.get('admin_name') or request.session.get('admin_username') or 'Founder administrator'
+                metadata = {
+                    'userId': user_id,
+                    'audience': audience,
+                    'reason': reason,
+                    'before': before,
+                    'after': after,
+                    'adminLabel': actor_label,
+                    'adminFounder': actor_user_id is None,
+                }
+                audit(
+                    f'subscription_admin_{operation}',
+                    'professional_subscription',
+                    subscription_id,
+                    metadata,
+                    actor_user_id=actor_user_id,
+                )
             elif action == 'subscription-status':
                 subscription_id = int(request.POST.get('id', '0'))
                 status = request.POST.get('status', '').strip()
+                reason = request.POST.get('reason', '').strip()
                 if subscription_id < 1 or status not in {'active', 'cancelled', 'expired'}:
                     raise ValueError('Choose a valid subscription status')
+                if not reason or len(reason) > 500:
+                    raise ValueError('A reason of 1 to 500 characters is required')
                 subscription_rows = rows(
-                    """SELECT id,user_id,audience,billing_interval,amount,status
+                    """SELECT id,user_id,audience,plan_key,plan_name,billing_interval,amount,status,
+                              subscription_status,expires_at
                        FROM professional_subscriptions WHERE id=%s FOR UPDATE""",
                     [subscription_id],
                 )
@@ -2183,7 +2432,15 @@ def action(request, action):
                     'userId': int(subscription['user_id']),
                     'audience': subscription['audience'],
                     'previousStatus': subscription['status'],
-                })
+                    'before': {
+                        'planKey': subscription['plan_key'],
+                        'planName': subscription['plan_name'],
+                        'status': subscription.get('subscription_status') or subscription['status'],
+                        'expiresAt': str(subscription['expires_at']) if subscription.get('expires_at') else None,
+                    },
+                    'after': {'status': status},
+                    'reason': reason,
+                }, actor_user_id=request.session.get('admin_user_id') or None)
             else:
                 raise ValueError('Unknown admin action')
         action_id = request.POST.get('id', '').strip()
@@ -2220,6 +2477,7 @@ def action(request, action):
             'setting': f"Marketplace setting '{request.POST.get('key', '').replace('_', ' ')}' saved",
             'monetization-plan': 'Monetization plan saved (checkout remains disabled)',
             'subscription-status': f"Subscription marked {action_status}",
+            'manual-subscription': f"Subscription {request.POST.get('operation', 'change').replace('_', ' ')} applied",
         }
         success_message = success_messages.get(action, 'Administrative action completed successfully.')
         if action == 'user-status':

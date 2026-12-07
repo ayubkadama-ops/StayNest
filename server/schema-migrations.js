@@ -43,7 +43,10 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'owner-workspace-migration.sql',
   'selcom-payments-migration.sql',
   'subscription-audiences-migration.sql',
-  'owner-organizations-migration.sql'
+  'owner-organizations-migration.sql',
+  'organization-membership-migration.sql',
+  'subscription-lifecycle-migration.sql',
+  'subscription-entitlements-migration.sql'
 ]);
 
 async function columnExists(pool, tableName, columnName) {
@@ -94,6 +97,11 @@ async function applyLegacyStatement(pool, statement) {
   try {
     await pool.query(statement);
   } catch (error) {
+    if (/ER_DUP_KEYNAME|duplicate key name/i.test(error.code || error.message || '')
+      && /ALTER TABLE business_agent_invitations\s+ADD INDEX idx_business_agent_membership/i.test(statement)
+      && await indexExists(pool, 'business_agent_invitations', 'idx_business_agent_membership')) {
+      return;
+    }
     if (/unknown column ['`]?specializations['`]? in ['`]?agent_profiles/i.test(error.message || '')
       && /ALTER TABLE agent_profiles\s+ADD COLUMN specializations\b/i.test(statement)
       && /\bADD COLUMN service_areas\b/i.test(statement)

@@ -203,7 +203,8 @@ CREATE TABLE business_agent_invitations (
   business_id BIGINT UNSIGNED NOT NULL,
   agent_user_id BIGINT UNSIGNED NOT NULL,
   invited_by_user_id BIGINT UNSIGNED NOT NULL,
-  status ENUM('pending','accepted','declined','revoked') NOT NULL DEFAULT 'pending',
+  status ENUM('pending','accepted','declined','revoked','suspended') NOT NULL DEFAULT 'pending',
+  organization_role ENUM('manager','agent') NOT NULL DEFAULT 'agent',
   can_manage_organization BOOLEAN NOT NULL DEFAULT FALSE,
   can_manage_properties BOOLEAN NOT NULL DEFAULT FALSE,
   invited_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -212,7 +213,8 @@ CREATE TABLE business_agent_invitations (
   CONSTRAINT fk_business_agent_invitation_agent FOREIGN KEY (agent_user_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_business_agent_invitation_owner FOREIGN KEY (invited_by_user_id) REFERENCES users(id) ON DELETE CASCADE,
   UNIQUE KEY uq_business_agent (business_id, agent_user_id),
-  INDEX idx_business_agent_invitations_agent (agent_user_id, status, invited_at)
+  INDEX idx_business_agent_invitations_agent (agent_user_id, status, invited_at),
+  INDEX idx_business_agent_membership (business_id, status, organization_role)
 ) ENGINE=InnoDB;
 
 CREATE TABLE property_types (
@@ -291,6 +293,8 @@ CREATE TABLE listings (
   INDEX idx_listings_beds_search (status, bedrooms, bathrooms),
   INDEX idx_listings_furnishing_search (status, furnished),
   INDEX idx_listings_size_search (status, property_size),
+  INDEX idx_listings_owner_active_plan (owner_user_id, deleted_at, status, created_at, id),
+  INDEX idx_listings_agent_active_plan (agent_user_id, deleted_at, status, created_at, id),
   INDEX idx_listings_geo (latitude, longitude),
   INDEX idx_listings_price (status, nightly_price, monthly_price, yearly_price),
   FULLTEXT KEY ft_listings_search (title, description, neighborhood, city)
@@ -355,6 +359,22 @@ CREATE TABLE listing_media (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_media_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
   INDEX idx_media_listing (listing_id, sort_order)
+) ENGINE=InnoDB;
+
+CREATE TABLE listing_featured_promotions (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  listing_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  audience ENUM('owners','agents') NOT NULL,
+  days SMALLINT UNSIGNED NOT NULL,
+  starts_at DATETIME NOT NULL,
+  ends_at DATETIME NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_featured_promotion_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
+  CONSTRAINT fk_featured_promotion_user FOREIGN KEY (user_id) REFERENCES users(id),
+  CONSTRAINT chk_featured_promotion_days CHECK (days > 0),
+  INDEX idx_featured_promotion_user_month (user_id, created_at),
+  INDEX idx_featured_promotion_listing_active (listing_id, starts_at, ends_at)
 ) ENGINE=InnoDB;
 
 CREATE TABLE listing_likes (
@@ -509,13 +529,17 @@ CREATE TABLE professional_subscriptions (
   billing_interval ENUM('monthly','yearly','one_time') NOT NULL,
   features_snapshot_json JSON NOT NULL,
   status ENUM('pending_payment','active','expired','cancelled','failed') NOT NULL DEFAULT 'pending_payment',
+  subscription_status ENUM('pending','active','grace','expired','cancelled') NULL,
+  source ENUM('payment','admin','trial') NULL,
   starts_at DATETIME NULL,
   expires_at DATETIME NULL,
+  grace_ends_at DATETIME NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_professional_subscription_user FOREIGN KEY (user_id) REFERENCES users(id),
   INDEX idx_professional_subscription_user (user_id, status, expires_at),
-  INDEX idx_professional_subscription_audience (user_id, audience, status, expires_at)
+  INDEX idx_professional_subscription_audience (user_id, audience, status, expires_at),
+  INDEX idx_professional_subscription_lifecycle (user_id, audience, subscription_status, expires_at)
 ) ENGINE=InnoDB;
 
 CREATE TABLE payments (
@@ -527,6 +551,7 @@ CREATE TABLE payments (
   payment_method ENUM('hosted','wallet_push') NULL,
   provider_payment_id VARCHAR(190) NOT NULL,
   provider_reference VARCHAR(190) NULL,
+  payment_reference VARCHAR(190) NULL,
   checkout_url TEXT NULL,
   provider_customer_id VARCHAR(190) NULL,
   amount DECIMAL(12,2) NOT NULL,
@@ -538,6 +563,7 @@ CREATE TABLE payments (
   CONSTRAINT fk_payment_booking FOREIGN KEY (booking_id) REFERENCES bookings(id),
   CONSTRAINT fk_payment_subscription FOREIGN KEY (subscription_id) REFERENCES professional_subscriptions(id),
   UNIQUE KEY uq_provider_payment (provider, provider_payment_id),
+  UNIQUE KEY uq_payments_payment_reference (payment_reference),
   INDEX idx_payments_status (status, created_at),
   INDEX idx_payment_booking_status (booking_id, status, created_at),
   INDEX idx_payment_subscription (subscription_id, status)

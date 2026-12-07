@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { DeviceEventEmitter } from 'react-native';
 import { emitProfessionalApprovalNotice, type ApprovalContact } from '@/constants/professionalApprovalEvents';
 
 export type RentalMode = '' | 'short_term' | 'long_term';
@@ -235,6 +236,7 @@ export type OwnerManagedOrganization = OwnerOrganization & {
     transactionType: string;
     propertyType: string;
     city: string | null;
+    agentUserId: number | null;
   }[];
   agents: {
     assignmentId: number;
@@ -245,6 +247,7 @@ export type OwnerManagedOrganization = OwnerOrganization & {
     firstName: string;
     lastName: string;
     source: 'owner_created' | 'independent';
+    organizationRole: 'manager' | 'agent';
     canManageOrganization: boolean;
     canManageProperties: boolean;
   }[];
@@ -343,7 +346,7 @@ export type ListingDetails = {
   similar: ListingSummary[];
 };
 
-export type BookingRequestInput =
+type StayBookingRequestInput =
   | {
     listingId: number;
     bookingKind: 'stay';
@@ -351,7 +354,90 @@ export type BookingRequestInput =
     checkOut: string;
     guests: number;
     idempotencyKey: string;
+  };
+
+  export async function getMyEntitlements(): Promise<{
+    userId: number;
+    audiences: Partial<Record<'owners' | 'agents', AudienceEntitlements>>;
+  }> {
+    const payload = await getJson('/api/me/entitlements');
+    if (!isRecord(payload) || !isRecord(payload.entitlements) || !isRecord(payload.entitlements.audiences)) {
+      throw new Error('The server returned an invalid plan entitlements response.');
+    }
+    const audiences: Partial<Record<'owners' | 'agents', AudienceEntitlements>> = {};
+    for (const audience of ['owners', 'agents'] as const) {
+      const value = payload.entitlements.audiences[audience];
+      if (value === undefined) continue;
+      if (!isRecord(value) || !isRecord(value.plan) || !isRecord(value.limits)
+        || !isRecord(value.featureFlags) || !isRecord(value.usage)) {
+        throw new Error('The server returned incomplete plan entitlements.');
+      }
+      const plan = value.plan;
+      const billingInterval = plan.billingInterval;
+      if (typeof plan.planKey !== 'string' || typeof plan.name !== 'string'
+        || typeof plan.priceAmount !== 'number' || typeof plan.currency !== 'string'
+        || typeof plan.status !== 'string'
+        || (billingInterval !== 'monthly' && billingInterval !== 'yearly' && billingInterval !== 'one_time')) {
+        throw new Error('The server returned invalid plan details.');
+      }
+      const limits = Object.fromEntries(Object.entries(value.limits).map(([key, limit]) => {
+        if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 0) {
+          throw new Error(`The server returned an invalid ${key} plan limit.`);
+        }
+        return [key, limit];
+      }));
+      const featureFlags = Object.fromEntries(Object.entries(value.featureFlags).map(([key, enabled]) => {
+        if (typeof enabled !== 'boolean') throw new Error(`The server returned an invalid ${key} plan feature.`);
+        return [key, enabled];
+      }));
+      const usage = Object.fromEntries(Object.entries(value.usage).map(([key, amount]) => {
+        if (key === 'photosPerListing' && isRecord(amount)) {
+          return [key, Object.fromEntries(Object.entries(amount).map(([listingId, count]) => {
+            if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+              throw new Error('The server returned invalid photo usage.');
+            }
+            return [listingId, count];
+          }))];
+        }
+        if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+          throw new Error(`The server returned invalid ${key} usage.`);
+        }
+        return [key, amount];
+      }));
+      audiences[audience] = {
+        audience,
+        plan: {
+          planKey: plan.planKey,
+          name: plan.name,
+          priceAmount: plan.priceAmount,
+          currency: plan.currency,
+          billingInterval,
+          status: plan.status,
+          expiresAt: nullableString(plan.expiresAt, 'plan expiry date'),
+          graceEndsAt: nullableString(plan.graceEndsAt, 'plan grace end date'),
+        },
+        limits,
+        featureFlags,
+        usage: {
+          activeListings: Number(usage.activeListings || 0),
+          organizations: Number(usage.organizations || 0),
+          agents: Number(usage.agents || 0),
+          staff: Number(usage.staff || 0),
+          requestsThisMonth: Number(usage.requestsThisMonth || 0),
+          featuredDaysThisMonth: Number(usage.featuredDaysThisMonth || 0),
+          photosPerListing: isRecord(usage.photosPerListing)
+            ? usage.photosPerListing as Record<string, number>
+            : {},
+          ...usage,
+        },
+      };
+    }
+    return {
+      userId: requiredId(payload.entitlements.userId),
+      audiences,
+    };
   }
+type OtherBookingRequestInput =
   | {
     listingId: number;
     bookingKind: 'viewing';
@@ -377,6 +463,8 @@ export type BookingRequestInput =
     rentalPeriods: number;
     idempotencyKey: string;
   };
+
+export type BookingRequestInput = StayBookingRequestInput | OtherBookingRequestInput;
 
 export type BookingRequestReceipt = {
   bookingId: number;
@@ -560,6 +648,77 @@ export type AgentMonetizationPlan = {
   billingInterval: 'monthly' | 'yearly' | 'one_time';
   features: unknown;
 };
+
+export type AudienceEntitlements = {
+  audience: 'owners' | 'agents';
+  plan: {
+    planKey: string;
+    name: string;
+    priceAmount: number;
+    currency: string;
+    billingInterval: 'monthly' | 'yearly' | 'one_time';
+    status: string;
+    expiresAt: string | null;
+    graceEndsAt: string | null;
+  };
+  limits: Record<string, number>;
+  featureFlags: Record<string, boolean>;
+  usage: {
+    activeListings: number;
+    organizations: number;
+    agents: number;
+    staff: number;
+    requestsThisMonth: number;
+    featuredDaysThisMonth: number;
+    photosPerListing: Record<string, number>;
+    [key: string]: number | Record<string, number>;
+  };
+};
+
+export class MarketplaceApiError extends Error {
+  readonly status: number;
+  readonly code: string | null;
+  readonly limit: string | null;
+  readonly currentUsage: number | null;
+  readonly limitValue: number | boolean | null;
+  readonly suggestedUpgradePlan: {
+    planKey: string;
+    name: string;
+    priceAmount: number;
+    currency: string;
+    billingInterval: string;
+  } | null;
+
+  constructor(message: string, status: number, payload: unknown) {
+    super(message);
+    this.name = 'MarketplaceApiError';
+    this.status = status;
+    this.code = isRecord(payload) && typeof payload.code === 'string' ? payload.code : null;
+    this.limit = isRecord(payload) && typeof payload.limit === 'string' ? payload.limit : null;
+    this.currentUsage = isRecord(payload) && typeof payload.currentUsage === 'number' ? payload.currentUsage : null;
+    this.limitValue = isRecord(payload)
+      && (typeof payload.limitValue === 'number' || typeof payload.limitValue === 'boolean')
+      ? payload.limitValue
+      : null;
+    const upgrade = isRecord(payload) && isRecord(payload.suggestedUpgradePlan)
+      ? payload.suggestedUpgradePlan
+      : null;
+    this.suggestedUpgradePlan = upgrade
+      && typeof upgrade.planKey === 'string'
+      && typeof upgrade.name === 'string'
+      && typeof upgrade.priceAmount === 'number'
+      && typeof upgrade.currency === 'string'
+      && typeof upgrade.billingInterval === 'string'
+      ? {
+        planKey: upgrade.planKey,
+        name: upgrade.name,
+        priceAmount: upgrade.priceAmount,
+        currency: upgrade.currency,
+        billingInterval: upgrade.billingInterval,
+      }
+      : null;
+  }
+}
 
 export async function getPublicSubscriptionPlans(): Promise<AgentMonetizationPlan[]> {
   const payload = await getJson('/api/subscription-plans');
@@ -1580,7 +1739,15 @@ function responseError(payload: unknown, status: number): Error {
   const message = isRecord(payload) && typeof payload.error === 'string'
     ? payload.error
     : `The request failed (HTTP ${status}).`;
-  return new Error(message);
+  if (isRecord(payload) && payload.code === 'PLAN_LIMIT_REACHED') {
+    DeviceEventEmitter.emit('makazigo:plan-limit', {
+      message,
+      limit: typeof payload.limit === 'string' ? payload.limit : null,
+      currentUsage: typeof payload.currentUsage === 'number' ? payload.currentUsage : null,
+      limitValue: typeof payload.limitValue === 'number' ? payload.limitValue : null,
+    });
+  }
+  return new MarketplaceApiError(message, status, payload);
 }
 
 export function resolveMediaUrl(path: string | null, maxWidth?: number): string | null {
@@ -2536,6 +2703,9 @@ export async function getOwnerOrganizations(): Promise<OwnerOrganizations> {
           transactionType: nullableString(item.transactionType, 'property transaction type') || 'stay',
           propertyType: nullableString(item.propertyType, 'property category') || 'property',
           city: nullableString(item.city, 'property city'),
+          agentUserId: item.agentUserId === null || item.agentUserId === undefined
+            ? null
+            : requiredId(item.agentUserId),
         };
       }),
       agents: value.agents.map((item): OwnerManagedOrganization['agents'][number] => {
@@ -2551,6 +2721,7 @@ export async function getOwnerOrganizations(): Promise<OwnerOrganizations> {
           firstName: nullableString(item.firstName, 'agent first name') || '',
           lastName: nullableString(item.lastName, 'agent last name') || '',
           source,
+          organizationRole: item.organizationRole === 'manager' ? 'manager' : 'agent',
           canManageOrganization: item.canManageOrganization === true,
           canManageProperties: item.canManageProperties === true,
         };
@@ -2625,19 +2796,35 @@ export async function linkOwnerPropertyToOrganization(
   if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the property assignment.');
 }
 
+export async function assignOrganizationListingAgent(
+  businessId: number,
+  listingId: number,
+  agentId: number | null,
+): Promise<void> {
+  const payload = await patchJson(
+    `/api/owner/organizations/${businessId}/properties/${listingId}/agent`,
+    { agentId },
+  );
+  if (!isRecord(payload) || payload.ok !== true) {
+    throw new Error('The server did not confirm the listing agent assignment.');
+  }
+}
+
 export async function inviteAgentToOrganization(
   businessId: number,
-  agentId: number,
-  canManageOrganization: boolean,
-  canManageProperties: boolean,
+  input: {
+    agentId?: number;
+    contact?: string;
+    organizationRole: 'manager' | 'agent';
+    canManageProperties?: boolean;
+  },
 ): Promise<void> {
-  if (!Number.isSafeInteger(businessId) || businessId < 1 || !Number.isSafeInteger(agentId) || agentId < 1) {
-    throw new Error('Choose a valid organization and agent.');
+  if (!Number.isSafeInteger(businessId) || businessId < 1
+    || (!Number.isSafeInteger(input.agentId) && !input.contact?.trim())) {
+    throw new Error('Choose a valid organization and agent contact.');
   }
   const payload = await postJson(`/api/owner/organizations/${businessId}/agents`, {
-    agentId,
-    canManageOrganization,
-    canManageProperties,
+    ...input,
   }, true);
   if (!isRecord(payload) || payload.status !== 'pending') throw new Error('The server did not confirm the organization invitation.');
 }
@@ -2645,7 +2832,12 @@ export async function inviteAgentToOrganization(
 export async function updateOrganizationAgent(
   businessId: number,
   invitationId: number,
-  input: { status?: 'revoked'; canManageOrganization?: boolean; canManageProperties?: boolean },
+  input: {
+    status?: 'revoked' | 'suspended' | 'accepted';
+    organizationRole?: 'manager' | 'agent';
+    canManageOrganization?: boolean;
+    canManageProperties?: boolean;
+  },
 ): Promise<void> {
   const payload = await patchJson(`/api/owner/organizations/${businessId}/agents/${invitationId}`, input);
   if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the organization agent update.');

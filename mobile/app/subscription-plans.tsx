@@ -1,18 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet } from 'react-native';
-import { Link, Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { Link, Stack, useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import { playHaptic } from '@/constants/haptics';
 import {
+  createAgentSubscriptionCheckout,
+  getAgentMonetizationPlans,
   getAgentSubscriptions,
+  getMyEntitlements,
   getPublicSubscriptionPlans,
   getTenantSubscriptions,
   type AgentMonetizationPlan,
   type AgentSubscription,
+  type AudienceEntitlements,
 } from '@/constants/marketplaceApi';
 
 const audienceLabels: Record<string, string> = {
@@ -48,8 +53,13 @@ export default function SubscriptionPlansScreen() {
   const { user } = useAuth();
   const [plans, setPlans] = useState<AgentMonetizationPlan[]>([]);
   const [currentPlan, setCurrentPlan] = useState<AgentSubscription | null>(null);
+  const [entitlements, setEntitlements] = useState<AudienceEntitlements | null>(null);
+  const [checkoutAvailable, setCheckoutAvailable] = useState(false);
+  const [busyPlan, setBusyPlan] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const previousPlanKey = useRef<string | null>(null);
   const requestedAudience = Array.isArray(params.audience) ? params.audience[0] : params.audience;
 
   useEffect(() => {
@@ -66,6 +76,8 @@ export default function SubscriptionPlansScreen() {
       const availablePlans = await getPublicSubscriptionPlans();
       setPlans(availablePlans);
       setCurrentPlan(null);
+      setEntitlements(null);
+      setCheckoutAvailable(false);
       if (user?.roles.includes('tenant')) {
         const subscriptions = await getTenantSubscriptions();
         setCurrentPlan(subscriptions.find((subscription) => subscription.status === 'active') ?? null);
@@ -76,8 +88,23 @@ export default function SubscriptionPlansScreen() {
           && user.roles.includes(audienceRole[requestedAudience])
           ? requestedAudience
           : roleAudience;
-        const subscriptions = await getAgentSubscriptions(audience);
+        const [catalog, subscriptions, entitlementData] = await Promise.all([
+          getAgentMonetizationPlans(audience),
+          getAgentSubscriptions(audience),
+          getMyEntitlements(),
+        ]);
+        setPlans(catalog.plans);
+        setCheckoutAvailable(catalog.checkoutAvailable);
         setCurrentPlan(subscriptions.find((subscription) => subscription.status === 'active') ?? null);
+        const currentEntitlements = entitlementData.audiences[audience as 'owners' | 'agents'];
+        setEntitlements(currentEntitlements || null);
+        if (currentEntitlements?.plan.status === 'active'
+          && previousPlanKey.current
+          && previousPlanKey.current !== currentEntitlements.plan.planKey) {
+          void playHaptic('success');
+          setNotice(`${currentEntitlements.plan.name} is now active.`);
+        }
+        previousPlanKey.current = currentEntitlements?.plan.planKey || null;
       }
     } catch (requestError: unknown) {
       setError(requestError instanceof Error ? requestError.message : 'Subscription plans could not be loaded.');
@@ -86,7 +113,36 @@ export default function SubscriptionPlansScreen() {
     }
   }, [requestedAudience, user?.id, user?.roles]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useFocusEffect(useCallback(() => {
+    void refresh();
+    return undefined;
+  }, [refresh]));
+
+  const startCheckout = async (plan: AgentMonetizationPlan) => {
+    if (busyPlan || !checkoutAvailable) return;
+    setBusyPlan(plan.planKey);
+    setError(null);
+    setNotice(null);
+    try {
+      const checkout = await createAgentSubscriptionCheckout(plan.planKey, 'hosted');
+      if (checkout.checkoutUrl) {
+        await Linking.openURL(checkout.checkoutUrl);
+        setNotice('Payment checkout opened. Your plan and limits update after payment is confirmed.');
+      } else {
+        setNotice(checkout.message || 'Payment request created. Your plan updates after payment is confirmed.');
+      }
+      await refresh();
+    } catch (requestError: unknown) {
+      void playHaptic('error');
+      setError(requestError instanceof Error ? requestError.message : 'Checkout could not be started.');
+      await getMyEntitlements().then((data) => {
+        const audience = entitlements?.audience;
+        if (audience) setEntitlements(data.audiences[audience] || null);
+      }).catch((refreshError: unknown) => console.error('Entitlements could not refresh after checkout error:', refreshError));
+    } finally {
+      setBusyPlan(null);
+    }
+  };
 
   const canChoosePlan = (plan: AgentMonetizationPlan) => {
     if (!user) return false;
@@ -116,7 +172,7 @@ export default function SubscriptionPlansScreen() {
         <View style={styles.hero}>
           <Text style={styles.eyebrow}>Makazi Go memberships</Text>
           <Text accessibilityRole="header" style={styles.title}>A plan for your next move</Text>
-          <Text style={styles.description}>Compare current features and prices for tenants and property professionals. Freemium is available; paid renewals are manual.</Text>
+          <Text style={styles.description}>Compare the plans, monthly and annual prices, feature limits, and current usage for your role. Paid plans activate after payment confirmation.</Text>
           <Link href={returnTo as Href} asChild>
             <Pressable accessibilityRole="link" style={styles.secondaryButton}>
               <Text style={styles.secondaryText}>Continue to Makazi Go</Text>
@@ -124,7 +180,41 @@ export default function SubscriptionPlansScreen() {
           </Link>
         </View>
 
-        {currentPlan ? (
+        {entitlements ? (
+          <View style={styles.currentPlan}>
+            <Text style={styles.eyebrow}>Current plan · {entitlements.plan.status}</Text>
+            <Text style={styles.planTitle}>{entitlements.plan.name}</Text>
+            <Text style={styles.meta}>
+              {entitlements.plan.currency} {entitlements.plan.priceAmount.toLocaleString()} · {intervalLabel(entitlements.plan.billingInterval)}
+              {entitlements.plan.expiresAt ? ` · ends ${entitlements.plan.expiresAt.slice(0, 10)}` : ''}
+            </Text>
+            {entitlements.plan.status === 'grace' && entitlements.plan.graceEndsAt ? (
+              <Text style={styles.warning}>Grace period ends {entitlements.plan.graceEndsAt.slice(0, 10)}. Paid limits remain available until then.</Text>
+            ) : null}
+            {[
+              ['Active listings', entitlements.usage.activeListings, entitlements.limits.max_active_listings],
+              ['Organizations', entitlements.usage.organizations, entitlements.limits.max_organizations],
+              ['Agents', entitlements.usage.agents, entitlements.limits.max_agents_across_organizations],
+              ['Requests this month', entitlements.usage.requestsThisMonth, entitlements.limits.max_booking_requests_per_month],
+            ].map(([label, used, limit]) => {
+              const maximum = typeof limit === 'number' ? limit : null;
+              const current = Number(used);
+              return (
+                <View key={String(label)} style={styles.usageMeter}>
+                  <View style={styles.usageHeading}>
+                    <Text style={styles.meta}>{label}</Text>
+                    <Text style={styles.meta}>{current} of {maximum ?? 'unlimited'}</Text>
+                  </View>
+                  {maximum !== null ? (
+                    <View style={styles.usageTrack}>
+                      <View style={[styles.usageFill, { width: `${maximum > 0 ? Math.min(100, current / maximum * 100) : 100}%` }]} />
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        ) : currentPlan ? (
           <View style={styles.currentPlan}>
             <Text style={styles.eyebrow}>Your current plan</Text>
             <Text style={styles.planTitle}>{currentPlan.planName}</Text>
@@ -140,6 +230,7 @@ export default function SubscriptionPlansScreen() {
             </Pressable>
           </View>
         ) : null}
+        {notice ? <View accessibilityRole="status" style={styles.noticeCard}><Text style={styles.noticeText}>{notice}</Text></View> : null}
 
         {error ? (
           <View accessibilityRole="alert" style={styles.errorCard}>
@@ -157,7 +248,8 @@ export default function SubscriptionPlansScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>All plans &amp; prices</Text>
           {plans.map((plan) => {
-            const isCurrent = currentPlan?.planKey === plan.planKey && currentPlan.status === 'active';
+            const isCurrent = entitlements?.plan.planKey === plan.planKey
+              || (currentPlan?.planKey === plan.planKey && currentPlan.status === 'active');
             const rows = featureRows(plan.features);
             return (
               <View key={`${plan.audience}-${plan.planKey}`} style={styles.planCard}>
@@ -173,14 +265,29 @@ export default function SubscriptionPlansScreen() {
                 )) : null}
                 {isCurrent ? <Text style={styles.currentLabel}>Your current plan</Text> : null}
                 {canChoosePlan(plan) ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => openPlanManager(plan.audience)}
-                    style={isCurrent ? styles.secondaryButton : styles.primaryButton}>
-                    <Text style={isCurrent ? styles.secondaryText : styles.primaryText}>
-                      {isCurrent ? 'Manage this plan' : plan.priceAmount === 0 ? 'View Freemium details' : 'Choose this plan'}
-                    </Text>
-                  </Pressable>
+                  plan.audience === 'owners' || plan.audience === 'agents' ? (
+                    plan.priceAmount > 0 && !checkoutAvailable ? (
+                      <Text style={styles.lockedBadge}>🔒 Payment coming soon</Text>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={busyPlan !== null || isCurrent}
+                        onPress={() => plan.priceAmount > 0
+                          ? void startCheckout(plan)
+                          : openPlanManager(plan.audience)}
+                        style={[isCurrent ? styles.secondaryButton : styles.primaryButton, busyPlan !== null && styles.disabled]}>
+                        <Text style={isCurrent ? styles.secondaryText : styles.primaryText}>
+                          {busyPlan === plan.planKey ? 'Starting checkout…' : isCurrent
+                            ? 'Current plan'
+                            : plan.priceAmount === 0 ? 'View free plan' : 'Upgrade · start payment'}
+                        </Text>
+                      </Pressable>
+                    )
+                  ) : (
+                    <Pressable accessibilityRole="button" onPress={() => openPlanManager(plan.audience)} style={styles.secondaryButton}>
+                      <Text style={styles.secondaryText}>Manage this plan</Text>
+                    </Pressable>
+                  )
                 ) : user ? (
                   <Text style={styles.audienceNote}>Available to {audienceLabels[plan.audience] || 'eligible'} accounts.</Text>
                 ) : (
@@ -207,6 +314,13 @@ const styles = StyleSheet.create({
   title: { color: '#16352b', fontSize: 30, fontWeight: '800', lineHeight: 36 },
   description: { color: '#63756e', fontSize: 15, lineHeight: 22 },
   currentPlan: { backgroundColor: '#fff', borderColor: '#b8d7c4', borderRadius: 18, borderWidth: 1, gap: 9, padding: 17 },
+  warning: { color: '#8a5b05', backgroundColor: '#fff6db', borderRadius: 10, padding: 10 },
+  usageMeter: { gap: 5 },
+  usageHeading: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
+  usageTrack: { height: 6, backgroundColor: '#e3ece6', borderRadius: 99, overflow: 'hidden' },
+  usageFill: { height: 6, backgroundColor: '#087f5b', borderRadius: 99 },
+  noticeCard: { backgroundColor: '#eaf3ed', borderRadius: 14, padding: 14 },
+  noticeText: { color: '#245343', fontSize: 14 },
   section: { gap: 12, marginTop: 6 },
   sectionTitle: { color: '#16352b', fontSize: 21, fontWeight: '800' },
   planCard: { backgroundColor: '#fff', borderColor: '#e1eae5', borderRadius: 18, borderWidth: 1, gap: 9, padding: 17 },
@@ -217,6 +331,8 @@ const styles = StyleSheet.create({
   feature: { color: '#50635a', fontSize: 13, lineHeight: 19 },
   currentLabel: { color: '#087f5b', fontSize: 13, fontWeight: '800' },
   audienceNote: { color: '#63756e', fontSize: 12 },
+  lockedBadge: { color: '#63756e', fontSize: 13, fontWeight: '700' },
+  disabled: { opacity: 0.55 },
   primaryButton: { alignItems: 'center', alignSelf: 'flex-start', backgroundColor: '#087f5b', borderRadius: 999, marginTop: 5, paddingHorizontal: 17, paddingVertical: 12 },
   primaryText: { color: '#fff', fontSize: 13, fontWeight: '800' },
   secondaryButton: { alignItems: 'center', alignSelf: 'flex-start', borderColor: '#b5c9bd', borderRadius: 999, borderWidth: 1, marginTop: 5, paddingHorizontal: 17, paddingVertical: 11 },
