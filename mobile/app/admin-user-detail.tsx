@@ -186,8 +186,17 @@ export default function AdminUserDetailScreen() {
       <SafeAreaView edges={['top']} style={styles.safeArea}>
         <StatusBar style="dark" />
         <View style={styles.centered}>
-          <Text style={styles.title}>Account unavailable</Text>
+          <Text style={styles.title}>{error ? 'Could not load user details' : 'Account not found'}</Text>
           <Text accessibilityRole="alert" style={styles.bodyText}>{error || 'The account could not be found.'}</Text>
+          {error ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={loading}
+              onPress={refresh}
+              style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>Try again</Text>
+            </Pressable>
+          ) : null}
           <Pressable accessibilityRole="button" onPress={() => router.replace('/admin-users')} style={styles.primaryButton}>
             <Text style={styles.primaryButtonText}>Back to users</Text>
           </Pressable>

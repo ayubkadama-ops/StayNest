@@ -220,7 +220,40 @@ export type OwnerOrganization = {
   countryCode: string | null;
   status: AdminBusinessStatus;
   directPublishEnabled: boolean;
+  publicProfileEnabled: boolean;
+  publicDescription: string;
   documents: OwnerBusinessDocument[];
+};
+
+export type OwnerManagedOrganization = OwnerOrganization & {
+  properties: {
+    id: number;
+    title: string;
+    slug: string | null;
+    status: string;
+    bookingMode: string;
+    transactionType: string;
+    propertyType: string;
+    city: string | null;
+  }[];
+  agents: {
+    assignmentId: number;
+    userId: number;
+    label: string;
+    status: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+    source: 'owner_created' | 'independent';
+    canManageOrganization: boolean;
+    canManageProperties: boolean;
+  }[];
+};
+
+export type OwnerOrganizations = {
+  organizations: OwnerManagedOrganization[];
+  organizationLimit: number;
+  subscription: { planName: string; planKey: string | null };
 };
 
 export type OwnerDashboard = {
@@ -616,6 +649,7 @@ export type AgentListing = {
 };
 
 export type AgentListingInput = {
+  businessId: string;
   title: string;
   description: string;
   propertyType: string;
@@ -2473,11 +2507,68 @@ function parseOwnerOrganization(value: Record<string, unknown>): OwnerOrganizati
     countryCode: nullableString(value.countryCode, 'country code'),
     status,
     directPublishEnabled: value.directPublishEnabled === true,
+    publicProfileEnabled: value.publicProfileEnabled === true,
+    publicDescription: nullableString(value.publicDescription, 'organization public description') || '',
     documents,
   };
 }
 
+export async function getOwnerOrganizations(): Promise<OwnerOrganizations> {
+  const payload = await getJson('/api/owner/organizations');
+  if (!isRecord(payload) || !Array.isArray(payload.organizations) || !isRecord(payload.subscription)) {
+    throw new Error('The server returned an invalid organization list.');
+  }
+  const organizations = payload.organizations.map((value): OwnerManagedOrganization => {
+    if (!isRecord(value) || !Array.isArray(value.properties) || !Array.isArray(value.agents)) {
+      throw new Error('The server returned an invalid organization record.');
+    }
+    const organization = parseOwnerOrganization(value);
+    return {
+      ...organization,
+      properties: value.properties.map((item) => {
+        if (!isRecord(item)) throw new Error('The server returned an invalid organization property.');
+        return {
+          id: requiredId(item.id),
+          title: nullableString(item.title, 'property title') || 'Untitled property',
+          slug: nullableString(item.slug, 'property slug'),
+          status: nullableString(item.status, 'property status') || 'unknown',
+          bookingMode: nullableString(item.bookingMode, 'property booking mode') || 'request',
+          transactionType: nullableString(item.transactionType, 'property transaction type') || 'stay',
+          propertyType: nullableString(item.propertyType, 'property category') || 'property',
+          city: nullableString(item.city, 'property city'),
+        };
+      }),
+      agents: value.agents.map((item): OwnerManagedOrganization['agents'][number] => {
+        if (!isRecord(item)) throw new Error('The server returned an invalid organization agent.');
+        const source = item.source === 'owner_created' || item.source === 'independent' ? item.source : null;
+        if (!source) throw new Error('The server returned an unsupported organization agent source.');
+        return {
+          assignmentId: requiredId(item.assignmentId),
+          userId: requiredId(item.userId),
+          label: nullableString(item.label, 'agent label') || '',
+          status: nullableString(item.status, 'agent status') || 'pending',
+          email: nullableString(item.email, 'agent email') || '',
+          firstName: nullableString(item.firstName, 'agent first name') || '',
+          lastName: nullableString(item.lastName, 'agent last name') || '',
+          source,
+          canManageOrganization: item.canManageOrganization === true,
+          canManageProperties: item.canManageProperties === true,
+        };
+      }),
+    };
+  });
+  return {
+    organizations,
+    organizationLimit: requiredAgentCount(payload.organizationLimit, 'organization plan limit'),
+    subscription: {
+      planName: nullableString(payload.subscription.planName, 'owner plan name') || 'Freemium Owner',
+      planKey: nullableString(payload.subscription.planKey, 'owner plan key'),
+    },
+  };
+}
+
 export async function submitOwnerOrganization(input: {
+  businessId?: number;
   legalName: string;
   registrationNumber: string;
   licenseNumber: string;
@@ -2486,6 +2577,7 @@ export async function submitOwnerOrganization(input: {
   documents: Record<OwnerBusinessDocument['documentType'], { file: Blob; filename: string }>;
 }): Promise<OwnerOrganization> {
   const form = new FormData();
+  if (input.businessId) form.append('businessId', String(input.businessId));
   form.append('legalName', input.legalName.trim());
   form.append('registrationNumber', input.registrationNumber.trim());
   form.append('licenseNumber', input.licenseNumber.trim());
@@ -2494,7 +2586,7 @@ export async function submitOwnerOrganization(input: {
   for (const [type, document] of Object.entries(input.documents)) {
     form.append(type, document.file, document.filename);
   }
-  const response = await fetch(apiUrl('/api/owner/organization'), {
+  const response = await fetch(apiUrl('/api/owner/organizations'), {
     method: 'POST',
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
@@ -2506,6 +2598,177 @@ export async function submitOwnerOrganization(input: {
     throw new Error('The server did not confirm the owner organization submission.');
   }
   return parseOwnerOrganization(payload.organization);
+}
+
+export async function setOwnerOrganizationPublicity(
+  businessId: number,
+  publicProfileEnabled: boolean,
+  publicDescription: string,
+): Promise<void> {
+  if (!Number.isSafeInteger(businessId) || businessId < 1) throw new Error('Choose a valid organization.');
+  const payload = await patchJson(`/api/owner/organizations/${businessId}`, {
+    publicProfileEnabled,
+    publicDescription,
+  });
+  if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the organization visibility update.');
+}
+
+export async function linkOwnerPropertyToOrganization(
+  businessId: number,
+  listingId: number,
+  linked: boolean,
+): Promise<void> {
+  if (!Number.isSafeInteger(businessId) || businessId < 1 || !Number.isSafeInteger(listingId) || listingId < 1) {
+    throw new Error('Choose a valid organization and property.');
+  }
+  const payload = await patchJson(`/api/owner/organizations/${businessId}/properties/${listingId}`, { linked });
+  if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the property assignment.');
+}
+
+export async function inviteAgentToOrganization(
+  businessId: number,
+  agentId: number,
+  canManageOrganization: boolean,
+  canManageProperties: boolean,
+): Promise<void> {
+  if (!Number.isSafeInteger(businessId) || businessId < 1 || !Number.isSafeInteger(agentId) || agentId < 1) {
+    throw new Error('Choose a valid organization and agent.');
+  }
+  const payload = await postJson(`/api/owner/organizations/${businessId}/agents`, {
+    agentId,
+    canManageOrganization,
+    canManageProperties,
+  }, true);
+  if (!isRecord(payload) || payload.status !== 'pending') throw new Error('The server did not confirm the organization invitation.');
+}
+
+export async function updateOrganizationAgent(
+  businessId: number,
+  invitationId: number,
+  input: { status?: 'revoked'; canManageOrganization?: boolean; canManageProperties?: boolean },
+): Promise<void> {
+  const payload = await patchJson(`/api/owner/organizations/${businessId}/agents/${invitationId}`, input);
+  if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the organization agent update.');
+}
+
+export type PublicOrganization = {
+  id: number;
+  legalName: string;
+  publicDescription: string;
+  countryCode: string | null;
+  owner: { id: number; firstName: string; lastName: string };
+  properties: {
+    id: number;
+    title: string;
+    slug: string | null;
+    city: string | null;
+    bookingMode: string;
+    transactionType: string;
+    nightlyPrice: number | null;
+    monthlyPrice: number | null;
+    yearlyPrice: number | null;
+    salePrice: number | null;
+    currency: string;
+    propertyType: string;
+  }[];
+  agents: {
+    id: number;
+    firstName: string;
+    lastName: string;
+    avatarUrl: string | null;
+    city: string | null;
+    source: string;
+  }[];
+};
+
+export async function getPublicOrganization(businessId: number): Promise<PublicOrganization> {
+  if (!Number.isSafeInteger(businessId) || businessId < 1) throw new Error('Choose a valid organization.');
+  const payload = await getJson(`/api/organizations/${businessId}`);
+  if (!isRecord(payload) || !isRecord(payload.organization)) {
+    throw new Error('The server returned an invalid public organization profile.');
+  }
+  const organization = payload.organization;
+  const owner = organization.owner;
+  const properties = organization.properties;
+  const agents = organization.agents;
+  if (!isRecord(owner) || !Array.isArray(properties) || !Array.isArray(agents)) {
+    throw new Error('The server returned an invalid public organization profile.');
+  }
+  return {
+    id: requiredId(organization.id),
+    legalName: nullableString(organization.legalName, 'organization name') || '',
+    publicDescription: nullableString(organization.publicDescription, 'organization description') || '',
+    countryCode: nullableString(organization.countryCode, 'organization country code'),
+    owner: {
+      id: requiredId(owner.id),
+      firstName: nullableString(owner.firstName, 'owner first name') || '',
+      lastName: nullableString(owner.lastName, 'owner last name') || '',
+    },
+    properties: properties.map((item) => {
+      if (!isRecord(item)) throw new Error('The server returned an invalid public organization property.');
+      return {
+        id: requiredId(item.id),
+        title: nullableString(item.title, 'property title') || '',
+        slug: nullableString(item.slug, 'property slug'),
+        city: nullableString(item.city, 'property city'),
+        bookingMode: nullableString(item.bookingMode, 'property booking mode') || 'request',
+        transactionType: nullableString(item.transactionType, 'property transaction type') || 'stay',
+        nightlyPrice: nullableNumber(item.nightlyPrice, 'nightly price'),
+        monthlyPrice: nullableNumber(item.monthlyPrice, 'monthly price'),
+        yearlyPrice: nullableNumber(item.yearlyPrice, 'yearly price'),
+        salePrice: nullableNumber(item.salePrice, 'sale price'),
+        currency: nullableString(item.currency, 'property currency') || 'TZS',
+        propertyType: nullableString(item.propertyType, 'property category') || 'property',
+      };
+    }),
+    agents: agents.map((item) => {
+      if (!isRecord(item)) throw new Error('The server returned an invalid public organization agent.');
+      return {
+        id: requiredId(item.id),
+        firstName: nullableString(item.firstName, 'agent first name') || '',
+        lastName: nullableString(item.lastName, 'agent last name') || '',
+        avatarUrl: nullableString(item.avatarUrl, 'agent avatar'),
+        city: nullableString(item.city, 'agent city'),
+        source: nullableString(item.source, 'agent source') || 'agent',
+      };
+    }),
+  };
+}
+
+export type OrganizationInvitation = {
+  id: number;
+  organizationId: number;
+  status: string;
+  canManageOrganization: boolean;
+  canManageProperties: boolean;
+  invitedAt: string;
+  organizationName: string;
+  ownerName: string;
+};
+
+export async function getOrganizationInvitations(): Promise<OrganizationInvitation[]> {
+  const payload = await getJson('/api/agent/organization-invitations');
+  if (!isRecord(payload) || !Array.isArray(payload.invitations)) throw new Error('The server returned an invalid organization invitation list.');
+  return payload.invitations.map((item): OrganizationInvitation => {
+    if (!isRecord(item)) throw new Error('The server returned an invalid organization invitation.');
+    return {
+      id: requiredId(item.id),
+      organizationId: requiredId(item.organizationId),
+      status: nullableString(item.status, 'organization invitation status') || 'pending',
+      canManageOrganization: item.canManageOrganization === true,
+      canManageProperties: item.canManageProperties === true,
+      invitedAt: nullableString(item.invitedAt, 'invitation date') || '',
+      organizationName: nullableString(item.organizationName, 'organization name') || '',
+      ownerName: [nullableString(item.ownerFirstName, 'owner first name'), nullableString(item.ownerLastName, 'owner last name')]
+        .filter(Boolean).join(' '),
+    };
+  });
+}
+
+export async function decideOrganizationInvitation(id: number, status: 'accepted' | 'declined'): Promise<void> {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid organization invitation.');
+  const payload = await postJson(`/api/agent/organization-invitations/${id}/decision`, { status }, true);
+  if (!isRecord(payload) || payload.status !== status) throw new Error('The server did not confirm your organization invitation response.');
 }
 
 export async function inviteAgentToOwnerListing(listingId: number, agentId: number): Promise<void> {
@@ -2525,6 +2788,7 @@ export async function revokeAgentFromOwnerListing(listingId: number): Promise<vo
 }
 
 export async function createAgentSubagent(input: {
+  businessId?: number;
   email: string;
   phone: string;
   location: string;

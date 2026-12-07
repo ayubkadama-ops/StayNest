@@ -6,7 +6,7 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -40,6 +40,9 @@ const emptyMember: NewTeamMember = {
 };
 
 export default function AgentTeamScreen() {
+  const params = useLocalSearchParams<{ businessId?: string | string[] }>();
+  const rawBusinessId = Array.isArray(params.businessId) ? params.businessId[0] : params.businessId;
+  const businessId = rawBusinessId && /^[1-9]\d*$/.test(rawBusinessId) ? Number(rawBusinessId) : undefined;
   const { user } = useAuth();
   const [settings, setSettings] = useState<AgentTeamSettings | null>(null);
   const [newMember, setNewMember] = useState(emptyMember);
@@ -79,7 +82,7 @@ export default function AgentTeamScreen() {
     setError(null);
     setMessage('');
     try {
-      await createAgentSubagent({ ...newMember, permissions: selectedPermissions });
+      await createAgentSubagent({ ...newMember, permissions: selectedPermissions, ...(businessId ? { businessId } : {}) });
       setNewMember(emptyMember);
       setMessage('Team member added. Founder approval is required before they can sign in.');
       load();
@@ -125,7 +128,10 @@ export default function AgentTeamScreen() {
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text style={styles.eyebrow}>{user?.roles.includes('property_owner') ? 'OWNER WORKSPACE' : 'PROFESSIONAL WORKSPACE'}</Text>
           <Text accessibilityRole="header" style={styles.title}>Manage your team</Text>
-          <Text style={styles.bodyText}>Access is enforced by the shared API for every request. Newly added sub-agents remain pending until founder approval.</Text>
+          <Text style={styles.bodyText}>
+            Access is enforced by the shared API for every request. Newly added sub-agents remain pending until founder approval.
+            {businessId ? ' This new team account will be linked to the selected organization.' : ''}
+          </Text>
           {settings?.subagents.map((member) => (
             <View key={member.id} style={styles.card}>
               <Text style={styles.memberName}>{[member.firstName, member.lastName].filter(Boolean).join(' ') || member.email}</Text>

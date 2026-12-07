@@ -31,6 +31,7 @@ type UploadAsset = { uri: string; name: string; mimeType: string };
 type ListingForm = AgentListingInput;
 
 const initialForm: ListingForm = {
+  businessId: '',
   title: '',
   description: '',
   propertyType: 'house',
@@ -124,11 +125,13 @@ function withTransaction(
 }
 
 export default function AgentListingScreen() {
-  const params = useLocalSearchParams<{ id?: string | string[]; category?: string | string[] }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; category?: string | string[]; businessId?: string | string[] }>();
   const rawId = Array.isArray(params.id) ? params.id[0] : params.id;
   const rawCategory = Array.isArray(params.category) ? params.category[0] : params.category;
+  const rawBusinessId = Array.isArray(params.businessId) ? params.businessId[0] : params.businessId;
   const requestedCategory = isListingCategory(rawCategory) ? rawCategory : null;
   const listingId = rawId && /^[1-9]\d*$/.test(rawId) ? Number(rawId) : null;
+  const requestedBusinessId = rawBusinessId && /^[1-9]\d*$/.test(rawBusinessId) ? rawBusinessId : '';
   const router = useRouter();
   const { user, loading: authLoading, error: authError } = useAuth();
   const [form, setForm] = useState<ListingForm>(() => formForCategory(requestedCategory));
@@ -156,8 +159,8 @@ export default function AgentListingScreen() {
   ), [form.propertyType]);
 
   useEffect(() => {
-    if (!listingId) setForm(formForCategory(requestedCategory));
-  }, [listingId, requestedCategory]);
+    if (!listingId) setForm({ ...formForCategory(requestedCategory), businessId: requestedBusinessId });
+  }, [listingId, requestedBusinessId, requestedCategory]);
 
   useEffect(() => {
     if (!rawId) return;

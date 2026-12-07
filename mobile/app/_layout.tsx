@@ -187,6 +187,8 @@ function RootLayoutNav() {
           <Stack.Screen name="admin-user-detail" options={{ headerShown: false }} />
           <Stack.Screen name="admin-users" options={{ headerShown: false }} />
           <Stack.Screen name="owner-workspace" options={{ headerShown: false }} />
+          <Stack.Screen name="owner-organization" options={{ headerShown: false }} />
+          <Stack.Screen name="organization" options={{ headerShown: false }} />
         </Stack>
         <PersistentNavigation />
         <TemporaryPasswordRedirect />
@@ -240,7 +242,11 @@ function NotificationResponseRouter() {
       const bookingId = Number(data.bookingId);
       const listingId = Number(data.listingId);
       const businessId = Number(data.businessId);
-      if (Number.isSafeInteger(conversationId) && conversationId > 0
+      const organizationInvitationId = Number(data.organizationInvitationId);
+      const notificationType = String(data.type || '');
+      if (Number.isSafeInteger(organizationInvitationId) && organizationInvitationId > 0) {
+        router.push({ pathname: '/notifications', params: { invitationId: String(organizationInvitationId) } });
+      } else if (Number.isSafeInteger(conversationId) && conversationId > 0
         && Number.isSafeInteger(senderId) && senderId > 0) {
         router.push({
           pathname: '/conversation',
@@ -251,7 +257,14 @@ function NotificationResponseRouter() {
       } else if (Number.isSafeInteger(listingId) && listingId > 0) {
         router.push({ pathname: '/listing', params: { id: String(listingId) } });
       } else if (Number.isSafeInteger(businessId) && businessId > 0) {
-        router.push((user?.roles.includes('administrator') ? '/admin-operations?section=businesses' : '/owner-workspace') as Href);
+        const destination = notificationType === 'organization_agent_revoked'
+          ? '/notifications'
+          : user?.roles.includes('administrator')
+            ? '/admin-operations?section=businesses'
+            : user?.roles.includes('property_owner')
+              ? `/owner-organization?businessId=${businessId}`
+              : `/organization?id=${businessId}`;
+        router.push(destination as Href);
       } else {
         router.push('/notifications');
       }

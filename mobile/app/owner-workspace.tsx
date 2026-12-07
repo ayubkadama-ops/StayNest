@@ -5,11 +5,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput,
-  Platform,
 } from 'react-native';
-import { File as ExpoFile } from 'expo-file-system';
-import * as DocumentPicker from 'expo-document-picker';
 import { Link, Stack, useFocusEffect, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,65 +16,27 @@ import { playHaptic } from '@/constants/haptics';
 import {
   getAgentDirectory,
   getOwnerDashboard,
+  getOwnerOrganizations,
   inviteAgentToOwnerListing,
   revokeAgentFromOwnerListing,
-  submitOwnerOrganization,
   type AgentDirectoryItem,
-  type OwnerBusinessDocument,
   type OwnerDashboard,
+  type OwnerManagedOrganization,
 } from '@/constants/marketplaceApi';
-
-type DocumentType = OwnerBusinessDocument['documentType'];
-type SelectedDocument = { file: Blob; filename: string };
-
-const documentOptions: { key: DocumentType; label: string }[] = [
-  { key: 'registration_certificate', label: 'Organization registration / BRELA certificate' },
-  { key: 'tax_certificate', label: 'TRA / tax certificate' },
-  { key: 'business_license', label: 'Business license' },
-];
-
-const emptyOrganizationForm = {
-  legalName: '',
-  registrationNumber: '',
-  licenseNumber: '',
-  taxIdentifier: '',
-  countryCode: 'TZ',
-};
 
 function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-async function selectedBusinessDocument(asset: DocumentPicker.DocumentPickerAsset): Promise<SelectedDocument> {
-  const mimeType = asset.mimeType?.toLowerCase() || '';
-  if (!['application/pdf', 'image/jpeg', 'image/png'].includes(mimeType)) {
-    throw new Error('Choose a PDF, JPG, or PNG organization document.');
-  }
-  if (asset.size && asset.size > 8 * 1024 * 1024) throw new Error('Each organization document must be 8 MB or smaller.');
-  const file = Platform.OS === 'web'
-    ? new globalThis.File(
-      [await fetch(asset.uri).then((response) => {
-        if (!response.ok) throw new Error('The selected organization document could not be read.');
-        return response.blob();
-      })],
-      asset.name,
-      { type: mimeType },
-    )
-    : new ExpoFile(asset.uri);
-  if (file.size > 8 * 1024 * 1024) throw new Error('Each organization document must be 8 MB or smaller.');
-  return { file, filename: asset.name };
-}
-
 export default function OwnerWorkspaceScreen() {
   const { user, loading: sessionLoading } = useAuth();
   const [dashboard, setDashboard] = useState<OwnerDashboard | null>(null);
-  const [organizationForm, setOrganizationForm] = useState(emptyOrganizationForm);
-  const [documents, setDocuments] = useState<Partial<Record<DocumentType, SelectedDocument>>>({});
+  const [organizations, setOrganizations] = useState<OwnerManagedOrganization[]>([]);
+  const [organizationLimit, setOrganizationLimit] = useState(1);
   const [agents, setAgents] = useState<AgentDirectoryItem[]>([]);
   const [agentPickerListing, setAgentPickerListing] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [busy, setBusy] = useState(false);
   const [busyListingId, setBusyListingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -94,19 +52,12 @@ export default function OwnerWorkspaceScreen() {
     let active = true;
     setLoading(true);
     setError(null);
-    void getOwnerDashboard()
-      .then((result) => {
+    void Promise.all([getOwnerDashboard(), getOwnerOrganizations()])
+      .then(([result, catalog]) => {
         if (!active) return;
         setDashboard(result);
-        if (result.organization) {
-          setOrganizationForm({
-            legalName: result.organization.legalName,
-            registrationNumber: result.organization.registrationNumber || '',
-            licenseNumber: result.organization.licenseNumber || '',
-            taxIdentifier: result.organization.taxIdentifier || '',
-            countryCode: result.organization.countryCode || 'TZ',
-          });
-        }
+        setOrganizations(catalog.organizations);
+        setOrganizationLimit(catalog.organizationLimit);
       })
       .catch((requestError: unknown) => {
         if (active) setError(messageOf(requestError, 'Owner workspace could not be loaded.'));
@@ -116,47 +67,6 @@ export default function OwnerWorkspaceScreen() {
       });
     return () => { active = false; };
   }, [canUseWorkspace, refreshKey, sessionLoading]));
-
-  const pickDocument = async (type: DocumentType) => {
-    setError(null);
-    try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: ['application/pdf', 'image/jpeg', 'image/png'],
-        copyToCacheDirectory: true,
-      });
-      if (!result.canceled && result.assets[0]) {
-        const document = await selectedBusinessDocument(result.assets[0]);
-        setDocuments((current) => ({ ...current, [type]: document }));
-      }
-    } catch (pickerError: unknown) {
-      setError(messageOf(pickerError, 'The organization document could not be selected.'));
-    }
-  };
-
-  const submitOrganization = async () => {
-    if (busy) return;
-    const missing = documentOptions.find(({ key }) => !documents[key]);
-    if (missing) {
-      setError(`Upload the ${missing.label.toLowerCase()} before submitting.`);
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const submitted = await submitOwnerOrganization({
-        ...organizationForm,
-        documents: documents as Record<DocumentType, SelectedDocument>,
-      });
-      setDocuments({});
-      setMessage(`Organization submitted. Current status: ${submitted.status}.`);
-      setRefreshKey((key) => key + 1);
-    } catch (requestError: unknown) {
-      setError(messageOf(requestError, 'Organization documents could not be submitted.'));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const loadAgentChoices = async (listingId: number) => {
     setError(null);
@@ -234,7 +144,6 @@ export default function OwnerWorkspaceScreen() {
   }
 
   const organization = dashboard?.organization;
-  const existingTypes = new Set(organization?.documents.map((document) => document.documentType) || []);
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -269,37 +178,49 @@ export default function OwnerWorkspaceScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Organization verification</Text>
+          <Text style={styles.sectionTitle}>Organizations</Text>
           <Text style={styles.bodyText}>
-            {organization
-              ? `Application: ${organization.legalName} · ${organization.status}. Updating a verified application sends it back for review and disables direct publishing until re-approved.`
-              : 'Submit your legal registration, TRA/tax certificate, and business license for administrator review.'}
+            {organizations.length} of {organizationLimit} organization(s) used on your current owner plan.
           </Text>
-          {organization ? (
-            <View style={styles.documentList}>
-              {documentOptions.map(({ key, label }) => (
-                <Text key={key} style={styles.documentText}>
-                  {existingTypes.has(key) ? '✓' : '•'} {label}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-          <Field label="Registered organization name" value={organizationForm.legalName} onChangeText={(legalName) => setOrganizationForm((current) => ({ ...current, legalName }))} />
-          <Field label="Registration number" value={organizationForm.registrationNumber} onChangeText={(registrationNumber) => setOrganizationForm((current) => ({ ...current, registrationNumber }))} />
-          <Field label="Business license number" value={organizationForm.licenseNumber} onChangeText={(licenseNumber) => setOrganizationForm((current) => ({ ...current, licenseNumber }))} />
-          <Field label="TRA / tax identifier" value={organizationForm.taxIdentifier} onChangeText={(taxIdentifier) => setOrganizationForm((current) => ({ ...current, taxIdentifier }))} />
-          <Field label="Country code" value={organizationForm.countryCode} onChangeText={(countryCode) => setOrganizationForm((current) => ({ ...current, countryCode: countryCode.toUpperCase().slice(0, 2) }))} />
-          {documentOptions.map(({ key, label }) => (
-            <Pressable accessibilityRole="button" key={key} onPress={() => void pickDocument(key)} style={styles.documentButton}>
-              <Text style={styles.documentButtonText}>
-                {documents[key] ? documents[key]?.filename : `Choose ${label}`}
-              </Text>
+          <Link href={'/subscription-plans' as Href} asChild>
+            <Pressable accessibilityRole="link" style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>View plans and organization limits</Text>
             </Pressable>
+          </Link>
+          {organizations.map((item) => (
+            <View key={item.id} style={styles.organizationCard}>
+              <Text style={styles.listingTitle}>{item.legalName}</Text>
+              <Text style={styles.bodyText}>
+                {item.status.replace(/_/g, ' ')} · {item.properties.length} properties · {item.agents.length} agents
+              </Text>
+              <Text style={styles.note}>
+                Public profile: {item.publicProfileEnabled ? 'visible' : 'private'}
+              </Text>
+              <View style={styles.organizationActions}>
+                <Link href={`/owner-organization?businessId=${item.id}` as Href} asChild>
+                  <Pressable accessibilityRole="link" style={styles.primaryButton}>
+                    <Text style={styles.primaryText}>Manage</Text>
+                  </Pressable>
+                </Link>
+                {item.publicProfileEnabled ? (
+                  <Link href={`/organization?id=${item.id}` as Href} asChild>
+                    <Pressable accessibilityRole="link" style={styles.secondaryButton}>
+                      <Text style={styles.secondaryText}>Public profile</Text>
+                    </Pressable>
+                  </Link>
+                ) : null}
+              </View>
+            </View>
           ))}
-          <Text style={styles.note}>Select a clear JPG or PNG scan for each document. Keep the originals available for review.</Text>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={() => void submitOrganization()} style={[styles.primaryButton, busy && styles.disabled]}>
-            {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Submit organization for review</Text>}
-          </Pressable>
+          {organizations.length < organizationLimit ? (
+            <Link href={'/owner-organization' as Href} asChild>
+              <Pressable accessibilityRole="link" style={styles.primaryButton}>
+                <Text style={styles.primaryText}>Register another organization</Text>
+              </Pressable>
+            </Link>
+          ) : (
+            <Text style={styles.note}>Your organization limit is reached. Choose a plan with a higher limit to register another.</Text>
+          )}
         </View>
 
         <View style={styles.section}>
@@ -341,15 +262,6 @@ export default function OwnerWorkspaceScreen() {
   );
 }
 
-function Field({ label, value, onChangeText }: { label: string; value: string; onChangeText: (value: string) => void }) {
-  return (
-    <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput accessibilityLabel={label} autoCapitalize="words" onChangeText={onChangeText} style={styles.input} value={value} />
-    </View>
-  );
-}
-
 function StatusLine({ label, value }: { label: string; value: string }) {
   return <Text style={styles.statusLine}>{label}: <Text style={styles.statusValue}>{value.replace(/_/g, ' ')}</Text></Text>;
 }
@@ -380,6 +292,8 @@ const styles = StyleSheet.create({
   statValue: { color: '#087f5b', fontSize: 20, fontWeight: '800' },
   statLabel: { color: '#5d7065', fontSize: 11, marginTop: 3 },
   buttonRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  organizationCard: { padding: 12, borderWidth: 1, borderColor: '#e1e9e4', borderRadius: 12, backgroundColor: 'rgba(248,251,249,0.9)', gap: 7 },
+  organizationActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   primaryButton: { backgroundColor: '#087f5b', borderRadius: 12, paddingVertical: 13, paddingHorizontal: 15, alignItems: 'center', justifyContent: 'center', minHeight: 46, flexGrow: 1 },
   primaryText: { color: '#fff', fontSize: 13, fontWeight: '800', textAlign: 'center' },
   secondaryButton: { backgroundColor: 'rgba(255,255,255,0.82)', borderColor: '#cbd8d0', borderWidth: 1, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', minHeight: 44, marginTop: 8 },
@@ -387,13 +301,6 @@ const styles = StyleSheet.create({
   dangerButton: { backgroundColor: '#fff2f0', borderColor: '#e7b6af', borderWidth: 1, borderRadius: 12, paddingVertical: 11, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
   dangerText: { color: '#9b2c20', fontSize: 13, fontWeight: '700' },
   card: { backgroundColor: 'rgba(255,255,255,0.82)', borderColor: 'rgba(20,60,44,0.11)', borderWidth: 1, borderRadius: 18, padding: 16, gap: 9 },
-  field: { gap: 5 },
-  fieldLabel: { color: '#354d41', fontSize: 12, fontWeight: '700' },
-  input: { borderWidth: 1, borderColor: '#d5dfd9', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11, color: '#102d23', backgroundColor: '#fff', fontSize: 14 },
-  documentList: { gap: 4, paddingVertical: 4 },
-  documentText: { color: '#315244', fontSize: 13 },
-  documentButton: { borderWidth: 1, borderStyle: 'dashed', borderColor: '#aabdb2', borderRadius: 10, padding: 12, backgroundColor: 'rgba(250,252,250,0.8)' },
-  documentButtonText: { color: '#174b38', fontSize: 13, fontWeight: '700' },
   section: { gap: 10 },
   listingTitle: { color: '#102d23', fontSize: 16, fontWeight: '800' },
   agentChoices: { borderTopWidth: 1, borderTopColor: '#e3eae6', paddingTop: 10, gap: 8 },

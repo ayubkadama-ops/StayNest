@@ -501,7 +501,64 @@ def dashboard(request):
             account_filter = '' if is_founder else "AND NOT EXISTS (SELECT 1 FROM user_roles admin_ur JOIN roles admin_r ON admin_r.id=admin_ur.role_id WHERE admin_ur.user_id=u.id AND admin_r.name='administrator')"
             data['rows'] = rows(f"SELECT u.id,u.email,u.status,u.created_at,COALESCE(p.display_name,CONCAT(p.first_name,' ',p.last_name),u.email) name FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.status IN ('pending','suspended') {account_filter} ORDER BY u.created_at DESC LIMIT 20")
         elif section == 'users':
-            account_filter = '' if is_founder else "WHERE NOT EXISTS (SELECT 1 FROM user_roles admin_ur JOIN roles admin_r ON admin_r.id=admin_ur.role_id WHERE admin_ur.user_id=u.id AND admin_r.name='administrator')"
+            data['user_status_options'] = [
+                ('pending', 'Pending'),
+                ('active', 'Active'),
+                ('suspended', 'Suspended'),
+                ('deleted', 'Deleted'),
+            ]
+            user_filters = []
+            user_params = []
+            if not is_founder:
+                user_filters.append(
+                    "NOT EXISTS (SELECT 1 FROM user_roles admin_ur "
+                    "JOIN roles admin_r ON admin_r.id=admin_ur.role_id "
+                    "WHERE admin_ur.user_id=u.id AND admin_r.name='administrator')"
+                )
+            users_query = request.GET.get('q', '').strip()[:100]
+            users_status = request.GET.get('status', '').strip()
+            if users_query:
+                user_filters.append(
+                    "(u.email LIKE %s OR u.phone LIKE %s OR p.first_name LIKE %s OR p.last_name LIKE %s)"
+                )
+                search_term = f'%{users_query}%'
+                user_params.extend([search_term] * 4)
+            if users_status in {'pending', 'active', 'suspended', 'deleted'}:
+                user_filters.append('u.status=%s')
+                user_params.append(users_status)
+
+            users_where = f"WHERE {' AND '.join(user_filters)}" if user_filters else ''
+            user_count_query = (
+                'SELECT COUNT(*) FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id '
+                f'{users_where}'
+            )
+            users_total = int(scalar(user_count_query, user_params) or 0)
+            users_per_page = 100
+            users_total_pages = max(1, (users_total + users_per_page - 1) // users_per_page)
+            try:
+                users_page = max(1, int(request.GET.get('users_page', '1')))
+            except (TypeError, ValueError):
+                users_page = 1
+            users_page = min(users_page, users_total_pages)
+            data.update({
+                'users_query': users_query,
+                'users_status': users_status if users_status in {'pending', 'active', 'suspended', 'deleted'} else '',
+                'users_total': users_total,
+                'users_page': users_page,
+                'users_total_pages': users_total_pages,
+            })
+            data['rows'] = rows(
+                f"""SELECT u.id,u.email,u.phone,u.status,u.last_login_at,u.created_at,
+                           COALESCE(p.display_name,CONCAT(p.first_name,' ',p.last_name),u.email) name,
+                           COALESCE((SELECT GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ', ')
+                                     FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+                                     WHERE ur.user_id=u.id), '') roles
+                    FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+                    {users_where}
+                    ORDER BY u.created_at DESC,u.id DESC
+                    LIMIT %s OFFSET %s""",
+                [*user_params, users_per_page, (users_page - 1) * users_per_page],
+            )
         elif section == 'access':
             data['assignable_roles'] = [
                 (role, label) for role, label in ROLE_LABELS
@@ -2036,7 +2093,7 @@ def action(request, action):
                     raise ValueError('Plan features must be a JSON object')
                 limit_keys = {
                     'tenants': ('saved_properties_limit', 'search_alerts_limit'),
-                    'owners': ('max_active_listings',),
+                    'owners': ('max_active_listings', 'max_organizations'),
                 }.get(audience, ())
                 for limit_key in limit_keys:
                     limit_value = features.get(limit_key)

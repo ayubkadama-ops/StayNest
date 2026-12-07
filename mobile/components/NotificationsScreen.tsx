@@ -9,7 +9,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import Animated, { BounceIn, FadeInDown } from 'react-native-reanimated';
-import { Link, Stack, useFocusEffect } from 'expo-router';
+import { Link, Stack, useFocusEffect, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -21,6 +21,7 @@ import {
   getSystemNotifications,
   getNotificationDeviceStatus,
   markSystemNotificationsRead,
+  decideOrganizationInvitation,
   type SystemNotification,
 } from '@/constants/marketplaceApi';
 import {
@@ -57,8 +58,23 @@ function categoryFor(type: string): string {
   if (type.startsWith('booking_') || type === 'booking_request') return 'Booking update';
   if (type === 'listing_review_received') return 'Review update';
   if (type.startsWith('verification_') || type.startsWith('agent_')) return 'Account update';
-  if (type.startsWith('owner_') || type.startsWith('business_') || type.startsWith('subagent_') || type.startsWith('listing_agent_')) return 'Owner workspace';
-  return 'Important update';
+  if (type.startsWith('owner_') || type.startsWith('business_') || type.startsWith('subagent_')
+    || type.startsWith('listing_agent_') || type.startsWith('organization_')) return 'Organization & property management';
+  return 'System update';
+}
+
+function notificationTarget(type: string, data: Record<string, unknown> | null, isOwner: boolean): string {
+  const invitationId = safeId(data?.organizationInvitationId);
+  const bookingId = safeId(data?.bookingId);
+  const listingId = safeId(data?.listingId);
+  const businessId = safeId(data?.businessId ?? data?.organizationId);
+  if (invitationId) return `/notifications?invitationId=${invitationId}`;
+  if (bookingId) return `/bookings?bookingId=${bookingId}`;
+  if (listingId && (type.startsWith('listing_') || type.startsWith('booking_'))) return `/listing?id=${listingId}`;
+  if (businessId && isOwner) return `/owner-organization?businessId=${businessId}`;
+  if (businessId && type === 'organization_agent_revoked') return '/notifications';
+  if (businessId) return `/organization?id=${businessId}`;
+  return '/notifications';
 }
 
 export default function NotificationsScreen() {
@@ -73,8 +89,13 @@ export default function NotificationsScreen() {
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [browserPermission, setBrowserPermission] = useState(
+    Platform.OS === 'web' && typeof Notification !== 'undefined' ? Notification.permission : 'default',
+  );
   const previousUnread = useRef<number | null>(null);
   const requestInFlight = useRef(false);
+  const knownNotificationIds = useRef<Set<number>>(new Set());
 
   const loadNotifications = useCallback(async (silent = false) => {
     if (requestInFlight.current) return;
@@ -84,6 +105,26 @@ export default function NotificationsScreen() {
     setReadError(null);
     try {
       const result = await getSystemNotifications();
+      const newNotifications = result.notifications.filter((item) => !knownNotificationIds.current.has(item.id));
+      if (Platform.OS === 'web' && knownNotificationIds.current.size && typeof Notification !== 'undefined'
+        && Notification.permission === 'granted') {
+        newNotifications.slice(0, 3).forEach((item) => {
+          const data = notificationData(item.data);
+          const systemNotification = new Notification(item.title, {
+            body: item.body,
+            tag: `makazi-go-${item.id}`,
+            data: { target: notificationTarget(item.type, data, user?.roles.includes('property_owner') === true) },
+          });
+          systemNotification.onclick = (event) => {
+            event.preventDefault();
+            const target = String((systemNotification.data as { target?: string } | undefined)?.target || '/notifications');
+            window.focus();
+            window.location.assign(target);
+            systemNotification.close();
+          };
+        });
+      }
+      result.notifications.forEach((item) => knownNotificationIds.current.add(item.id));
       setNotifications(result.notifications);
       setUnread(result.unread);
       if (previousUnread.current !== null && result.unread > previousUnread.current) {
@@ -186,6 +227,36 @@ export default function NotificationsScreen() {
     }
   };
 
+  const requestBrowserNotifications = async () => {
+    if (typeof Notification === 'undefined') return;
+    try {
+      const permission = await Notification.requestPermission();
+      setBrowserPermission(permission);
+      setPushMessage(permission === 'granted'
+        ? 'Browser system notifications are enabled while Makazi Go is open.'
+        : 'Browser notifications were not enabled. You can change this in your browser settings.');
+    } catch (requestError: unknown) {
+      setPushMessage(requestError instanceof Error
+        ? requestError.message
+        : 'Browser notification permission could not be requested.');
+    }
+  };
+
+  const respondToOrganizationInvitation = async (id: number, status: 'accepted' | 'declined') => {
+    setBusyId(id);
+    setPushMessage(null);
+    try {
+      await decideOrganizationInvitation(id, status);
+      void playHaptic(status === 'accepted' ? 'success' : 'warning');
+      setPushMessage(status === 'accepted' ? 'Organization invitation accepted.' : 'Organization invitation declined.');
+      await loadNotifications();
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The invitation response could not be saved.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <Stack.Screen options={{ title: 'Notifications', headerShown: true }} />
@@ -211,8 +282,8 @@ export default function NotificationsScreen() {
           refreshControl={<RefreshControl onRefresh={() => void refreshNotifications()} refreshing={refreshing} tintColor="#087f5b" />}>
           <View style={styles.heading}>
             <View style={styles.headingCopy}>
-              <Text accessibilityRole="header" style={styles.title}>Makazi Go updates</Text>
-              <Text style={styles.bodyText}>Account, booking, and marketplace activity appears here. Messages stay in your separate inbox.</Text>
+              <Text accessibilityRole="header" style={styles.title}>System notifications</Text>
+                  <Text style={styles.bodyText}>Account, property, organization, and booking events appear here. Messages stay in your separate inbox.</Text>
             </View>
             {unread > 0 ? (
               <Animated.View entering={BounceIn.springify()} accessibilityLabel={`${unread} unread notifications`} style={styles.unreadBadge}>
@@ -225,6 +296,16 @@ export default function NotificationsScreen() {
               <Text style={styles.secondaryText}>Open secure inbox</Text>
             </AnimatedPressable>
           </Link>
+          {Platform.OS === 'web' && typeof Notification !== 'undefined' ? (
+            <AnimatedPressable
+              accessibilityRole="button"
+              onPress={() => void requestBrowserNotifications()}
+              style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>
+                {browserPermission === 'granted' ? 'Browser alerts enabled' : 'Enable browser system alerts'}
+              </Text>
+            </AnimatedPressable>
+          ) : null}
           {Platform.OS !== 'web' ? (
             <View style={styles.pushCard}>
               <Text style={styles.notificationTitle}>Push notifications</Text>
@@ -268,6 +349,10 @@ export default function NotificationsScreen() {
             const data = notificationData(notification.data);
             const bookingId = safeId(data?.bookingId);
             const listingId = safeId(data?.listingId);
+            const organizationInvitationId = safeId(data?.organizationInvitationId);
+            const businessId = safeId(data?.businessId ?? data?.organizationId);
+            const pendingOrganizationInvitation = organizationInvitationId
+              && notification.type === 'organization_agent_invitation';
             return (
               <Animated.View entering={FadeInDown.delay(Math.min(index, 6) * 45).duration(280)} key={notification.id} style={[styles.card, !notification.readAt && styles.unreadCard]}>
                 <Text style={styles.category}>{categoryFor(notification.type)}</Text>
@@ -281,10 +366,43 @@ export default function NotificationsScreen() {
                     </AnimatedPressable>
                   </Link>
                 ) : null}
-                {listingId && notification.type === 'listing_review_received' ? (
+                {listingId && (
+                  notification.type === 'listing_review_received'
+                  || notification.type === 'listing_agent_invitation'
+                  || notification.type === 'listing_agent_revoked'
+                ) ? (
                   <Link href={{ pathname: '/listing', params: { id: String(listingId) } }} asChild>
                     <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
                       <Text style={styles.actionText}>View property</Text>
+                    </AnimatedPressable>
+                  </Link>
+                ) : null}
+                {pendingOrganizationInvitation ? (
+                  <View style={styles.invitationActions}>
+                    <AnimatedPressable
+                      accessibilityRole="button"
+                      disabled={busyId === organizationInvitationId}
+                      onPress={() => void respondToOrganizationInvitation(organizationInvitationId, 'accepted')}
+                      style={styles.actionButton}>
+                      <Text style={styles.actionText}>{busyId === organizationInvitationId ? 'Saving…' : 'Accept access'}</Text>
+                    </AnimatedPressable>
+                    <AnimatedPressable
+                      accessibilityRole="button"
+                      disabled={busyId === organizationInvitationId}
+                      onPress={() => void respondToOrganizationInvitation(organizationInvitationId, 'declined')}
+                      style={styles.secondaryButton}>
+                      <Text style={styles.secondaryText}>Decline</Text>
+                    </AnimatedPressable>
+                  </View>
+                ) : null}
+                {businessId && !pendingOrganizationInvitation && (
+                  notification.type.startsWith('owner_')
+                  || notification.type.startsWith('business_verification_')
+                  || notification.type.startsWith('organization_agent_invitation_')
+                ) && user.roles.includes('property_owner') ? (
+                  <Link href={`/owner-organization?businessId=${businessId}` as Href} asChild>
+                    <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
+                      <Text style={styles.actionText}>View organization</Text>
                     </AnimatedPressable>
                   </Link>
                 ) : null}
@@ -319,6 +437,7 @@ const styles = StyleSheet.create({
   secondaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
   secondaryText: { color: '#173222', fontSize: 14, fontWeight: '700' },
   actionButton: { alignSelf: 'flex-start', minHeight: 38, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 9, backgroundColor: '#eef5ef' },
+  invitationActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   actionText: { color: '#086747', fontSize: 13, fontWeight: '700' },
   primaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 11, backgroundColor: '#087f5b' },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '700' },

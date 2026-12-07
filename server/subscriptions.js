@@ -22,7 +22,7 @@ export function validateSubscriptionFeatures(audience, features) {
   const limits = audience === 'tenants'
     ? ['saved_properties_limit', 'search_alerts_limit']
     : audience === 'owners'
-      ? ['max_active_listings']
+      ? ['max_active_listings', 'max_organizations']
       : [];
   return limits.every((key) => features[key] === undefined
     || (Number.isSafeInteger(features[key]) && features[key] >= 0 && features[key] <= 10000));

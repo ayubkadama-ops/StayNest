@@ -86,6 +86,34 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertNotContains(response, 'onclick=')
 
     @patch('console.views.rows', return_value=[{
+        'id': 42,
+        'name': 'Asha Mrema',
+        'email': 'asha@example.test',
+        'phone': '+255700000000',
+        'roles': 'tenant',
+        'status': 'active',
+        'last_login_at': '2026-10-12',
+    }])
+    @patch('console.views.scalar', return_value=205)
+    def test_people_access_lists_searchable_users_across_pages(self, scalar, rows):
+        self.authenticate_admin()
+
+        response = self.client.get(
+            '/admin/?section=users&users_page=4&q=asha&status=active'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Asha Mrema')
+        self.assertContains(response, '205 accounts')
+        self.assertContains(response, 'Page 3 of 3')
+        self.assertContains(response, 'users_page=2')
+        self.assertContains(response, 'name="q" value="asha"')
+        self.assertEqual(scalar.call_args.args[1], ['%asha%'] * 4 + ['active'])
+        self.assertEqual(rows.call_args.args[1], ['%asha%'] * 4 + ['active', 100, 200])
+        self.assertIn('FROM users u LEFT JOIN user_profiles p', rows.call_args.args[0])
+        self.assertIn('GROUP_CONCAT(DISTINCT r.name', rows.call_args.args[0])
+
+    @patch('console.views.rows', return_value=[{
         'review_id': 9, 'review_type': 'agent', 'status': 'pending_review', 'rating': 5,
         'comment': 'A thoughtful and reliable agent.', 'created_at': '2026-10-12',
         'reviewer_name': 'Asha Mrema', 'target_name': 'Juma Kweka',

@@ -296,16 +296,20 @@ function liveMessageMarkup(message){
 function liveNotificationMarkup(notification){
   const data=(()=>{try{return typeof notification.data==='string'?JSON.parse(notification.data):(notification.data||{})}catch{return {}}})();
   const type=String(notification.type||'');
-  const category=type.startsWith('booking_')||type==='booking_request'?'Booking update':type==='listing_review_received'?'Review update':type.startsWith('verification_')||type.startsWith('agent_')?'Account update':'Important update';
+  const category=type.startsWith('booking_')||type==='booking_request'?'Booking update':type==='listing_review_received'?'Review update':type.startsWith('verification_')||type.startsWith('agent_')?'Account update':type.startsWith('owner_')||type.startsWith('business_')||type.startsWith('organization_')?'Organization update':'Important update';
   const bookingId=Number(data.bookingId)||0,listingId=Number(data.listingId)||0;
   const action=type.startsWith('booking_')||type==='booking_request'
     ?`<button class="outline-btn notification-action" data-booking-id="${bookingId}">View booking</button>`
-    :type==='listing_review_received'&&listingId?`<button class="outline-btn notification-action" data-listing-id="${listingId}">View listing</button>`:'';
+    :['listing_review_received','listing_agent_invitation','listing_agent_revoked'].includes(type)&&listingId?`<button class="outline-btn notification-action" data-listing-id="${listingId}">View property</button>`
+      :type==='organization_agent_invitation'&&Number(data.organizationInvitationId)?`<div class="booking-actions"><button class="primary" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="accepted">Accept invitation</button><button class="outline-btn" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="declined">Decline</button></div>`
+        :currentUser?.roles?.includes('property_owner')&&Number(data.businessId)?`<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId)}">View organization</button>`:'';
   return `<article class="notification-item ${notification.readAt?'':'unread'}"><span class="notification-category">${escapeHtml(category)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body||'')}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${action}</article>`;
 }
 function wireLiveNotificationActions(root){
   root.querySelectorAll('[data-booking-id]').forEach(button=>button.onclick=()=>openBookingDetails(Number(button.dataset.bookingId)));
   root.querySelectorAll('[data-listing-id]').forEach(button=>button.onclick=()=>{location.href=`/listing-detail.html?listing=${encodeURIComponent(button.dataset.listingId)}`});
+  root.querySelectorAll('[data-owner-business]').forEach(button=>button.onclick=()=>void openOwnerOrganizationManager(Number(button.dataset.ownerBusiness)));
+  root.querySelectorAll('[data-organization-invitation]').forEach(button=>button.onclick=()=>void respondToOrganizationInvitation(Number(button.dataset.organizationInvitation),button.dataset.decision));
 }
 async function refreshLiveDialog(){
   if(!modal.classList.contains('open'))return;
@@ -1093,17 +1097,23 @@ async function openNotifications(){
     const categoryFor=notification=>{
       const type=String(notification.type||'');
       if(type.startsWith('booking_')||type==='booking_request')return 'Booking update';
-      if(type==='listing_review_received')return 'Review update';
+      if(type==='listing_review_received'||type==='agent_review_received')return 'Review update';
       if(type.startsWith('verification_')||type.startsWith('agent_'))return 'Account update';
+      if(type.startsWith('owner_')||type.startsWith('business_')||type.startsWith('organization_')
+        ||type.startsWith('listing_agent_'))return 'Organization & property management';
       return 'Important update';
     };
     const actionFor=notification=>{
       const data=notificationData(notification);
       if(String(notification.type||'').startsWith('booking_')||notification.type==='booking_request')return `<button class="outline-btn notification-action" data-booking-id="${Number(data.bookingId)||0}">View booking</button>`;
-      if(notification.type==='listing_review_received'&&Number(data.listingId))return `<button class="outline-btn notification-action" data-listing-id="${Number(data.listingId)}">View listing</button>`;
+      if(['listing_review_received','listing_agent_invitation','listing_agent_revoked'].includes(notification.type)&&Number(data.listingId))return `<button class="outline-btn notification-action" data-listing-id="${Number(data.listingId)}">View property</button>`;
+      if(notification.type==='organization_agent_invitation'&&Number(data.organizationInvitationId))return `<div class="booking-actions"><button class="primary" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="accepted">Accept invitation</button><button class="outline-btn" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="declined">Decline</button></div>`;
+      if(currentUser?.roles?.includes('property_owner')&&Number(data.businessId))return `<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId)}">View organization</button>`;
       return '';
     };
-    openModal(`<p class="eyebrow">Makazi Go updates</p><h2>Notifications</h2><p class="modal-intro">Important account, booking, and marketplace activity appears here. Messages stay in your separate inbox.</p>${result.notifications.length?result.notifications.map(notification=>`<article class="notification-item ${notification.readAt?'':'unread'}"><span class="notification-category">${categoryFor(notification)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body)}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${actionFor(notification)}</article>`).join(''):'<p class="empty-copy">You are all caught up. New updates will appear here.</p>'}`);
+    const browserAlerts=typeof Notification!=='undefined'
+      ?`<button class="outline-btn" id="enableBrowserAlerts">${Notification.permission==='granted'?'Browser system alerts enabled':'Enable browser system alerts'}</button>`:'';
+    openModal(`<p class="eyebrow">Makazi Go updates</p><h2>Notifications</h2><p class="modal-intro">Important account, booking, organization, and property activity appears here. Messages stay in your separate inbox.</p>${browserAlerts}${result.notifications.length?result.notifications.map(notification=>`<article class="notification-item ${notification.readAt?'':'unread'}"><span class="notification-category">${categoryFor(notification)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body)}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${actionFor(notification)}</article>`).join(''):'<p class="empty-copy">You are all caught up. New updates will appear here.</p>'}`);
     const notificationList=document.createElement('div');
     notificationList.className='live-notification-list';
     content.querySelector('.modal-intro')?.after(notificationList);
@@ -1111,8 +1121,16 @@ async function openNotifications(){
     const emptyNotificationState=content.querySelector('.empty-copy');
     if(emptyNotificationState)notificationList.append(emptyNotificationState);
     startLiveDialogRefresh();
-    content.querySelectorAll('[data-booking-id]').forEach(button=>button.onclick=()=>openBookingDetails(Number(button.dataset.bookingId)));
-    content.querySelectorAll('[data-listing-id]').forEach(button=>button.onclick=()=>{location.href=`/listing-detail.html?listing=${encodeURIComponent(button.dataset.listingId)}`});
+    wireLiveNotificationActions(content);
+    content.querySelector('#enableBrowserAlerts')?.addEventListener('click',async event=>{
+      const button=event.currentTarget;button.disabled=true;
+      try{
+        const permission=await Notification.requestPermission();
+        button.textContent=permission==='granted'?'Browser system alerts enabled':'Enable browser system alerts';
+        showToast(permission==='granted'?'Browser system notifications enabled while Makazi Go is open.':'Browser notifications were not enabled.');
+      }catch(error){showToast(`Browser notification permission could not be requested: ${error.message}`,'error')}
+      finally{button.disabled=false}
+    });
     if(result.unread){
       const csrf=(await apiJson('/api/auth/csrf')).token;
       await apiJson('/api/notifications/read',{method:'POST',headers:{'X-CSRF-Token':csrf}});
@@ -1120,6 +1138,15 @@ async function openNotifications(){
       if(badge){badge.hidden=true;badge.textContent='0'}
     }
   }catch(error){showToast(`Notifications could not be loaded: ${error.message}`,'error')}
+}
+async function respondToOrganizationInvitation(id,status){
+  if(!Number.isSafeInteger(id)||id<1||!['accepted','declined'].includes(status))return;
+  try{
+    const csrf=(await apiJson('/api/auth/csrf')).token;
+    await apiJson(`/api/agent/organization-invitations/${id}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status})});
+    showToast(status==='accepted'?'Organization invitation accepted.':'Organization invitation declined.');
+    await openNotifications();
+  }catch(error){showToast(`Invitation response could not be saved: ${error.message}`,'error')}
 }
 async function openTenantSavedSearches(){try{const result=await apiJson('/api/account/search-alerts');openModal(`<p class="eyebrow">Saved searches</p><h2>Search alerts</h2>${result.alerts.length?result.alerts.map(alert=>`<div class="feature-list"><div><span><strong>${escapeHtml(alert.name)}</strong><small>${escapeHtml(alert.frequency)} alerts · ${alert.active?'Active':'Paused'}</small></span><button class="outline-btn" data-delete-alert="${alert.id}">Remove</button></div></div>`).join(''):'<p class="empty-copy">No saved searches yet. Run a home search and save it to receive matching-listing notifications.</p>'}`);content.querySelectorAll('[data-delete-alert]').forEach(button=>button.onclick=async()=>{try{await apiJson(`/api/search-alerts/${button.dataset.deleteAlert}`,{method:'DELETE'});await openTenantSavedSearches()}catch(error){showToast(error.message)}})}catch(error){showToast(error.message)}}
 async function openTenantSecurity(){openModal(`<p class="eyebrow">Account security</p><h2>Change password</h2><form id="changePasswordForm"><label>Current password<input name="currentPassword" type="password" required></label><label>New password<input name="password" type="password" minlength="12" required></label><label>Confirm new password<input name="confirmPassword" type="password" minlength="12" required></label><p class="form-error" role="alert"></p><button class="primary" type="submit">Update password</button></form>`);content.querySelector('#changePasswordForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget;try{if(form.elements.password.value!==form.elements.confirmPassword.value)throw new Error('Passwords do not match');const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/account/change-password',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({currentPassword:form.elements.currentPassword.value,password:form.elements.password.value})});closeModal();showToast('Password changed successfully')}catch(error){form.querySelector('.form-error').textContent=error.message}}}
@@ -1221,7 +1248,49 @@ async function updateAuthControls(user){
   notificationButton.hidden=false;notificationButton.onclick=openNotifications;
   if(messageButton){messageButton.hidden=false;messageButton.onclick=openMessages}
   settingsButton.hidden=false;settingsButton.onclick=()=>openSettings().catch(error=>showToast(`Settings could not be opened: ${error.message}`));
-  const refreshNotifications=async()=>{try{const notifications=await apiJson('/api/notifications');if(renderVersion!==window.stayNestAuthRenderVersion)return;notificationBadge.textContent=notifications.unread>99?'99+':notifications.unread;notificationBadge.hidden=!notifications.unread}catch(error){if(renderVersion===window.stayNestAuthRenderVersion)console.warn('Notifications unavailable:',error.message)}};
+  const refreshNotifications=async()=>{
+    try{
+      const notifications=await apiJson('/api/notifications');
+      if(renderVersion!==window.stayNestAuthRenderVersion)return;
+      notificationBadge.textContent=notifications.unread>99?'99+':notifications.unread;
+      notificationBadge.hidden=!notifications.unread;
+      if(typeof Notification==='undefined')return;
+      const notificationState=window.makaziSystemNotificationState||{userId:null,ids:new Set(),initialized:false};
+      if(String(notificationState.userId)!==String(user.id)){
+        notificationState.userId=user.id;
+        notificationState.ids=new Set();
+        notificationState.initialized=false;
+      }
+      const items=Array.isArray(notifications.notifications)?notifications.notifications:[];
+      if(notificationState.initialized&&Notification.permission==='granted'){
+        for(const item of items){
+          if(notificationState.ids.has(Number(item.id)))continue;
+          const data=(()=>{try{return typeof item.data==='string'?JSON.parse(item.data):(item.data||{})}catch{return {}}})();
+          const target=Number(data.bookingId)||Number(data.organizationInvitationId)
+            ?'/?notifications=1'
+            :Number(data.businessId)&&user.roles?.includes('property_owner')
+              ?'/?notifications=1'
+              :Number(data.businessId)?`/organization.html?id=${encodeURIComponent(data.businessId)}`
+                :Number(data.listingId)?`/?listing=${encodeURIComponent(data.listingId)}`
+                  :'/?notifications=1';
+          const alert=new Notification(String(item.title||'Makazi Go update'),{
+            body:String(item.body||''),
+            tag:`makazi-go-${item.id}`,
+            data:{target}
+          });
+          alert.onclick=event=>{
+            event.preventDefault();
+            window.focus();
+            window.location.assign(String(alert.data?.target||'/?notifications=1'));
+            alert.close();
+          };
+        }
+      }
+      notificationState.ids=new Set(items.map(item=>Number(item.id)).filter(Number.isSafeInteger));
+      notificationState.initialized=true;
+      window.makaziSystemNotificationState=notificationState;
+    }catch(error){if(renderVersion===window.stayNestAuthRenderVersion)console.warn('Notifications unavailable:',error.message)}
+  };
   const refreshMessages=async()=>{try{const messages=await apiJson('/api/messages/unread-count');if(renderVersion!==window.stayNestAuthRenderVersion)return;if(messageBadge){messageBadge.textContent=messages.unread>99?'99+':messages.unread;messageBadge.hidden=!messages.unread}}catch(error){if(renderVersion===window.stayNestAuthRenderVersion)console.warn('Messages unavailable:',error.message)}};
   await Promise.all([refreshNotifications(),refreshMessages()]);clearInterval(window.stayNestNotificationTimer);window.stayNestNotificationTimer=setInterval(()=>{refreshNotifications();refreshMessages()},15000);
   clearInterval(window.stayNestPresenceTimer);window.stayNestPresenceTimer=setInterval(()=>apiJson('/api/presence/ping',{method:'POST'}).catch(()=>{}),60000);
@@ -1354,6 +1423,8 @@ updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.
       await openTenantPlans().catch(error => showToast(`Plans could not be opened: ${error.message}`));
     } else if (requestedManagePlans === 'professional' && result.user?.roles?.some(role => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) {
       await openAgentPlans(requestedAudience).catch(error => showToast(`Plans could not be opened: ${error.message}`));
+    } else if (new URLSearchParams(location.search).get('notifications')==='1' && result.user) {
+      await openNotifications();
     } else if (requestedDiscover) {
       openDiscover();
     } else if (requestedBook && requestedListingId) {
@@ -2232,14 +2303,21 @@ showToast=(message,type='success')=>{
 
 async function openOwnerWorkspace(){
   try{
-    const dashboard=await apiJson('/api/owner/dashboard');
+    const [dashboard,catalog]=await Promise.all([
+      apiJson('/api/owner/dashboard'),
+      apiJson('/api/owner/organizations')
+    ]);
     const organization=dashboard.organization||null;
     const identityStatus=String(dashboard.identity?.status||'not submitted').replaceAll('_',' ');
     const organizationStatus=String(organization?.status||'not submitted').replaceAll('_',' ');
     const summary=dashboard.summary||{};
     const count=value=>Number(value||0).toLocaleString();
-    const documentTypes=new Set((organization?.documents||[]).map(document=>document.documentType));
-    const documentStatus=ownerDocumentFields.map(([key,label])=>`<li>${documentTypes.has(key)?'✓':'•'} ${escapeHtml(label)}</li>`).join('');
+    const organizations=catalog.organizations||[];
+    const organizationCards=organizations.map(item=>`<article class="professional-workspace-section owner-organization-card">
+      <div class="professional-section-heading"><div><h3>${escapeHtml(item.legalName)}</h3><p class="professional-help">${escapeHtml(item.status.replaceAll('_',' '))} · ${item.properties.length} properties · ${item.agents.length} agents</p></div><span class="professional-plan-state">${item.publicProfileEnabled?'Public':'Private'}</span></div>
+      <button type="button" class="outline-btn" data-owner-organization="${escapeHtml(item.id)}">Manage organization</button>
+      ${item.publicProfileEnabled?`<a class="outline-btn" href="/organization.html?id=${encodeURIComponent(item.id)}">View public profile</a>`:''}
+    </article>`).join('')||'<p class="professional-empty">No organizations registered yet. Create one to link properties and agents.</p>';
     const listings=(dashboard.listings||[]).map(listing=>`<article class="professional-workspace-section owner-listing">
       <div class="professional-section-heading"><div><h3>${escapeHtml(listing.title||'Untitled property')}</h3><p class="professional-help">${escapeHtml([listing.city,listing.status?.replaceAll('_',' ')].filter(Boolean).join(' · '))}</p></div><span class="professional-plan-state">${escapeHtml(listing.status||'unknown')}</span></div>
       <p class="professional-help">Property checks: ${escapeHtml(String(listing.propertyVerificationStatus||'unverified').replaceAll('_',' '))}. Direct publishing does not mark ownership documents as verified.</p>
@@ -2269,20 +2347,12 @@ async function openOwnerWorkspace(){
         <button type="button" class="outline-btn" id="ownerNotifications">Notification settings</button>
       </div>
       <section class="professional-workspace-section">
-        <p class="eyebrow">Organization verification</p><h3>${organization?'Update organization application':'Register your organization'}</h3>
-        <p class="professional-help">${organization?`Application: <strong>${escapeHtml(organization.legalName)}</strong> · ${escapeHtml(organizationStatus)}. Resubmitting replaces the current documents and returns the organization to review.`:'Submit your legal registration, TRA/tax certificate, and business license. Direct publishing remains off until identity and organization checks are approved.'}</p>
-        <ul class="owner-document-status">${documentStatus}</ul>
-        <form id="ownerOrganizationForm" enctype="multipart/form-data">
-          <label>Registered organization name<input name="legalName" maxlength="190" required value="${escapeHtml(organization?.legalName||'')}"></label>
-          <label>Registration number<input name="registrationNumber" maxlength="100" required value="${escapeHtml(organization?.registrationNumber||'')}"></label>
-          <label>Business license number<input name="licenseNumber" maxlength="100" required value="${escapeHtml(organization?.licenseNumber||'')}"></label>
-          <label>TRA / tax identifier<input name="taxIdentifier" maxlength="100" required value="${escapeHtml(organization?.taxIdentifier||'')}"></label>
-          <label>Country code<input name="countryCode" maxlength="2" required value="${escapeHtml(organization?.countryCode||'TZ')}"></label>
-          ${ownerDocumentFields.map(([key,label])=>`<label>${escapeHtml(label)}<input name="${key}" type="file" accept="application/pdf,image/jpeg,image/png" required></label>`).join('')}
-          <p class="professional-help">Files are encrypted in private storage and visible only to authorized administrators through short-lived review links.</p>
-          <p class="form-error" role="alert"></p>
-          <button type="submit" class="primary">Submit organization for review</button>
-        </form>
+        <p class="eyebrow">Organizations</p><h3>Companies and property teams</h3>
+        <p class="professional-help">${organizations.length} of ${catalog.organizationLimit} organization(s) used on ${escapeHtml(catalog.subscription?.planName||'your current owner plan')}.</p>
+        <p class="professional-help">Register each company with its required documents, then link properties and independent or owner-created agents.</p>
+        <div class="owner-organization-list">${organizationCards}</div>
+        <button type="button" class="primary" id="ownerCreateOrganization" ${organizations.length>=catalog.organizationLimit?'disabled':''}>Register an organization</button>
+        <a class="outline-btn" href="/subscription-plans.html?audience=owners">View owner plans and limits</a>
       </section>
       <section class="professional-workspace-section"><p class="eyebrow">Your inventory</p><h3>Properties and agent assignments</h3>${listings}</section>
     </section>`);
@@ -2290,6 +2360,8 @@ async function openOwnerWorkspace(){
     content.querySelector('#ownerManageListings')?.addEventListener('click',openAgentListings);
     content.querySelector('#ownerManageTeam')?.addEventListener('click',openOwnerTeamWorkspace);
     content.querySelector('#ownerNotifications')?.addEventListener('click',()=>location.assign('/notifications'));
+    content.querySelector('#ownerCreateOrganization')?.addEventListener('click',()=>void openOwnerOrganizationManager(null));
+    content.querySelectorAll('[data-owner-organization]').forEach(button=>button.addEventListener('click',()=>void openOwnerOrganizationManager(Number(button.dataset.ownerOrganization))));
     content.querySelectorAll('[data-owner-invite]').forEach(button=>button.addEventListener('click',()=>openOwnerAgentAssignment(Number(button.dataset.ownerInvite))));
     content.querySelectorAll('[data-owner-revoke]').forEach(button=>button.addEventListener('click',async()=>{
       if(!window.confirm('Remove this agent’s access to the property?'))return;
@@ -2301,25 +2373,127 @@ async function openOwnerWorkspace(){
         await openOwnerWorkspace();
       }catch(error){showToast(error.message,'error');button.disabled=false}
     }));
+  }catch(error){
+    openModal(`<p class="eyebrow">Property owner workspace</p><h2>Workspace unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message)}</p><button class="primary" id="retryOwnerWorkspace">Try again</button>`);
+    content.querySelector('#retryOwnerWorkspace')?.addEventListener('click',()=>void openOwnerWorkspace());
+  }
+}
+
+async function openOwnerOrganizationManager(businessId){
+  try{
+    const [dashboard,catalog,directory]=await Promise.all([
+      apiJson('/api/owner/dashboard'),
+      apiJson('/api/owner/organizations'),
+      apiJson('/api/agents?page=1')
+    ]);
+    const organization=businessId?catalog.organizations.find(item=>Number(item.id)===businessId):null;
+    if(businessId&&!organization)throw new Error('This organization is not available in your owner workspace.');
+    const properties=dashboard.listings||[];
+    const agents=(directory.agents||[]).filter(agent=>Number(agent.id)!==Number(currentUser?.id));
+    const propertyMarkup=organization?properties.map(property=>{
+      const linked=organization.properties.some(item=>Number(item.id)===Number(property.id));
+      return `<label class="owner-organization-property"><input type="checkbox" data-org-property="${escapeHtml(property.id)}" ${linked?'checked':''}><span><strong>${escapeHtml(property.title)}</strong><small>${escapeHtml([property.city,property.status?.replaceAll('_',' ')].filter(Boolean).join(' · '))}</small></span></label>`;
+    }).join('')||'<p class="professional-empty">Create a property listing first.</p>':'';
+    const members=organization?organization.agents.map(agent=>`<article class="owner-organization-member">
+      <span><strong>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)}</strong><small>${escapeHtml(agent.email)} · ${escapeHtml(agent.status.replaceAll('_',' '))} · ${agent.source==='owner_created'?'Owner-created agent':'Independent agent'}</small></span>
+      ${agent.source==='independent'&&agent.status!=='revoked'?`<button type="button" class="outline-btn" data-org-revoke="${escapeHtml(agent.assignmentId)}">Revoke</button>`:''}
+    </article>`).join('')||'<p class="professional-empty">No agents are currently assigned.</p>':'';
+    openModal(`<p class="eyebrow">Owner workspace</p><h2>${organization?'Manage organization':'Register an organization'}</h2>
+      <p class="modal-intro">${organization?`${escapeHtml(organization.legalName)} · ${escapeHtml(organization.status.replaceAll('_',' '))}`:`${catalog.organizations.length} of ${catalog.organizationLimit} organizations used on ${escapeHtml(catalog.subscription?.planName||'your current owner plan')}.`}</p>
+      <form id="ownerOrganizationForm" enctype="multipart/form-data">
+        <label>Registered organization name<input name="legalName" maxlength="190" required value="${escapeHtml(organization?.legalName||'')}"></label>
+        <label>Registration number<input name="registrationNumber" maxlength="100" required value="${escapeHtml(organization?.registrationNumber||'')}"></label>
+        <label>Business license number<input name="licenseNumber" maxlength="100" required value="${escapeHtml(organization?.licenseNumber||'')}"></label>
+        <label>TRA / tax identifier<input name="taxIdentifier" maxlength="100" required value="${escapeHtml(organization?.taxIdentifier||'')}"></label>
+        <label>Country code<input name="countryCode" maxlength="2" required value="${escapeHtml(organization?.countryCode||'TZ')}"></label>
+        ${ownerDocumentFields.map(([key,label])=>`<label>${escapeHtml(label)}<input name="${key}" type="file" accept="application/pdf,image/jpeg,image/png" required></label>`).join('')}
+        <p class="professional-help">Registration documents are stored privately and reviewed by authorized administrators. Updating documents returns the organization to review.</p>
+        <p class="form-error" role="alert"></p>
+        <button type="submit" class="primary">${organization?'Update registration documents':'Submit organization for review'}</button>
+      </form>
+      ${organization?`<section class="professional-workspace-section">
+        <h3>Public profile</h3><label>Public description<textarea id="ownerOrganizationDescription" maxlength="500">${escapeHtml(organization.publicDescription||'')}</textarea></label>
+        <button type="button" class="outline-btn" id="ownerOrganizationDescriptionSave">Save public description</button>
+        <button type="button" class="outline-btn" id="ownerOrganizationVisibility" ${organization.status!=='verified'&&!organization.publicProfileEnabled?'disabled':''}>${organization.publicProfileEnabled?'Turn off public profile':'Make organization public'}</button>
+        ${organization.publicProfileEnabled?`<a class="outline-btn" href="/organization.html?id=${encodeURIComponent(organization.id)}">Preview public profile</a>`:''}
+      </section>
+      <section class="professional-workspace-section"><h3>Properties under this organization</h3><p class="professional-help">Property booking behavior remains controlled by its category and booking mode.</p><div class="owner-organization-properties">${propertyMarkup}</div></section>
+      <section class="professional-workspace-section"><h3>Independent agent invitations</h3>
+        ${agents.length?`<form id="ownerOrganizationAgentForm"><label>Agent<select name="agentId" required>${agents.map(agent=>`<option value="${escapeHtml(agent.id)}">${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' '))}${agent.city?` · ${escapeHtml(agent.city)}`:''}</option>`).join('')}</select></label>
+          <label class="preference-row"><input type="checkbox" name="canManageOrganization"> May manage organization profile</label>
+          <label class="preference-row"><input type="checkbox" name="canManageProperties" checked> May manage linked properties</label>
+          <p class="form-error" role="alert"></p><button class="primary" type="submit">Invite agent</button></form>`:'<p class="professional-help">No active independent agents are available to invite.</p>'}
+        <h4>Current team</h4><div class="owner-organization-members">${members}</div>
+        <button type="button" class="outline-btn" id="ownerOrganizationCreatedAgents">Manage owner-created agents</button>
+      </section>`:''}`);
     const form=content.querySelector('#ownerOrganizationForm');
     form?.addEventListener('submit',async event=>{
       event.preventDefault();
       const errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
-      errorNode.textContent='';
-      button.disabled=true;
+      errorNode.textContent='';button.disabled=true;
       try{
         const csrf=(await apiJson('/api/auth/csrf')).token;
         const submission=new FormData(form);
         submission.set('countryCode',String(form.elements.countryCode.value||'').trim().toUpperCase());
-        const result=await apiJson('/api/owner/organization',{method:'POST',headers:{'X-CSRF-Token':csrf},body:submission});
-        closeModal();
-        showToast(`Organization submitted for ${result.organization?.status||'review'}. Direct publishing remains disabled until administrator approval.`);
-        await openOwnerWorkspace();
+        if(organization)submission.set('businessId',String(organization.id));
+        const result=await apiJson('/api/owner/organizations',{method:'POST',headers:{'X-CSRF-Token':csrf},body:submission});
+        showToast(`Organization submitted for ${result.organization?.status||'review'}. Direct publishing remains disabled until approval.`);
+        await openOwnerOrganizationManager(Number(result.organization?.id||organization?.id));
       }catch(error){errorNode.textContent=error.message;button.disabled=false}
     });
+    content.querySelector('#ownerOrganizationDescriptionSave')?.addEventListener('click',async buttonEvent=>{
+      const button=buttonEvent.currentTarget;button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${organization.id}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({publicProfileEnabled:organization.publicProfileEnabled,publicDescription:content.querySelector('#ownerOrganizationDescription').value})});
+        showToast('Public organization description saved.');
+        await openOwnerOrganizationManager(organization.id);
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    });
+    content.querySelector('#ownerOrganizationVisibility')?.addEventListener('click',async buttonEvent=>{
+      const button=buttonEvent.currentTarget;button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${organization.id}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({publicProfileEnabled:!organization.publicProfileEnabled,publicDescription:content.querySelector('#ownerOrganizationDescription').value})});
+        showToast(organization.publicProfileEnabled?'Organization is now private.':'Public organization profile enabled.');
+        await openOwnerOrganizationManager(organization.id);
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    });
+    content.querySelectorAll('[data-org-property]').forEach(input=>input.addEventListener('change',async()=>{
+      input.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${organization.id}/properties/${input.dataset.orgProperty}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({linked:input.checked})});
+        showToast(input.checked?'Property linked.':'Property removed from organization.');
+      }catch(error){input.checked=!input.checked;showToast(error.message,'error')}finally{input.disabled=false}
+    }));
+    content.querySelectorAll('[data-org-revoke]').forEach(button=>button.addEventListener('click',async()=>{
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${organization.id}/agents/${button.dataset.orgRevoke}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status:'revoked'})});
+        showToast('Agent access revoked.');
+        await openOwnerOrganizationManager(organization.id);
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    }));
+    content.querySelector('#ownerOrganizationAgentForm')?.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const form=event.currentTarget,errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
+      errorNode.textContent='';
+      const canManageOrganization=form.elements.canManageOrganization.checked;
+      const canManageProperties=form.elements.canManageProperties.checked;
+      if(!canManageOrganization&&!canManageProperties){errorNode.textContent='Choose at least one permission.';return}
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${organization.id}/agents`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({agentId:Number(form.elements.agentId.value),canManageOrganization,canManageProperties})});
+        showToast('Organization invitation sent.');
+        await openOwnerOrganizationManager(organization.id);
+      }catch(error){errorNode.textContent=error.message;button.disabled=false}
+    });
+    content.querySelector('#ownerOrganizationCreatedAgents')?.addEventListener('click',()=>openOwnerTeamWorkspace(organization.id));
   }catch(error){
-    openModal(`<p class="eyebrow">Property owner workspace</p><h2>Workspace unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message)}</p><button class="primary" id="retryOwnerWorkspace">Try again</button>`);
-    content.querySelector('#retryOwnerWorkspace')?.addEventListener('click',()=>void openOwnerWorkspace());
+    showToast(`Organization management could not be loaded: ${error.message}`,'error');
   }
 }
 
@@ -2343,7 +2517,7 @@ async function openOwnerAgentAssignment(listingId){
   }catch(error){showToast(`Active agents could not be loaded: ${error.message}`)}
 }
 
-async function openOwnerTeamWorkspace(){
+async function openOwnerTeamWorkspace(businessId=null){
   try{
     const result=await apiJson('/api/agent/settings');
     const members=result.subagents||[],permissions=result.permissions||[];
@@ -2361,6 +2535,7 @@ async function openOwnerTeamWorkspace(){
     openModal(`<p class="eyebrow">Owner workspace</p><h2>Manage your agents</h2><p>New team accounts remain locked until founder approval. Assign only the property and customer actions each team member needs.</p>
       <div class="owner-team-list">${memberMarkup}</div>
       <section class="professional-workspace-section"><p class="eyebrow">Add a team member</p><h3>Create an agent account</h3><form id="ownerCreateAgentForm">
+        ${businessId?`<input type="hidden" name="businessId" value="${escapeHtml(businessId)}">`:''}
         <label>First name<input name="firstName" maxlength="80" required></label><label>Last name<input name="lastName" maxlength="80" required></label>
         <label>Email<input name="email" type="email" required></label><label>Phone<input name="phone" type="tel"></label><label>City or location<input name="location" maxlength="100"></label>
         <label>Team label<input name="label" maxlength="120" required></label><label>Temporary password (minimum 12 characters)<input name="password" type="password" minlength="12" required></label>
@@ -2375,7 +2550,7 @@ async function openOwnerTeamWorkspace(){
       try{
         const csrf=(await apiJson('/api/auth/csrf')).token;
         await apiJson(`/api/agent/subagents/${encodeURIComponent(button.dataset.saveTeam)}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({permissions:selected,status:card.querySelector('[data-team-status]').value})});
-        showToast('Agent permissions updated.');await openOwnerTeamWorkspace();
+        showToast('Agent permissions updated.');await openOwnerTeamWorkspace(businessId);
       }catch(error){showToast(error.message);button.disabled=false}
     }));
     const form=content.querySelector('#ownerCreateAgentForm');
@@ -2391,7 +2566,7 @@ async function openOwnerTeamWorkspace(){
         const csrf=(await apiJson('/api/auth/csrf')).token;
         const created=await apiJson('/api/agent/subagents',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});
         showToast(created.message||'Agent created. Founder approval is required before sign-in.');
-        await openOwnerTeamWorkspace();
+        await openOwnerTeamWorkspace(businessId);
       }catch(error){errorNode.textContent=error.message;button.disabled=false}
     };
   }catch(error){showToast(`Team settings could not be loaded: ${error.message}`)}

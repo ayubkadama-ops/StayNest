@@ -198,6 +198,23 @@ CREATE TABLE businesses (
   INDEX idx_business_owner (owner_user_id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE business_agent_invitations (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  business_id BIGINT UNSIGNED NOT NULL,
+  agent_user_id BIGINT UNSIGNED NOT NULL,
+  invited_by_user_id BIGINT UNSIGNED NOT NULL,
+  status ENUM('pending','accepted','declined','revoked') NOT NULL DEFAULT 'pending',
+  can_manage_organization BOOLEAN NOT NULL DEFAULT FALSE,
+  can_manage_properties BOOLEAN NOT NULL DEFAULT FALSE,
+  invited_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  responded_at DATETIME NULL,
+  CONSTRAINT fk_business_agent_invitation_business FOREIGN KEY (business_id) REFERENCES businesses(id) ON DELETE CASCADE,
+  CONSTRAINT fk_business_agent_invitation_agent FOREIGN KEY (agent_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_business_agent_invitation_owner FOREIGN KEY (invited_by_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  UNIQUE KEY uq_business_agent (business_id, agent_user_id),
+  INDEX idx_business_agent_invitations_agent (agent_user_id, status, invited_at)
+) ENGINE=InnoDB;
+
 CREATE TABLE property_types (
   id SMALLINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(50) NOT NULL UNIQUE

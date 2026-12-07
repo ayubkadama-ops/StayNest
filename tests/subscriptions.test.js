@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
+import { SCHEMA_MIGRATIONS } from '../server/schema-migrations.js';
 import {
   createSubscriptionCheckout,
   getActiveSubscription,
@@ -33,10 +35,23 @@ function installSelcomEnvironment() {
 
 test('tenant and owner plan feature limits accept only supported non-negative integers', () => {
   assert.equal(validateSubscriptionFeatures('tenants', { saved_properties_limit: 10, search_alerts_limit: 1 }), true);
-  assert.equal(validateSubscriptionFeatures('owners', { max_active_listings: 1 }), true);
+  assert.equal(validateSubscriptionFeatures('owners', { max_active_listings: 1, max_organizations: 1 }), true);
+  assert.equal(validateSubscriptionFeatures('owners', { max_active_listings: 10, max_organizations: 3 }), true);
   assert.equal(validateSubscriptionFeatures('tenants', { saved_properties_limit: -1 }), false);
   assert.equal(validateSubscriptionFeatures('owners', { max_active_listings: 1.5 }), false);
+  assert.equal(validateSubscriptionFeatures('owners', { max_organizations: -1 }), false);
   assert.equal(validateSubscriptionFeatures('tenants', { search_alerts_limit: true }), false);
+});
+
+test('owner organization migration installs plan caps and backfills existing owner snapshots', async () => {
+  assert.ok(SCHEMA_MIGRATIONS.includes('owner-organizations-migration.sql'));
+  const migration = await readFile(
+    new URL('../database/owner-organizations-migration.sql', import.meta.url),
+    'utf8',
+  );
+  assert.match(migration, /features_json=JSON_SET[\s\S]*?'\$\.max_organizations', 1\)[\s\S]*?WHERE plan_key='owner-free'/);
+  assert.match(migration, /features_json=JSON_SET[\s\S]*?'\$\.max_organizations', 3\)[\s\S]*?WHERE plan_key='owner-growth'/);
+  assert.match(migration, /UPDATE professional_subscriptions[\s\S]*?features_snapshot_json/);
 });
 
 test('public subscription catalog returns enabled plans with parsed features', async () => {
