@@ -3,8 +3,11 @@ import 'leaflet/dist/leaflet.css';
 import { installImageFallbacks } from './image-fallback.js';
 import { bedroomSummary } from './listing-presentation.js';
 import { listingCanonicalPath } from './public-listing-url.js';
+import { publicListingsApiUrl, publicListingsRequestOptions } from './public-listings-api.js';
+import { redirectToDailySubscriptionPlans } from './daily-subscription-prompt.js';
 
 installImageFallbacks();
+const dailyPlansRedirecting = page ? redirectToDailySubscriptionPlans() : false;
 
 const page = document.querySelector('#listingDetailPage');
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
@@ -298,11 +301,11 @@ menu?.addEventListener('click', () => {
   const open = document.body.classList.toggle('mobile-nav-open');
   menu.setAttribute('aria-expanded', String(open));
 });
-if (page) {
+if (page && !dailyPlansRedirecting) {
   const id = location.pathname.match(/^\/properties\/(?:[a-z0-9-]+-)?([1-9]\d*)\/?$/)?.[1]
     || new URLSearchParams(location.search).get('listing');
   if (!id) location.replace('/listings.html');
-  else api(`/api/listings/${encodeURIComponent(id)}/details`).then(result => {
+  else api(publicListingsApiUrl(`/api/listings/${encodeURIComponent(id)}/details`), publicListingsRequestOptions()).then(result => {
     page.innerHTML = markup(result);
     document.title = `${result.listing.title} | Makazi Go`;
     const canonical = new URL(listingCanonicalPath(result.listing), location.origin).href;

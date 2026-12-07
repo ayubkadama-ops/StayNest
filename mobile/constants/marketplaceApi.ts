@@ -528,6 +528,37 @@ export type AgentMonetizationPlan = {
   features: unknown;
 };
 
+export async function getPublicSubscriptionPlans(): Promise<AgentMonetizationPlan[]> {
+  const payload = await getJson('/api/subscription-plans');
+  if (!isRecord(payload) || !Array.isArray(payload.plans)) {
+    throw new Error('The server returned an invalid subscription plans response.');
+  }
+  return payload.plans.map((value): AgentMonetizationPlan => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid subscription plan.');
+    const planKey = nullableString(value.planKey, 'plan key');
+    const name = nullableString(value.name, 'plan name');
+    const audience = nullableString(value.audience, 'plan audience');
+    const description = nullableString(value.description, 'plan description');
+    const priceAmount = nullableNumber(value.priceAmount, 'plan price');
+    const currency = nullableString(value.currency, 'plan currency');
+    const billingInterval = value.billingInterval;
+    if (!planKey || !name || !audience || !description || priceAmount === null || !currency
+      || (billingInterval !== 'monthly' && billingInterval !== 'yearly' && billingInterval !== 'one_time')) {
+      throw new Error('The server returned incomplete subscription plan details.');
+    }
+    return {
+      planKey,
+      name,
+      audience,
+      description,
+      priceAmount,
+      currency,
+      billingInterval,
+      features: value.features ?? {},
+    };
+  });
+}
+
 export type AgentSubscription = {
   id: number;
   planKey: string;
@@ -2592,11 +2623,12 @@ export async function getAgentSummary(): Promise<AgentSummary> {
   };
 }
 
-export async function getAgentMonetizationPlans(): Promise<{
+export async function getAgentMonetizationPlans(audience?: string): Promise<{
   plans: AgentMonetizationPlan[];
   checkoutAvailable: boolean;
 }> {
-  const payload = await getJson('/api/agent/monetization-plans');
+  const query = audience ? `?audience=${encodeURIComponent(audience)}` : '';
+  const payload = await getJson(`/api/agent/monetization-plans${query}`);
   if (!isRecord(payload) || !Array.isArray(payload.plans) || typeof payload.checkoutAvailable !== 'boolean') {
     throw new Error('The server returned an invalid professional plans response.');
   }
@@ -2627,8 +2659,9 @@ export async function getAgentMonetizationPlans(): Promise<{
   return { plans, checkoutAvailable: payload.checkoutAvailable };
 }
 
-export async function getAgentSubscriptions(): Promise<AgentSubscription[]> {
-  const payload = await getJson('/api/agent/subscriptions');
+export async function getAgentSubscriptions(audience?: string): Promise<AgentSubscription[]> {
+  const query = audience ? `?audience=${encodeURIComponent(audience)}` : '';
+  const payload = await getJson(`/api/agent/subscriptions${query}`);
   if (!isRecord(payload) || !Array.isArray(payload.subscriptions)) {
     throw new Error('The server returned an invalid professional subscriptions response.');
   }

@@ -147,6 +147,8 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertContains(response, 'Permanently delete')
         self.assertContains(response, 'No longer using Makazi Go')
         self.assertContains(response, 'Assign role')
+        self.assertContains(response, 'value="property_owner">Property owner')
+        self.assertContains(response, 'value="agent">Agent')
         self.assertContains(response, '3 saved homes')
         self.assertContains(response, 'Related bookings')
         self.assertContains(response, 'console/admin-actions.js')

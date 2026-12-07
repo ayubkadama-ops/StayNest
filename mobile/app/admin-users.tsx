@@ -39,6 +39,16 @@ const userStatuses: { label: string; value: AdminUserStatus | 'all' }[] = [
   { label: 'Deleted', value: 'deleted' },
 ];
 
+const roleLabels: Record<string, string> = {
+  tenant: 'Tenant',
+  property_owner: 'Property owner',
+  agent: 'Agent',
+  agency: 'Agency',
+  developer: 'Developer',
+  verification_officer: 'Verification officer',
+  administrator: 'Administrator',
+};
+
 export default function AdminUsersScreen() {
   const { user, loading: authLoading, refresh: refreshSession } = useAuth();
   const router = useRouter();
@@ -448,12 +458,12 @@ function AdminUserCard({
             const assigned = account.roles.includes(role);
             return (
               <View key={role} style={styles.roleRow}>
-                <Text style={styles.roleName}>{role.replaceAll('_', ' ')}</Text>
+                <Text style={styles.roleName}>{roleLabels[role] || role}</Text>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
                     const action = assigned ? 'remove' : 'assign';
-                    Alert.alert(`${assigned ? 'Remove' : 'Assign'} role?`, `${role} ${assigned ? 'will be removed from' : 'will be assigned to'} this account.`, [
+                    Alert.alert(`${assigned ? 'Remove' : 'Assign'} role?`, `${roleLabels[role] || role} ${assigned ? 'will be removed from' : 'will be assigned to'} this account.`, [
                       { text: 'Cancel', style: 'cancel' },
                       {
                         text: assigned ? 'Remove' : 'Assign',

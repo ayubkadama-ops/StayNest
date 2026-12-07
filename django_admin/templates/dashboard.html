@@ -82,8 +82,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #8abf98;outline-offset:3p
         <form method="post" action="/admin/action/user-role/">{% csrf_token %}
           <input type="hidden" name="section" value="access"><input type="hidden" name="id" value="{{ row.id }}"><input type="hidden" name="operation" value="assign">
           <select name="role" aria-label="Role to assign">
-            <option value="tenant">Tenant</option><option value="property_owner">Property owner</option><option value="agent">Agent</option>
-            {% if is_founder %}<option value="agency">Agency</option><option value="developer">Developer</option><option value="verification_officer">Verification officer</option><option value="administrator">Administrator</option>{% endif %}
+            {% for role_value, role_label in assignable_roles %}<option value="{{ role_value }}">{{ role_label }}</option>{% endfor %}
           </select><button class="button primary">Assign</button>
         </form>
       </td>

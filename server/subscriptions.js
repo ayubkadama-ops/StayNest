@@ -187,6 +187,20 @@ export async function getSubscriptionCatalog(pool, userId, audience) {
   };
 }
 
+export async function getPublicSubscriptionPlans(pool) {
+  const [plans] = await pool.execute(
+    `SELECT plan_key planKey, name, audience, description,
+      price_amount priceAmount, currency, billing_interval billingInterval, features_json features
+     FROM monetization_plans
+     WHERE is_enabled=TRUE
+     ORDER BY audience, price_amount, id`
+  );
+  return plans.map((plan) => ({
+    ...plan,
+    features: parseFeatures(plan.features),
+  }));
+}
+
 export async function createSubscriptionCheckout({
   pool,
   userId,

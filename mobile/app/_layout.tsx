@@ -1,5 +1,5 @@
 import { useFonts } from 'expo-font';
-import { DefaultTheme, Stack, ThemeProvider, usePathname, useRouter, type Href } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider, useGlobalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -72,6 +72,9 @@ export default function RootLayout() {
 
 function RootLayoutNav() {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useGlobalSearchParams();
+  const searchParamsKey = JSON.stringify(searchParams);
   const {
     user,
     loading,
@@ -79,6 +82,7 @@ function RootLayoutNav() {
     dismissProfessionalApprovalNotice,
   } = useAuth();
   const [welcomeDismissed, setWelcomeDismissed] = useState<boolean | null>(null);
+  const dailyPlansShown = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -94,6 +98,40 @@ function RootLayoutNav() {
       });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (welcomeDismissed !== true || loading || dailyPlansShown.current
+      || pathname === '/subscription-plans'
+      || user?.roles.includes('administrator')) return;
+    let active = true;
+    const date = new Date();
+    const today = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const storageKey = `makazigo.subscriptionPlans.lastShown.${user?.id ?? 'guest'}`;
+    void AsyncStorage.getItem(storageKey)
+      .then(async (lastShown) => {
+        if (!active) return;
+        if (lastShown === today) {
+          dailyPlansShown.current = true;
+          return;
+        }
+        dailyPlansShown.current = true;
+        await AsyncStorage.setItem(storageKey, today);
+        const query = new URLSearchParams();
+        const initialSearchParams = JSON.parse(searchParamsKey) as Record<string, string | string[] | undefined>;
+        for (const [key, value] of Object.entries(initialSearchParams)) {
+          if (Array.isArray(value)) value.forEach((item) => query.append(key, item));
+          else if (value !== undefined) query.set(key, value);
+        }
+        const returnTo = `${pathname}${query.size ? `?${query}` : ''}`;
+        if (active) router.push(`/subscription-plans?returnTo=${encodeURIComponent(returnTo)}` as Href);
+      })
+      .catch((storageError: unknown) => {
+        console.error('Daily subscription plan reminder could not be saved:', storageError);
+        dailyPlansShown.current = true;
+        if (active) router.push(`/subscription-plans?returnTo=${encodeURIComponent(pathname)}` as Href);
+      });
+    return () => { active = false; };
+  }, [loading, pathname, router, searchParamsKey, user?.id, user?.roles, welcomeDismissed]);
 
   const finishWelcome = async (destination: '/(tabs)/account' | '/signup' | null) => {
     try {
@@ -141,6 +179,7 @@ function RootLayoutNav() {
           <Stack.Screen name="agent-profile-edit" options={{ headerShown: false }} />
           <Stack.Screen name="agent-profile" options={{ headerShown: false }} />
           <Stack.Screen name="tenant-profile" options={{ headerShown: false }} />
+          <Stack.Screen name="subscription-plans" options={{ headerShown: false }} />
           <Stack.Screen name="admin-agent-verifications" options={{ headerShown: false }} />
           <Stack.Screen name="admin-operations" options={{ headerShown: false }} />
           <Stack.Screen name="admin-posts" options={{ headerShown: false }} />

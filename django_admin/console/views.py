@@ -27,6 +27,16 @@ from django.views.decorators.http import require_http_methods
 SECTIONS = {'overview', 'users', 'access', 'agents', 'businesses', 'listings', 'posts', 'badges', 'bookings', 'verifications', 'reviews', 'reports', 'audit', 'settings', 'analytics', 'monetization'}
 SETTING_KEYS = {'site_name', 'site_logo_url', 'contact_email', 'contact_phone', 'social_facebook_url', 'social_instagram_url', 'social_linkedin_url', 'social_tiktok_url', 'social_whatsapp_url', 'social_youtube_url', 'timezone', 'maintenance_mode', 'maintenance_message'}
 ROLES = {'tenant', 'property_owner', 'agent', 'agency', 'developer', 'verification_officer', 'administrator'}
+ROLE_LABELS = (
+    ('tenant', 'Tenant'),
+    ('property_owner', 'Property owner'),
+    ('agent', 'Agent'),
+    ('agency', 'Agency'),
+    ('developer', 'Developer'),
+    ('verification_officer', 'Verification officer'),
+    ('administrator', 'Administrator'),
+)
+FOUNDER_ASSIGNED_ROLES = {'agency', 'developer', 'verification_officer', 'administrator'}
 ADMIN_FEATURES = [
     ('overview', 'Overview', 'View marketplace summary metrics.'),
     ('users', 'People and accounts', 'View and manage non-administrator accounts.'),
@@ -493,6 +503,10 @@ def dashboard(request):
         elif section == 'users':
             account_filter = '' if is_founder else "WHERE NOT EXISTS (SELECT 1 FROM user_roles admin_ur JOIN roles admin_r ON admin_r.id=admin_ur.role_id WHERE admin_ur.user_id=u.id AND admin_r.name='administrator')"
         elif section == 'access':
+            data['assignable_roles'] = [
+                (role, label) for role, label in ROLE_LABELS
+                if is_founder or role not in FOUNDER_ASSIGNED_ROLES
+            ]
             account_filter = '' if is_founder else "WHERE NOT EXISTS (SELECT 1 FROM user_roles admin_ur JOIN roles admin_r ON admin_r.id=admin_ur.role_id WHERE admin_ur.user_id=u.id AND admin_r.name='administrator')"
             data['access_rows'] = rows(f"SELECT u.id,u.email,u.status,u.mfa_enabled,COALESCE(p.display_name,CONCAT(p.first_name,' ',p.last_name),u.email) name FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id {account_filter} ORDER BY u.created_at DESC LIMIT 200")
             roles_by_user = {}
@@ -1066,6 +1080,10 @@ def user_detail(request, user_id):
         'agent_decisions': [('approved', 'Approve'), ('rejected', 'Reject')],
         'user': user,
         'user_roles': roles,
+        'assignable_roles': [
+            (role, label) for role, label in ROLE_LABELS
+            if is_founder_session(request) or role not in FOUNDER_ASSIGNED_ROLES
+        ],
         'is_agent': is_agent,
         'is_tenant': is_tenant,
         'is_administrator': 'administrator' in roles,

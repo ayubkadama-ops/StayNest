@@ -1,0 +1,226 @@
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { Link, Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+import { useAuth } from '@/components/AuthProvider';
+import { Text, View } from '@/components/Themed';
+import {
+  getAgentSubscriptions,
+  getPublicSubscriptionPlans,
+  getTenantSubscriptions,
+  type AgentMonetizationPlan,
+  type AgentSubscription,
+} from '@/constants/marketplaceApi';
+
+const audienceLabels: Record<string, string> = {
+  tenants: 'Tenants',
+  owners: 'Property owners',
+  agents: 'Agents',
+  agencies: 'Agencies',
+  developers: 'Developers',
+};
+
+const audienceRole: Record<string, string> = {
+  owners: 'property_owner',
+  agents: 'agent',
+  agencies: 'agency',
+  developers: 'developer',
+};
+
+function featureRows(features: unknown) {
+  if (!features || typeof features !== 'object' || Array.isArray(features)) return [];
+  return Object.entries(features).map(([key, value]) => ({
+    label: key.replaceAll('_', ' '),
+    value: value === true ? 'included' : value === false ? 'not included' : String(value),
+  }));
+}
+
+function intervalLabel(interval: AgentMonetizationPlan['billingInterval']) {
+  return interval === 'one_time' ? 'one time' : `per ${interval.replaceAll('_', ' ')}`;
+}
+
+export default function SubscriptionPlansScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ returnTo?: string | string[]; audience?: string | string[] }>();
+  const { user } = useAuth();
+  const [plans, setPlans] = useState<AgentMonetizationPlan[]>([]);
+  const [currentPlan, setCurrentPlan] = useState<AgentSubscription | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const requestedAudience = Array.isArray(params.audience) ? params.audience[0] : params.audience;
+
+  useEffect(() => {
+    const date = new Date();
+    const today = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    void AsyncStorage.setItem(`makazigo.subscriptionPlans.lastShown.${user?.id ?? 'guest'}`, today)
+      .catch((storageError: unknown) => console.error('Subscription plan visit could not be saved:', storageError));
+  }, [user?.id]);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const availablePlans = await getPublicSubscriptionPlans();
+      setPlans(availablePlans);
+      setCurrentPlan(null);
+      if (user?.roles.includes('tenant')) {
+        const subscriptions = await getTenantSubscriptions();
+        setCurrentPlan(subscriptions.find((subscription) => subscription.status === 'active') ?? null);
+      } else if (user?.roles.some((role) => Object.values(audienceRole).includes(role))) {
+        const roleAudience = Object.entries(audienceRole).find(([, role]) => user.roles.includes(role))?.[0];
+        const audience = requestedAudience
+          && Object.prototype.hasOwnProperty.call(audienceRole, requestedAudience)
+          && user.roles.includes(audienceRole[requestedAudience])
+          ? requestedAudience
+          : roleAudience;
+        const subscriptions = await getAgentSubscriptions(audience);
+        setCurrentPlan(subscriptions.find((subscription) => subscription.status === 'active') ?? null);
+      }
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'Subscription plans could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  }, [requestedAudience, user?.id, user?.roles]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const canChoosePlan = (plan: AgentMonetizationPlan) => {
+    if (!user) return false;
+    if (plan.audience === 'tenants') return user.roles.includes('tenant');
+    const role = audienceRole[plan.audience];
+    return Boolean(role && user.roles.includes(role));
+  };
+
+  const rawReturnTo = Array.isArray(params.returnTo) ? params.returnTo[0] : params.returnTo;
+  const returnTo = rawReturnTo?.startsWith('/')
+    && !rawReturnTo.startsWith('//')
+    && !rawReturnTo.startsWith('/subscription-plans')
+    ? rawReturnTo
+    : '/';
+
+  const openPlanManager = (audience: string) => {
+    router.push(audience === 'tenants'
+      ? '/tenant-subscriptions' as Href
+      : { pathname: '/agent', params: { audience } } as Href);
+  };
+
+  return (
+    <SafeAreaView edges={['top']} style={styles.safeArea}>
+      <Stack.Screen options={{ title: 'Plans & pricing', headerShown: true }} />
+      <StatusBar style="dark" />
+      <ScrollView contentContainerStyle={styles.content}>
+        <View style={styles.hero}>
+          <Text style={styles.eyebrow}>Makazi Go memberships</Text>
+          <Text accessibilityRole="header" style={styles.title}>A plan for your next move</Text>
+          <Text style={styles.description}>Compare current features and prices for tenants and property professionals. Freemium is available; paid renewals are manual.</Text>
+          <Link href={returnTo as Href} asChild>
+            <Pressable accessibilityRole="link" style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>Continue to Makazi Go</Text>
+            </Pressable>
+          </Link>
+        </View>
+
+        {currentPlan ? (
+          <View style={styles.currentPlan}>
+            <Text style={styles.eyebrow}>Your current plan</Text>
+            <Text style={styles.planTitle}>{currentPlan.planName}</Text>
+            <Text style={styles.meta}>
+              {currentPlan.status.replace(/_/g, ' ')} · {currentPlan.currency} {currentPlan.amount.toLocaleString()}
+              {currentPlan.expiresAt ? ` · renew by ${currentPlan.expiresAt.slice(0, 10)}` : ''}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => openPlanManager(user?.roles.includes('tenant') ? 'tenants' : 'professional')}
+              style={styles.primaryButton}>
+              <Text style={styles.primaryText}>Manage or change plan</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {error ? (
+          <View accessibilityRole="alert" style={styles.errorCard}>
+            <Text style={styles.errorText}>{error}</Text>
+            <Pressable accessibilityRole="button" onPress={() => void refresh()} style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {loading ? <ActivityIndicator color="#087f5b" size="large" /> : null}
+        {!loading && !error && plans.length === 0 ? (
+          <Text style={styles.meta}>No plans are currently available.</Text>
+        ) : null}
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>All plans &amp; prices</Text>
+          {plans.map((plan) => {
+            const isCurrent = currentPlan?.planKey === plan.planKey && currentPlan.status === 'active';
+            const rows = featureRows(plan.features);
+            return (
+              <View key={`${plan.audience}-${plan.planKey}`} style={styles.planCard}>
+                <Text style={styles.audience}>{audienceLabels[plan.audience] || plan.audience}</Text>
+                <Text style={styles.planTitle}>{plan.name}</Text>
+                <Text style={styles.meta}>{plan.description}</Text>
+                <Text style={styles.price}>
+                  {plan.priceAmount === 0 ? 'Free' : `${plan.currency} ${plan.priceAmount.toLocaleString()}`}
+                  {plan.priceAmount > 0 ? ` ${intervalLabel(plan.billingInterval)}` : ''}
+                </Text>
+                {rows.length ? rows.map((row) => (
+                  <Text key={row.label} style={styles.feature}>✓  {row.label}: {row.value}</Text>
+                )) : null}
+                {isCurrent ? <Text style={styles.currentLabel}>Your current plan</Text> : null}
+                {canChoosePlan(plan) ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => openPlanManager(plan.audience)}
+                    style={isCurrent ? styles.secondaryButton : styles.primaryButton}>
+                    <Text style={isCurrent ? styles.secondaryText : styles.primaryText}>
+                      {isCurrent ? 'Manage this plan' : plan.priceAmount === 0 ? 'View Freemium details' : 'Choose this plan'}
+                    </Text>
+                  </Pressable>
+                ) : user ? (
+                  <Text style={styles.audienceNote}>Available to {audienceLabels[plan.audience] || 'eligible'} accounts.</Text>
+                ) : (
+                  <Link href={{ pathname: '/(tabs)/account', params: { returnTo: '/subscription-plans' } }} asChild>
+                    <Pressable accessibilityRole="link" style={styles.primaryButton}>
+                      <Text style={styles.primaryText}>Sign in to choose</Text>
+                    </Pressable>
+                  </Link>
+                )}
+              </View>
+            );
+          })}
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: '#f5f8f6' },
+  content: { alignSelf: 'center', width: '100%', maxWidth: 820, padding: 18, paddingBottom: 48, gap: 16 },
+  hero: { alignItems: 'flex-start', backgroundColor: '#eaf3ed', borderColor: '#d8e8dd', borderRadius: 22, borderWidth: 1, gap: 12, padding: 22 },
+  eyebrow: { color: '#087f5b', fontSize: 12, fontWeight: '800', letterSpacing: 1, textTransform: 'uppercase' },
+  title: { color: '#16352b', fontSize: 30, fontWeight: '800', lineHeight: 36 },
+  description: { color: '#63756e', fontSize: 15, lineHeight: 22 },
+  currentPlan: { backgroundColor: '#fff', borderColor: '#b8d7c4', borderRadius: 18, borderWidth: 1, gap: 9, padding: 17 },
+  section: { gap: 12, marginTop: 6 },
+  sectionTitle: { color: '#16352b', fontSize: 21, fontWeight: '800' },
+  planCard: { backgroundColor: '#fff', borderColor: '#e1eae5', borderRadius: 18, borderWidth: 1, gap: 9, padding: 17 },
+  audience: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 0.8, textTransform: 'uppercase' },
+  planTitle: { color: '#16352b', fontSize: 18, fontWeight: '800' },
+  meta: { color: '#63756e', fontSize: 14, lineHeight: 20 },
+  price: { color: '#087f5b', fontSize: 18, fontWeight: '800' },
+  feature: { color: '#50635a', fontSize: 13, lineHeight: 19 },
+  currentLabel: { color: '#087f5b', fontSize: 13, fontWeight: '800' },
+  audienceNote: { color: '#63756e', fontSize: 12 },
+  primaryButton: { alignItems: 'center', alignSelf: 'flex-start', backgroundColor: '#087f5b', borderRadius: 999, marginTop: 5, paddingHorizontal: 17, paddingVertical: 12 },
+  primaryText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  secondaryButton: { alignItems: 'center', alignSelf: 'flex-start', borderColor: '#b5c9bd', borderRadius: 999, borderWidth: 1, marginTop: 5, paddingHorizontal: 17, paddingVertical: 11 },
+  secondaryText: { color: '#245343', fontSize: 13, fontWeight: '800' },
+  errorCard: { backgroundColor: '#fff1ef', borderRadius: 14, gap: 10, padding: 14 },
+  errorText: { color: '#a33227' },
+});

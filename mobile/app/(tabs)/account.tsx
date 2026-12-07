@@ -462,6 +462,13 @@ export default function AccountScreen() {
                 <Text style={styles.primaryButtonText}>Notifications</Text>
               </Pressable>
             </Link>
+            {!user.roles.includes('administrator') ? (
+              <Link href={'/subscription-plans' as Href} asChild>
+                <Pressable accessibilityRole="button" style={styles.primaryButton}>
+                  <Text style={styles.primaryButtonText}>Plans, pricing &amp; current plan</Text>
+                </Pressable>
+              </Link>
+            ) : null}
 
             {hasProfessionalRole ? (
               <Link href="/agent" asChild>

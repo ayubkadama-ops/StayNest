@@ -73,6 +73,7 @@ def _render(request, page, **context):
         'page': page,
         'property_types': PROPERTY_TYPES,
         'canonical_url': request.build_absolute_uri(request.path),
+        'marketplace_url': settings.MARKETPLACE_URL,
         **context,
     })
 

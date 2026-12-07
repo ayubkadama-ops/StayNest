@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
-import { Href, Link, Stack, useFocusEffect } from 'expo-router';
+import { Link, Stack, useFocusEffect, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -22,9 +22,11 @@ import {
   resolveMediaUrl,
   updateTenantProfile,
   uploadTenantProfilePhoto,
+  getTenantSubscriptions,
   type TenantProfile,
   type TenantProfileInput,
   type TenantWishlistItem,
+  type AgentSubscription,
 } from '@/constants/marketplaceApi';
 
 const supportedPhotoTypes: Record<string, string> = {
@@ -37,6 +39,8 @@ const supportedPhotoTypes: Record<string, string> = {
 export default function TenantProfileScreen() {
   const { user, loading: sessionLoading, refresh } = useAuth();
   const [profile, setProfile] = useState<TenantProfile | null>(null);
+  const [currentPlan, setCurrentPlan] = useState<AgentSubscription | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
@@ -72,6 +76,13 @@ export default function TenantProfileScreen() {
       setPhone(result.phone ?? '');
       setCity(result.city ?? '');
       setBio(result.bio ?? '');
+      try {
+        const subscriptions = await getTenantSubscriptions();
+        setCurrentPlan(subscriptions.find((subscription) => subscription.status === 'active') ?? null);
+        setPlanError(null);
+      } catch (subscriptionError: unknown) {
+        setPlanError(subscriptionError instanceof Error ? subscriptionError.message : 'Your current plan could not be loaded.');
+      }
     } catch (requestError: unknown) {
       setError(requestError instanceof Error ? requestError.message : 'Your profile could not be loaded.');
     } finally {
@@ -281,12 +292,30 @@ export default function TenantProfileScreen() {
                     <Text style={styles.secondaryButtonText}>My bookings</Text>
                   </Pressable>
                 </Link>
-                <Link href={'/tenant-subscriptions' as Href} asChild>
-                  <Pressable accessibilityRole="button" style={styles.secondaryButton}>
-                    <Text style={styles.secondaryButtonText}>Plans & subscriptions</Text>
-                  </Pressable>
-                </Link>
               </View>
+            </View>
+
+            <View style={styles.sectionCard}>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>Current plan</Text>
+                <Text style={styles.sectionSubtitle}>Membership &amp; billing</Text>
+              </View>
+              {currentPlan ? (
+                <>
+                  <Text style={styles.currentPlanName}>{currentPlan.planName}</Text>
+                  <Text style={styles.currentPlanMeta}>
+                    {currentPlan.status.replace(/_/g, ' ')} · {currentPlan.currency} {currentPlan.amount.toLocaleString()}
+                    {currentPlan.expiresAt ? ` · renew by ${currentPlan.expiresAt.slice(0, 10)}` : ''}
+                  </Text>
+                </>
+              ) : (
+                <Text style={styles.emptyCopy}>{planError || 'Your Freemium plan and available upgrades will appear here.'}</Text>
+              )}
+              <Link href={'/tenant-subscriptions' as Href} asChild>
+                <Pressable accessibilityRole="link" style={styles.planButton}>
+                  <Text style={styles.planButtonText}>View details or change plan</Text>
+                </Pressable>
+              </Link>
             </View>
 
             {error ? (
@@ -496,6 +525,10 @@ const styles = StyleSheet.create({
   statLabel: { color: '#61736c', fontSize: 12 },
   email: { color: '#61736c', fontSize: 13 },
   heroActions: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 8, marginTop: 2 },
+  currentPlanName: { color: '#173222', fontSize: 18, fontWeight: '800' },
+  currentPlanMeta: { color: '#61736c', fontSize: 13, lineHeight: 20 },
+  planButton: { alignSelf: 'flex-start', marginTop: 6, paddingVertical: 10, paddingHorizontal: 15, borderRadius: 999, backgroundColor: '#087f5b' },
+  planButtonText: { color: '#fff', fontSize: 13, fontWeight: '800' },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: '#e5ece7' },
   sectionSubtitle: { color: '#61736c', fontSize: 12, textAlign: 'right' },
   emptyCopy: { paddingVertical: 20, color: '#61736c', fontSize: 14, lineHeight: 21, textAlign: 'center' },

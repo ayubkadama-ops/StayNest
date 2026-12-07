@@ -8,7 +8,7 @@ import {
   ScrollView,
   StyleSheet,
 } from 'react-native';
-import { Link, type Href } from 'expo-router';
+import { Link, useLocalSearchParams, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
@@ -33,7 +33,30 @@ import {
   type AgentSummary,
 } from '@/constants/marketplaceApi';
 
+const audienceByRole: Record<string, string> = {
+  property_owner: 'owners',
+  agent: 'agents',
+  agency: 'agencies',
+  developer: 'developers',
+};
+
+const audienceLabels: Record<string, string> = {
+  owners: 'Property owners',
+  agents: 'Agents',
+  agencies: 'Agencies',
+  developers: 'Developers',
+};
+
+function featureRows(features: unknown) {
+  if (!features || typeof features !== 'object' || Array.isArray(features)) return [];
+  return Object.entries(features).map(([key, value]) => ({
+    label: key.replaceAll('_', ' '),
+    value: value === true ? 'included' : value === false ? 'not included' : String(value),
+  }));
+}
+
 export default function AgentWorkspaceScreen() {
+  const params = useLocalSearchParams<{ audience?: string | string[] }>();
   const { user, loading: sessionLoading, error: sessionError } = useAuth();
   const [summary, setSummary] = useState<AgentSummary | null>(null);
   const [listings, setListings] = useState<AgentListing[]>([]);
@@ -58,6 +81,12 @@ export default function AgentWorkspaceScreen() {
   const [busyPlanKey, setBusyPlanKey] = useState<string | null>(null);
 
   const canUseWorkspace = user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role)) === true;
+  const professionalAudiences = [...new Set(user?.roles.map((role) => audienceByRole[role]).filter(Boolean) ?? [])];
+  const requestedAudience = Array.isArray(params.audience) ? params.audience[0] : params.audience;
+  const defaultAudience = professionalAudiences.includes('owners') ? 'owners' : professionalAudiences[0];
+  const selectedAudience = professionalAudiences.includes(requestedAudience ?? '')
+    ? requestedAudience!
+    : defaultAudience;
   const canManageListings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('listings.manage'));
   const canViewBookings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('bookings.view'));
   const canManageBookings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('bookings.manage'));
@@ -135,7 +164,7 @@ export default function AgentWorkspaceScreen() {
 
     if (canManageProfile) {
       requests.push(
-        Promise.all([getAgentMonetizationPlans(), getAgentSubscriptions()])
+        Promise.all([getAgentMonetizationPlans(selectedAudience), getAgentSubscriptions(selectedAudience)])
           .then(([catalog, activeSubscriptions]) => {
             if (active) {
               setPlans(catalog.plans);
@@ -163,7 +192,7 @@ export default function AgentWorkspaceScreen() {
     return () => {
       active = false;
     };
-  }, [canManageListings, canManageProfile, canViewBookings, canUseWorkspace, refreshKey, sessionLoading]);
+  }, [canManageListings, canManageProfile, canViewBookings, canUseWorkspace, refreshKey, selectedAudience, sessionLoading]);
 
   const refreshWorkspace = () => {
     if (!canUseWorkspace) return;
@@ -388,6 +417,30 @@ export default function AgentWorkspaceScreen() {
                   <LoadingState message="Loading professional plans…" />
                 ) : (
                   <>
+                    {professionalAudiences.length > 1 ? (
+                      <View style={styles.planAudiencePicker}>
+                        {professionalAudiences.map((audience) => (
+                          <Link
+                            key={audience}
+                            href={{ pathname: '/agent', params: { audience } } as Href}
+                            asChild>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: selectedAudience === audience }}
+                              style={[styles.planAudienceButton, selectedAudience === audience && styles.planAudienceButtonSelected]}>
+                              <Text style={[styles.planAudienceText, selectedAudience === audience && styles.planAudienceTextSelected]}>
+                                {audienceLabels[audience] || audience}
+                              </Text>
+                            </Pressable>
+                          </Link>
+                        ))}
+                      </View>
+                    ) : null}
+                    <Link href={'/subscription-plans' as Href} asChild>
+                      <Pressable accessibilityRole="link" style={styles.secondaryButton}>
+                        <Text style={styles.secondaryButtonText}>Browse all plans &amp; prices</Text>
+                      </Pressable>
+                    </Link>
                     {subscriptions.map((subscription) => (
                       <View key={subscription.id} style={styles.planCard}>
                         <Text style={styles.itemTitle}>{subscription.planName}</Text>
@@ -405,7 +458,14 @@ export default function AgentWorkspaceScreen() {
                               <Pressable
                                 accessibilityRole="button"
                                 disabled={busyPlanKey === subscription.planKey}
-                                onPress={() => void Linking.openURL(subscription.pendingPaymentCheckoutUrl!)}
+                                onPress={() => {
+                                  const url = new URL(subscription.pendingPaymentCheckoutUrl!);
+                                  if (url.protocol !== 'https:') {
+                                    setActionError('Selcom returned an unsafe checkout URL.');
+                                    return;
+                                  }
+                                  void Linking.openURL(url.toString());
+                                }}
                                 style={[styles.secondaryButton, busyPlanKey === subscription.planKey && styles.disabled]}>
                                 <Text style={styles.secondaryButtonText}>Continue to Selcom</Text>
                               </Pressable>
@@ -431,6 +491,11 @@ export default function AgentWorkspaceScreen() {
                       <View key={plan.planKey} style={styles.planCard}>
                         <Text style={styles.itemTitle}>{plan.name}</Text>
                         <Text style={styles.itemMeta}>{plan.description}</Text>
+                        {featureRows(plan.features).map((feature) => (
+                          <Text key={feature.label} style={styles.itemMeta}>
+                            {feature.label}: {feature.value}
+                          </Text>
+                        ))}
                         <Text style={styles.planPrice}>
                           {plan.currency} {plan.priceAmount.toLocaleString()} / {plan.billingInterval.replace('_', ' ')}
                         </Text>
@@ -1005,6 +1070,34 @@ const styles = StyleSheet.create({
     borderColor: '#dce6e0',
     borderRadius: 5,
     backgroundColor: '#ffffff',
+  },
+  planAudiencePicker: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  planAudienceButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: 13,
+    borderWidth: 1,
+    borderColor: '#b7cec2',
+    borderRadius: 20,
+    backgroundColor: '#f4faf6',
+  },
+  planAudienceButtonSelected: {
+    borderColor: '#087f5b',
+    backgroundColor: '#e5f3eb',
+  },
+  planAudienceText: {
+    color: '#176b48',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  planAudienceTextSelected: {
+    color: '#07583f',
+    fontWeight: '800',
   },
   planPrice: {
     marginTop: 9,

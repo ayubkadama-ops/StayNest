@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   createSubscriptionCheckout,
   getActiveSubscription,
+  getPublicSubscriptionPlans,
   validateSubscriptionFeatures,
 } from '../server/subscriptions.js';
 
@@ -36,6 +37,31 @@ test('tenant and owner plan feature limits accept only supported non-negative in
   assert.equal(validateSubscriptionFeatures('tenants', { saved_properties_limit: -1 }), false);
   assert.equal(validateSubscriptionFeatures('owners', { max_active_listings: 1.5 }), false);
   assert.equal(validateSubscriptionFeatures('tenants', { search_alerts_limit: true }), false);
+});
+
+test('public subscription catalog returns enabled plans with parsed features', async () => {
+  let executedSql = '';
+  const pool = {
+    async execute(sql) {
+      executedSql = sql;
+      return [[{
+        planKey: 'tenant-free',
+        name: 'Freemium',
+        audience: 'tenants',
+        description: 'Core tenant features',
+        priceAmount: 0,
+        currency: 'TZS',
+        billingInterval: 'one_time',
+        features: '{"saved_properties_limit":10,"search_alerts_limit":1}',
+      }], []];
+    },
+  };
+
+  const plans = await getPublicSubscriptionPlans(pool);
+
+  assert.match(executedSql, /WHERE is_enabled=TRUE/);
+  assert.deepEqual(plans[0].features, { saved_properties_limit: 10, search_alerts_limit: 1 });
+  assert.equal(plans[0].audience, 'tenants');
 });
 
 test('missing tenant subscription provisions the enabled Freemium plan with a feature snapshot', async () => {

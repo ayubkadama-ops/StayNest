@@ -60,6 +60,7 @@ import {
   createSubscriptionCheckout,
   getActiveSubscription,
   getSubscriptionCatalog,
+  getPublicSubscriptionPlans,
   validateSubscriptionFeatures
 } from './subscriptions.js';
 import {
@@ -2790,6 +2791,14 @@ app.get('/api/account/summary', requireAuth, requireRole('tenant'), async (req, 
     );
     res.json({ role: 'tenant', ...counts });
   } catch (error) { next(error); }
+});
+
+app.get('/api/subscription-plans', async (_req, res, next) => {
+  try {
+    res.json({ plans: await getPublicSubscriptionPlans(pool) });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get('/api/account/monetization-plans', requireAuth, requireRole('tenant'), async (req, res, next) => {

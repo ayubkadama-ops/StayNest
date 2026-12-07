@@ -16,7 +16,8 @@ export default defineConfig({
       input: {
         main: path.resolve(process.cwd(), 'index.html'),
         listings: path.resolve(process.cwd(), 'listings.html'),
-        listingDetail: path.resolve(process.cwd(), 'listing-detail.html')
+        listingDetail: path.resolve(process.cwd(), 'listing-detail.html'),
+        subscriptionPlans: path.resolve(process.cwd(), 'subscription-plans.html')
       }
     }
   },

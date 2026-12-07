@@ -93,6 +93,16 @@ export default function TenantSubscriptionsScreen() {
           </View>
         ) : null}
         {loading ? <ActivityIndicator color="#087f5b" /> : null}
+        {subscriptions.some((subscription) => subscription.status === 'active') ? (
+          <View style={styles.currentPlan}>
+            <Text style={styles.sectionTitle}>Current plan</Text>
+            <Text style={styles.planTitle}>{subscriptions.find((subscription) => subscription.status === 'active')?.planName}</Text>
+            <Text style={styles.meta}>
+              {subscriptions.find((subscription) => subscription.status === 'active')?.currency}{' '}
+              {subscriptions.find((subscription) => subscription.status === 'active')?.amount.toLocaleString()} · Active
+            </Text>
+          </View>
+        ) : null}
         {subscriptions.length ? (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Your subscription history</Text>
@@ -134,6 +144,11 @@ export default function TenantSubscriptionsScreen() {
             <View key={plan.planKey} style={styles.planCard}>
               <Text style={styles.planTitle}>{plan.name}</Text>
               <Text style={styles.meta}>{plan.description}</Text>
+              {featureRows(plan.features).map((feature) => (
+                <Text key={feature.label} style={styles.meta}>
+                  {feature.label}: {feature.value}
+                </Text>
+              ))}
               <Text style={styles.price}>{plan.currency} {plan.priceAmount.toLocaleString()} / {plan.billingInterval.replace('_', ' ')}</Text>
               {plan.priceAmount > 0 && checkoutAvailable ? (
                 <View style={styles.actions}>
@@ -153,6 +168,14 @@ export default function TenantSubscriptionsScreen() {
   );
 }
 
+function featureRows(features: unknown) {
+  if (!features || typeof features !== 'object' || Array.isArray(features)) return [];
+  return Object.entries(features).map(([key, value]) => ({
+    label: key.replaceAll('_', ' '),
+    value: value === true ? 'included' : value === false ? 'not included' : String(value),
+  }));
+}
+
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f8f6' },
   content: { padding: 20, paddingBottom: 48, gap: 14 },
@@ -161,6 +184,7 @@ const styles = StyleSheet.create({
   description: { color: '#63756e', fontSize: 15, lineHeight: 22 },
   section: { gap: 12, marginTop: 10 },
   sectionTitle: { color: '#16352b', fontSize: 19, fontWeight: '700' },
+  currentPlan: { backgroundColor: '#edf4f0', borderColor: '#cfe2d7', borderRadius: 16, borderWidth: 1, gap: 8, padding: 16 },
   planCard: { backgroundColor: '#fff', borderColor: '#e1eae5', borderRadius: 18, borderWidth: 1, gap: 8, padding: 16 },
   planTitle: { color: '#16352b', fontSize: 17, fontWeight: '700' },
   meta: { color: '#63756e', fontSize: 14, lineHeight: 20 },

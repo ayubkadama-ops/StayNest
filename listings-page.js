@@ -3,11 +3,14 @@ import { installImageFallbacks } from './image-fallback.js';
 import { addToComparison, markup as sharedDetailMarkup, wire as wireListingDetail } from './listing-detail-page.js';
 import { listingCanonicalPath } from './public-listing-url.js';
 import { bedroomSummary } from './listing-presentation.js';
+import { publicListingsApiUrl, publicListingsRequestOptions } from './public-listings-api.js';
+import { redirectToDailySubscriptionPlans } from './daily-subscription-prompt.js';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
 installLiveFormValidation();
 installImageFallbacks();
+const dailyPlansRedirecting = redirectToDailySubscriptionPlans();
 
 const grid = document.querySelector('#allListingsGrid');
 const detail = document.querySelector('#listingDetailPage');
@@ -152,7 +155,7 @@ async function loadListings(event, { historyMode = 'replace', silent = false } =
   if (historyMode !== 'none') history[`${historyMode}State`]({ filters: query.toString() }, '', `${location.pathname}${query.size ? `?${query}` : ''}`);
   if (!silent) grid.innerHTML = '<p class="feed-empty">Finding Makazi Go properties...</p>';
   try {
-    const result = await api(`/api/listings/discover?${query}`, { signal: controller.signal });
+    const result = await api(publicListingsApiUrl(`/api/listings/discover?${query}`), publicListingsRequestOptions({ signal: controller.signal }));
     if (controller.signal.aborted) return;
     const listings = Array.isArray(result.listings) ? result.listings : [];
     const changed = JSON.stringify(listings) !== JSON.stringify(currentListings);
@@ -320,7 +323,7 @@ async function openDetail(id, { updateHistory = true } = {}) {
   inlineDetail.innerHTML = '<p class="feed-empty" role="status">Loading property details...</p>';
   window.scrollTo({ top: 0, behavior: 'smooth' });
   try {
-    const result = await api(`/api/listings/${encodeURIComponent(id)}/details`, { signal: controller.signal });
+    const result = await api(publicListingsApiUrl(`/api/listings/${encodeURIComponent(id)}/details`), publicListingsRequestOptions({ signal: controller.signal }));
     if (controller.signal.aborted) return;
     inlineDetail.innerHTML = sharedDetailMarkup(result);
     wireListingDetail(result.listing, { onBack: () => showListingResults({ historyMode: 'replace' }) });
@@ -368,7 +371,10 @@ document.querySelector('#listingsNext').addEventListener('click', () => {
 syncFiltersFromUrl();
 window.addEventListener('popstate', () => { syncFiltersFromUrl(); const listingId = new URLSearchParams(location.search).get('listing'); if (listingId) location.replace(listingDetailUrl(listingId)); else showListingResults(); });
 const initialListing = new URLSearchParams(location.search).get('listing');
-if (initialListing) location.replace(listingDetailUrl(initialListing)); else void loadListings();
+if (!dailyPlansRedirecting) {
+  if (initialListing) location.replace(listingDetailUrl(initialListing));
+  else void loadListings();
+}
 
 document.querySelector('#saveListingSearch').addEventListener('click', async event => {
   const message = document.querySelector('#saveListingSearchMessage');
