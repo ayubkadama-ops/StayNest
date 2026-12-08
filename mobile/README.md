@@ -23,7 +23,7 @@ npm install
 npm run start
 ```
 
-Use the Expo Go app or an Android emulator to open the development build. An iOS simulator/build requires macOS; cloud iOS builds can be configured later through EAS after the app identifiers and developer-account ownership are confirmed.
+Use the Expo Go app or an Android emulator to open the development build. Cloud iOS builds run through EAS and do not require a local Mac.
 
 Start the API in a separate terminal from the repository root:
 
@@ -43,6 +43,21 @@ This public URL is configuration, not a credential; do not put secrets in `EXPO_
 ## Preview and production builds
 
 `app.config.js` selects isolated development, preview, and production app variants. All variants use the shared web API by default and require any override to be a public HTTPS origin. Production also requires the iOS bundle identifier and Android application ID registered to the app owner.
+
+### GitHub preview builds
+
+The GitHub Actions workflow at `.github/workflows/eas-build.yml` starts an EAS preview build for Android and iOS when mobile files are pushed to `main`, or when manually started from the repository's Actions tab. Android produces an installable APK. iOS uses EAS internal distribution.
+
+Before running it, add an Expo access token as the repository Actions secret `EXPO_TOKEN` (Settings → Secrets and variables → Actions). The token must have access to the EAS project linked in `app.json`.
+
+The first iOS internal build also requires an active Apple Developer account, EAS iOS signing credentials, and at least one registered device. Complete the interactive iOS credential and device setup from a trusted machine before relying on the non-interactive GitHub workflow:
+
+```powershell
+npx eas-cli@latest device:create
+npx eas-cli@latest credentials --platform ios
+```
+
+Internal iOS builds can only be installed on devices included in the provisioning profile. These are preview builds, not App Store submissions; configure the production profile and registered store identifiers separately for release builds.
 
 Configure these EAS environment variables for the matching `preview` and `production` environments:
 
