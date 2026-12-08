@@ -6392,13 +6392,33 @@ app.get('/api/admin/users/:id', requireAuth, requireAdminAccess('users'), async 
       [userId],
     );
     if (!account) return res.status(404).json({ error: 'User not found' });
-    const [activity] = await pool.query(
-      `SELECT action, entity_type entityType, entity_id entityId, created_at createdAt
+    const [[userActivity], [actorActivity]] = await Promise.all([
+      pool.query(
+        `SELECT id activityId, action, entity_type entityType, entity_id entityId, created_at createdAt
        FROM audit_logs
-       WHERE (entity_type='user' AND entity_id=?) OR actor_user_id=?
-       ORDER BY created_at DESC LIMIT 30`,
-      [userId, userId],
-    );
+       WHERE entity_type='user' AND entity_id=?
+       ORDER BY created_at DESC, id DESC LIMIT 30`,
+        [userId],
+      ),
+      pool.query(
+        `SELECT id activityId, action, entity_type entityType, entity_id entityId, created_at createdAt
+       FROM audit_logs
+       WHERE actor_user_id=?
+       ORDER BY created_at DESC, id DESC LIMIT 30`,
+        [userId],
+      ),
+    ]);
+    const uniqueActivity = new Map();
+    for (const item of [...userActivity, ...actorActivity]) {
+      uniqueActivity.set(item.activityId, item);
+    }
+    const activity = [...uniqueActivity.values()]
+      .sort((left, right) => {
+        const timeDifference = new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime();
+        return timeDifference || Number(right.activityId) - Number(left.activityId);
+      })
+      .slice(0, 30)
+      .map(({ action, entityType, entityId, createdAt }) => ({ action, entityType, entityId, createdAt }));
     res.json({
       user: {
         ...account,

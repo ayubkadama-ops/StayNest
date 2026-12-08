@@ -56,6 +56,18 @@ test('administrator account details avoid SQL-mode-sensitive role grouping', asy
   assert.doesNotMatch(route, /GROUP BY/);
 });
 
+test('administrator account history uses separate audit queries for TiDB compatibility', async () => {
+  const api = await readFile(new URL('../server/index.js', import.meta.url), 'utf8');
+  const start = api.indexOf("app.get('/api/admin/users/:id'");
+  const end = api.indexOf("app.delete('/api/admin/users/:id'", start);
+  assert.ok(start >= 0 && end > start);
+  const route = api.slice(start, end);
+
+  assert.match(route, /Promise\.all\(\[\s*pool\.query\([\s\S]*?WHERE entity_type='user' AND entity_id=\?[\s\S]*?pool\.query\([\s\S]*?WHERE actor_user_id=\?/);
+  assert.match(route, /uniqueActivity\.set\(item\.activityId, item\)/);
+  assert.doesNotMatch(route, /WHERE \(entity_type='user' AND entity_id=\?\) OR actor_user_id=\?/);
+});
+
 test('delegated administrators can receive every feature exposed by the admin console', () => {
   for (const feature of ['businesses', 'reviews', 'monetization']) {
     assert.equal(ADMIN_ACCESS_FEATURES.includes(feature), true);

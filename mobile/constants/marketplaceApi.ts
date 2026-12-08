@@ -1759,9 +1759,15 @@ async function responseJson(response: Response): Promise<unknown> {
 
 function responseError(payload: unknown, status: number): Error {
   emitProfessionalApprovalNotice(payload);
-  const message = isRecord(payload) && typeof payload.error === 'string'
+  const serverMessage = isRecord(payload) && typeof payload.error === 'string'
     ? payload.error
     : `The request failed (HTTP ${status}).`;
+  const requestId = status >= 500 && isRecord(payload)
+    && typeof payload.requestId === 'string'
+    && /^[A-Za-z0-9._-]{8,100}$/.test(payload.requestId)
+    ? payload.requestId
+    : null;
+  const message = requestId ? `${serverMessage} (reference: ${requestId})` : serverMessage;
   if (isRecord(payload) && payload.code === 'PLAN_LIMIT_REACHED') {
     DeviceEventEmitter.emit('makazigo:plan-limit', {
       message,

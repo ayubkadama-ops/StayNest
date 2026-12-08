@@ -18,13 +18,36 @@ import { Text, View } from '@/components/Themed';
 import AdminImagePreview from '@/components/AdminImagePreview';
 import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
+  assignAdminUserRole,
   getAdminUserDetail,
   permanentlyDeleteAdminUser,
+  removeAdminUserRole,
   resolveMediaUrl,
+  startAdminImpersonation,
   updateAdminUserStatus,
   type AdminUserDetail,
   type AdminUserStatus,
 } from '@/constants/marketplaceApi';
+
+const founderRoles = [
+  'tenant',
+  'property_owner',
+  'agent',
+  'agency',
+  'developer',
+  'verification_officer',
+  'administrator',
+];
+const standardAdminRoles = ['tenant', 'property_owner', 'agent'];
+const roleLabels: Record<string, string> = {
+  tenant: 'Tenant',
+  property_owner: 'Property owner',
+  agent: 'Agent',
+  agency: 'Agency',
+  developer: 'Developer',
+  verification_officer: 'Verification officer',
+  administrator: 'Administrator',
+};
 
 function routeId(value: string | string[] | undefined): number | null {
   const parsed = Number(Array.isArray(value) ? value[0] : value);
@@ -44,7 +67,7 @@ export default function AdminUserDetailScreen() {
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const userId = routeId(params.id);
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, refresh: refreshSession } = useAuth();
   const isAdministrator = Boolean(user?.roles.includes('administrator'));
   const isFounderConsole = isAdministrator && user?.id === null;
   const [account, setAccount] = useState<AdminUserDetail | null>(null);
@@ -207,7 +230,65 @@ export default function AdminUserDetailScreen() {
 
   const fullName = [account.firstName, account.lastName].filter(Boolean).join(' ');
   const avatar = resolveMediaUrl(account.avatarUrl, 240);
-  const canPermanentlyDelete = isFounderConsole || !account.roles.includes('administrator');
+  const canManageAccount = isFounderConsole || !account.roles.includes('administrator');
+  const roleOptions = isFounderConsole ? founderRoles : standardAdminRoles;
+  const changeRole = async (role: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (account.roles.includes(role)) await removeAdminUserRole(account.id, role);
+      else await assignAdminUserRole(account.id, role);
+      setRefreshKey((key) => key + 1);
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The role could not be changed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirmRoleChange = (role: string) => {
+    const assigned = account.roles.includes(role);
+    const label = roleLabels[role] || role;
+    Alert.alert(
+      `${assigned ? 'Remove' : 'Assign'} role?`,
+      `${label} ${assigned ? 'will be removed from' : 'will be assigned to'} this account.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: assigned ? 'Remove' : 'Assign',
+          style: assigned ? 'destructive' : 'default',
+          onPress: () => { void changeRole(role); },
+        },
+      ],
+    );
+  };
+  const confirmImpersonation = () => {
+    if (!isFounderConsole || account.status !== 'active' || busy) return;
+    Alert.alert(
+      'Start impersonation?',
+      `Your administrator session will switch to ${fullName || account.email || `account #${account.id}`}.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Continue',
+          style: 'destructive',
+          onPress: () => {
+            setBusy(true);
+            setError(null);
+            void startAdminImpersonation(account.id)
+              .then(async () => {
+                await refreshSession();
+                router.replace('/(tabs)/account');
+              })
+              .catch((requestError: unknown) => {
+                setError(requestError instanceof Error ? requestError.message : 'Impersonation could not be started.');
+              })
+              .finally(() => setBusy(false));
+          },
+        },
+      ],
+    );
+  };
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -237,24 +318,38 @@ export default function AdminUserDetailScreen() {
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         {busy ? <ActivityIndicator color="#087f5b" style={styles.loader} /> : null}
         <View style={styles.actions}>
-          {account.status === 'active' ? (
-            <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmStatusChange('suspended')} style={styles.secondaryButton}>
-              <Text style={styles.secondaryText}>Suspend</Text>
-            </Pressable>
+          {canManageAccount ? (
+            <>
+              {account.status === 'active' ? (
+                <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmStatusChange('suspended')} style={styles.secondaryButton}>
+                  <Text style={styles.secondaryText}>Suspend</Text>
+                </Pressable>
+              ) : (
+                <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmStatusChange('active')} style={styles.secondaryButton}>
+                  <Text style={styles.secondaryText}>Reactivate</Text>
+                </Pressable>
+              )}
+              {account.status !== 'deleted' ? (
+                <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmStatusChange('deleted')} style={styles.secondaryButton}>
+                  <Text style={styles.secondaryText}>Mark deleted</Text>
+                </Pressable>
+              ) : null}
+              <Pressable accessibilityRole="button" disabled={busy} onPress={confirmPermanentDeletion} style={styles.dangerButton}>
+                <Text style={styles.dangerText}>Permanently delete</Text>
+              </Pressable>
+            </>
           ) : (
-            <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmStatusChange('active')} style={styles.secondaryButton}>
-              <Text style={styles.secondaryText}>Reactivate</Text>
-            </Pressable>
+            <Text style={styles.note}>Only the founder administrator can manage another administrator account.</Text>
           )}
-          {account.status !== 'deleted' ? (
-            <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmStatusChange('deleted')} style={styles.secondaryButton}>
-              <Text style={styles.secondaryText}>Mark deleted</Text>
+          {isFounderConsole && account.status === 'active' ? (
+            <Pressable accessibilityRole="button" disabled={busy} onPress={confirmImpersonation} style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>Impersonate user</Text>
             </Pressable>
           ) : null}
-          {canPermanentlyDelete ? (
-            <Pressable accessibilityRole="button" disabled={busy} onPress={confirmPermanentDeletion} style={styles.dangerButton}>
-              <Text style={styles.dangerText}>Permanently delete</Text>
-            </Pressable>
+          {!isFounderConsole ? (
+            <Text style={styles.note}>Impersonation requires the founder administrator session.</Text>
+          ) : account.status !== 'active' ? (
+            <Text style={styles.note}>Only active accounts can be impersonated.</Text>
           ) : null}
         </View>
 
@@ -276,6 +371,32 @@ export default function AdminUserDetailScreen() {
           <DetailRow label="Created" value={formatValue(account.createdAt)} />
           <DetailRow label="Last updated" value={formatValue(account.updatedAt)} />
           <DetailRow label="Deleted" value={formatValue(account.deletedAt)} />
+        </DetailSection>
+
+        <DetailSection title="Roles and access">
+          {canManageAccount ? roleOptions.map((role) => {
+            const assigned = account.roles.includes(role);
+            return (
+              <View key={role} style={styles.roleRow}>
+                <Text style={styles.detailValue}>{roleLabels[role] || role}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${assigned ? 'Remove' : 'Assign'} ${roleLabels[role] || role} role`}
+                  disabled={busy}
+                  onPress={() => confirmRoleChange(role)}
+                  style={[styles.roleButton, assigned && styles.roleRemoveButton]}>
+                  <Text style={[styles.roleButtonText, assigned && styles.roleRemoveText]}>
+                    {assigned ? 'Remove' : 'Assign'}
+                  </Text>
+                </Pressable>
+              </View>
+            );
+          }) : (
+            <Text style={styles.note}>Only the founder administrator can change roles on another administrator account.</Text>
+          )}
+          {!isFounderConsole ? (
+            <Text style={styles.note}>Role changes require Role and security access. Administrator, agency, developer, and verification-officer roles require founder access.</Text>
+          ) : null}
         </DetailSection>
 
         <DetailSection title="Professional and marketplace activity">
@@ -349,6 +470,11 @@ const styles = StyleSheet.create({
   dangerText: { color: '#fff', fontSize: 12, fontWeight: '800' },
   section: { padding: 15, borderRadius: 16, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 10 },
   sectionTitle: { color: '#173222', fontSize: 15, fontWeight: '800' },
+  roleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#edf2ee' },
+  roleButton: { minWidth: 70, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: '#087f5b' },
+  roleRemoveButton: { backgroundColor: '#fff0ed' },
+  roleButtonText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  roleRemoveText: { color: '#a43b2a' },
   detailRow: { gap: 3 },
   detailLabel: { color: '#718178', fontSize: 11, fontWeight: '700' },
   detailValue: { color: '#253d31', fontSize: 13, lineHeight: 19 },

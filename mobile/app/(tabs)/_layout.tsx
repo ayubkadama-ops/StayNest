@@ -118,7 +118,7 @@ export default function TabLayout() {
         name="notifications"
         options={{
           title: 'Notifications',
-          href: null,
+          href: '/notifications',
           headerShown: false,
         }}
       />
