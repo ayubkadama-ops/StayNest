@@ -2129,8 +2129,9 @@ document.addEventListener('click',event=>{const card=event.target.closest('.list
 
 openAgentProfile=async function(id,owner=false){
   if(owner&&!currentUser)return requireAccount('manage your agent profile');
+  const propertyOwner=owner&&currentUser?.roles?.includes('property_owner');
   if(owner)document.body.classList.add('role-view');
-  history.replaceState({},'',`/index.html?view=agent&agent=${encodeURIComponent(id)}`);
+  history.replaceState({},'',`/index.html?view=${propertyOwner?'owner':'agent'}&${propertyOwner?'owner':'agent'}=${encodeURIComponent(id)}`);
   const result=await apiJson(`/api/agents/${id}/profile`),profile=result.profile,listings=result.listings||result.posts||[];
   const reviews=Array.isArray(result.reviews)?result.reviews:[];
   let isFollowing=Boolean(result.following);
@@ -2145,8 +2146,23 @@ openAgentProfile=async function(id,owner=false){
   const ratingMarkup=profile.agentRating==null
     ?'<span class="muted">No published reviews</span>'
     :`<span><strong>★ ${Number(profile.agentRating).toFixed(1)}</strong>rating</span><span><strong>${Number(profile.agentReviewCount||0)}</strong>verified reviews</span>`;
+  const propertyOwnerProfile=Boolean(propertyOwner||Number(profile.isOwner)===1);
   const listingMarkup=listings.length?listings.map(listing=>`<article class="agent-listing-card ${listing.status==='pending_review'?'agent-listing-pending':''}" data-agent-listing-id="${escapeHtml(listing.id)}"><button type="button" class="agent-listing-cover"><img src="${escapeHtml(safeMediaUrl(listing.coverUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(listing.title)}" loading="lazy"><span>${listing.status==='pending_review'?'Pending review':'View listing'}</span></button><div><h3>${escapeHtml(listing.title)}</h3><p>${escapeHtml(listing.city||'Tanzania')} · ${escapeHtml(listing.currency||'TZS')} ${Number(listing.nightlyPrice||listing.monthlyPrice||listing.yearlyPrice||0).toLocaleString()}</p></div></article>`).join(''):'<div class="agent-post-empty">No listings available yet.</div>';
   pageMain.innerHTML=`<section class="agent-page"><div class="agent-page-top"><button class="outline-btn" id="backHome">← Explore Makazi Go</button><span class="eyebrow">Makazi Go agent</span></div><div class="agent-page-hero"><img class="agent-page-avatar" src="${avatar}" alt="${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`)}"><div class="agent-page-copy"><p class="eyebrow">Verified property professional</p><h1>${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`)}${profile.badgeLabel?` ${agentBadge(profile.badgeLabel)}`:''}</h1><p class="agent-page-bio">${profile.agencyName?`${escapeHtml(profile.agencyName)} · `:''}${escapeHtml(profile.bio||'Curating places that feel like home.')}</p><div class="agent-page-stats">${ratingMarkup}<span><strong>${listings.length}</strong>listings</span><button class="profile-stat-link" id="followersStat"><strong>${profile.followers||0}</strong>followers</button><button class="profile-stat-link" id="followingStat"><strong>${profile.following||0}</strong>following</button></div><p class="agent-page-contact">${escapeHtml(profile.phone||'Phone not provided')} ${profile.email?`· ${escapeHtml(profile.email)}`:''}</p><div class="agent-profile-actions">${owner?'<button class="primary" id="createProfileListing">Create listing <span>→</span></button><button class="outline-btn" id="editProfileAction">Edit profile</button>':`<button class="primary" id="messageAgentAction">Message agent</button><button class="outline-btn" id="followAgentAction">${isFollowing?'Unfollow':'Follow agent'}</button>`}</div></div></div><section class="agent-page-reviews" aria-label="Verified guest reviews"><div class="agent-page-toolbar"><h2>Guest reviews</h2><span>${Number(profile.agentReviewCount||0)} published</span></div>${reviewMarkup}</section><div class="agent-page-toolbar"><h2>Listings</h2><span>${listings.length} ${listings.length===1?'home':'homes'}</span></div><div class="agent-listing-grid">${listingMarkup}</div></section>`;
+  if(propertyOwnerProfile){
+    const labels=pageMain.querySelectorAll('.agent-page-top .eyebrow,.agent-page-copy .eyebrow');
+    if(labels[0])labels[0].textContent='Property owner profile';
+    if(labels[1])labels[1].textContent='Property owner';
+    const bio=pageMain.querySelector('.agent-page-bio');
+    if(bio&&!profile.bio)bio.textContent='Properties and spaces managed by this owner.';
+    const listingStat=[...pageMain.querySelectorAll('.agent-page-stats span')].find(item=>item.querySelector('strong')?.textContent===String(listings.length));
+    if(listingStat)listingStat.lastChild.textContent='properties';
+    pageMain.querySelectorAll('#followersStat,#followingStat').forEach(item=>item.remove());
+    const listingsHeading=pageMain.querySelector('.agent-listing-grid')?.previousElementSibling?.querySelector('h2');
+    if(listingsHeading)listingsHeading.textContent='Properties';
+    const createButton=pageMain.querySelector('#createProfileListing');
+    if(createButton){createButton.id='ownerWorkspaceAction';createButton.textContent='Owner workspace →'}
+  }
   document.querySelector('#backHome').onclick=()=>{location.href='/index.html#top'};
   document.querySelector('#followersStat')?.addEventListener('click',()=>openAgentFollowList(id,'followers'));
   document.querySelector('#followingStat')?.addEventListener('click',()=>openAgentFollowList(id,'following'));
@@ -2162,6 +2178,7 @@ openAgentProfile=async function(id,owner=false){
     }catch(error){button.disabled=false;showToast(error.message)}
   }));
   document.querySelector('#createProfileListing')?.addEventListener('click',openAgentListingForm);
+  document.querySelector('#ownerWorkspaceAction')?.addEventListener('click',()=>openOwnerWorkspace());
   document.querySelector('#editProfileAction')?.addEventListener('click',()=>openAgentProfileEditor(profile));
   document.querySelector('#followAgentAction')?.addEventListener('click',async()=>{if(!requireAccount('follow agents'))return;const button=document.querySelector('#followAgentAction');try{button.disabled=true;const csrf=(await apiJson('/api/auth/csrf')).token;const follow=await apiJson(`/api/agents/${id}/follow`,{method:isFollowing?'DELETE':'POST',headers:{'X-CSRF-Token':csrf}});isFollowing=Boolean(follow.following);button.textContent=isFollowing?'Unfollow':'Follow agent';button.disabled=false;showToast(isFollowing?'Agent followed':'Agent unfollowed')}catch(error){button.disabled=false;showToast(error.message)}});
   document.querySelectorAll('[data-agent-listing-id]').forEach(card=>card.addEventListener('click',()=>{if(card.classList.contains('agent-listing-pending'))return;location.href=`/listings.html?listing=${encodeURIComponent(card.dataset.agentListingId)}`}));
@@ -2779,13 +2796,13 @@ const existingOpenOwnProfile=openOwnProfile;
 openOwnProfile=async(preferredRole='')=>{
   const signedIn=currentUser||(await apiJson('/api/auth/me')).user;
   if(signedIn?.roles?.includes('property_owner')&&!signedIn.roles.includes('administrator')
-    &&(!preferredRole||preferredRole==='property_owner'||preferredRole==='professional'))return openOwnerWorkspace();
+    &&(!preferredRole||preferredRole==='property_owner'||preferredRole==='professional'))return openAgentProfile(signedIn.mainAgentId||signedIn.id,true);
   return existingOpenOwnProfile(preferredRole);
 };
 const existingOpenOwnAgentProfile=openOwnAgentProfile;
 openOwnAgentProfile=async()=>{
   const signedIn=currentUser||(await apiJson('/api/auth/me')).user;
-  if(signedIn?.roles?.includes('property_owner')&&!signedIn.roles.includes('administrator'))return openOwnerWorkspace();
+  if(signedIn?.roles?.includes('property_owner')&&!signedIn.roles.includes('administrator'))return openAgentProfile(signedIn.mainAgentId||signedIn.id,true);
   return existingOpenOwnAgentProfile();
 };
 const existingStartHosting=startHosting;
