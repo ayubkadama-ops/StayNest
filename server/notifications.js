@@ -57,8 +57,16 @@ export function preferenceForEvent(type) {
   if (type === 'announcement' || type.startsWith('marketing_')) return 'marketing';
   if (type === 'new_message' || type.startsWith('message_')) return 'messages';
   if (type.startsWith('booking_')) return 'booking_updates';
+  if (type === 'response_time_nudge') return 'booking_updates';
+  if (type.startsWith('listing_agent_')) return 'organization_updates';
   if (type.startsWith('listing_') || type === 'owner_listing_published') return 'listing_updates';
-  if (type.startsWith('organization_') || type.startsWith('owner_business_')) return 'organization_updates';
+  if (type === 'agent_review_received') return 'listing_updates';
+  if (type.startsWith('organization_')
+    || type.startsWith('owner_business_')
+    || type.startsWith('subagent_')
+    || type.startsWith('verification_')
+    || type === 'team_access_updated'
+    || type === 'role_changed') return 'organization_updates';
   if (type.startsWith('subscription_') || type.startsWith('plan_')) return 'subscription_updates';
   if (type === 'agent_followed' || type.startsWith('followed_agent_')) return 'followed_agents';
   if (type.startsWith('saved_search_')) return 'saved_searches';
@@ -223,7 +231,7 @@ async function readPreferences(userId) {
 }
 
 export async function notifyUser(userId, {
-  type, title, body, data = {}, channels = null, dedupeKey = null
+  type, title, body, data = {}, channels = null, dedupeKey = null, bypassPreferences = false
 }) {
   const normalizedUserId = Number(userId);
   if (!Number.isSafeInteger(normalizedUserId) || normalizedUserId < 1) throw new Error('Notification recipient is invalid');
@@ -237,7 +245,7 @@ export async function notifyUser(userId, {
   const preferences = await readPreferences(normalizedUserId);
   const preference = preferenceForEvent(type);
   const mandatory = isMandatoryEvent(type);
-  if (!mandatory && preference && !preferences[preference]) return { suppressed: true };
+  if (!mandatory && !bypassPreferences && preference && !preferences[preference]) return { suppressed: true };
 
   if (dedupeKey) {
     const [[existing]] = await pool.execute('SELECT id FROM notifications WHERE event_key=? LIMIT 1', [dedupeKey]);
@@ -262,7 +270,7 @@ export async function notifyUser(userId, {
     'INSERT INTO notification_deliveries (user_id,type,status) VALUES (?,?,"pending")',
     [normalizedUserId, type.slice(0, 60)]
   );
-  const requestedChannels = channels || ['push', 'email', 'sms'];
+  const requestedChannels = channels || ['push', 'email'];
   const deliveryData = { ...data, type };
   const messageBatchKey = type === 'new_message'
     ? `message-batch:${normalizedUserId}:${Math.floor(Date.now() / EMAIL_DELAY_MS)}`

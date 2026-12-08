@@ -29,7 +29,7 @@ const preferenceOptions: { key: keyof NotificationPreferences; label: string }[]
   { key: 'saved_searches', label: 'New properties matching saved searches' },
   { key: 'price_drops', label: 'Price changes on saved properties' },
   { key: 'booking_updates', label: 'Booking and viewing request updates' },
-  { key: 'messages', label: 'Messages from agents' },
+  { key: 'messages', label: 'New messages and enquiries' },
   { key: 'followed_agents', label: 'New listings from followed agents' },
   { key: 'listing_updates', label: 'Listing review and publishing updates' },
   { key: 'organization_updates', label: 'Organization and agent updates' },

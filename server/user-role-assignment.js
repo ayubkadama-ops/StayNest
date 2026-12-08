@@ -1,0 +1,25 @@
+import { isSupportedRole } from './role-matrix.js';
+
+export async function assignUserRoles(database, userId, roles, assignedBy = null) {
+  if (!Number.isSafeInteger(Number(userId)) || Number(userId) < 1) {
+    throw new TypeError('A valid user ID is required to assign roles.');
+  }
+  if (!Array.isArray(roles) || roles.length === 0 || roles.some(role => !isSupportedRole(role))) {
+    throw new TypeError('One or more requested user roles are not supported.');
+  }
+
+  const uniqueRoles = [...new Set(roles)];
+  for (const role of uniqueRoles) {
+    await database.execute('INSERT IGNORE INTO roles (name) VALUES (?)', [role]);
+    const [roleRows] = await database.execute('SELECT id FROM roles WHERE name=?', [role]);
+    const roleId = roleRows[0]?.id;
+    if (!roleId) throw new Error(`The ${role} role could not be created or loaded.`);
+
+    await database.execute(
+      'INSERT IGNORE INTO user_roles (user_id, role_id, assigned_by) VALUES (?, ?, ?)',
+      [Number(userId), roleId, assignedBy]
+    );
+  }
+
+  return uniqueRoles;
+}

@@ -346,7 +346,7 @@ function liveMessageMarkup(message){
 function liveNotificationMarkup(notification){
   const data=(()=>{try{return typeof notification.data==='string'?JSON.parse(notification.data):(notification.data||{})}catch{return {}}})();
   const type=String(notification.type||'');
-  const category=type.startsWith('booking_')||type==='booking_request'?'Booking update':type==='listing_review_received'?'Review update':type.startsWith('verification_')||type.startsWith('agent_')?'Account update':type.startsWith('owner_')||type.startsWith('business_')||type.startsWith('organization_')?'Organization update':'Important update';
+  const category=type.startsWith('booking_')||type==='booking_request'||type==='response_time_nudge'?'Booking update':type==='plan_limit_reached'||type.startsWith('subscription_')?'Plan update':type==='listing_review_received'?'Review update':type.startsWith('verification_')||type.startsWith('agent_')||type==='role_changed'?'Account update':type.startsWith('owner_')||type.startsWith('business_')||type.startsWith('organization_')||type.startsWith('subagent_')||type==='team_access_updated'?'Organization update':'Important update';
   const bookingId=Number(data.bookingId)||0,listingId=Number(data.listingId)||0;
   const action=type.startsWith('booking_')||type==='booking_request'
     ?`<button class="outline-btn notification-action" data-booking-id="${bookingId}">View booking</button>`
@@ -500,12 +500,11 @@ async function openListingDetails(x){
 function openListingReport(id){openModal(`<p class="eyebrow">Safety report</p><h2>Report this listing</h2><form id="listingReportForm"><label>Reason<select name="reason" required><option value="fake">Fake listing</option><option value="misleading">Misleading information</option><option value="scam">Possible scam</option><option value="other">Other safety concern</option></select></label><label>Details<textarea name="details" maxlength="1000" required></textarea></label><p class="form-error" role="alert"></p><button class="primary" type="submit">Send report</button></form>`);content.querySelector('#listingReportForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget;try{await apiJson('/api/reports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entityType:'listing',entityId:id,reason:form.elements.reason.value,details:form.elements.details.value})});closeModal();showToast('Report sent to Makazi Go administrators')}catch(error){form.querySelector('.form-error').textContent=error.message}}}
 function openListing(x){if(x.id&&!x._booking)return openListingDetails(x);if(currentUser?.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role))){openModal(`<p class="eyebrow">Agent account</p><h2>Booking is for tenants</h2><p>Agent accounts manage listings and booking requests. Sign in with a tenant account to request a stay.</p>`);return}if(x.isDemo){openModal(`<p class="eyebrow">Preview home</p><h2>${x.title}</h2><p>${x.location} · ★ ${x.rating} (${x.reviews} reviews)</p><div class="listing-photo" style="height:180px;background-image:url('${x.image}');margin:20px 0"></div><p>This is a featured preview. Search for this home to request a booking from its assigned agent.</p>${currentUser?.roles?.includes('tenant')?'<p class="form-error">Search for this home to request a booking.</p>':'<button class="primary" id="loginToBook">Sign in to book <span>→</span></button>'}`);if(!currentUser)content.querySelector('#loginToBook').onclick=()=>auth('login');return}if(!currentUser&&!requireAccount('request a booking'))return;if(!currentUser?.roles?.includes('tenant'))return;openModal(`<p class="eyebrow">${x.tag||'Verified home'}</p><h2>${x.title}</h2><p>${x.location} · ★ ${x.rating} (${x.reviews} reviews)</p><div class="listing-photo" style="height:180px;background-image:url('${x.image||x.coverUrl||DEFAULT_AGENT_AVATAR}');margin:20px 0"></div><p>Send a booking request to the assigned agent. Your dates are held while the agent reviews the request.</p><form id="bookingForm"><label>Check-in</label><input name="checkIn" type="date" required><label>Check-out</label><input name="checkOut" type="date" required><label>Request type<select name="bookingKind"><option value="stay">Book a stay</option><option value="viewing">Request a viewing</option></select></label><label>Guests</label><input name="guests" type="number" min="1" max="20" value="1" required><p class="form-error" role="alert"></p><button class="primary" type="submit">Request to book <span>→</span></button></form>`);content.querySelector('#bookingForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget;try{const csrf=(await apiJson('/api/auth/csrf')).token;const result=await apiJson('/api/bookings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({listingId:x.id,checkIn:form.elements.checkIn.value,checkOut:form.elements.checkOut.value,guests:Number(form.elements.guests.value),bookingKind:form.elements.bookingKind.value})});closeModal();showToast(`Booking request ${result.bookingCode} sent to the agent`)}catch(error){form.querySelector('.form-error').textContent=error.message}})}
 function openBookingRequest(listing){
-  if(currentUser?.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role))){
-    openModal('<p class="eyebrow">Agent account</p><h2>Booking is for tenants</h2><p>Sign in with a tenant account to request a stay or property viewing.</p>');
+  if(!currentUser&&!requireAccount('request a booking'))return;
+  if(!currentUser?.roles?.some(role=>['tenant','agent','property_owner','agency','developer'].includes(role))){
+    showToast('Sign in with a tenant or professional account to request a booking.');
     return;
   }
-  if(!currentUser&&!requireAccount('request a booking'))return;
-  if(!currentUser?.roles?.includes('tenant'))return;
   if(listing.propertyType==='venue'||listing.structureType==='venue')return openVenueBookingRequest(listing);
   const canStay=['stay','both'].includes(listing.transactionType);
   const initialKind=canStay?'stay':'viewing';
@@ -1156,8 +1155,8 @@ async function openPendingEmailAction(roles=[]){
   }else if(action.type==='messages')await openMessages();
   else if(action.type==='notifications')await openNotifications();
   else if(action.type==='plans'){
-    if(roles.includes('tenant'))await openTenantPlans();
-    else if(roles.some(role=>['agent','property_owner','agency','developer'].includes(role)))await openAgentPlans();
+    if(roles.some(role=>['agent','property_owner','agency','developer'].includes(role)))await openAgentPlans();
+    else if(roles.includes('tenant'))await openTenantPlans();
     else showToast('No subscription plans are available for this account.');
   }else return false;
   return true;
@@ -1256,7 +1255,7 @@ async function openTenantNotificationPreferences(){
       ['saved_searches','New listings matching saved searches'],
       ['price_drops','Price drops on favorites'],
       ['booking_updates','Booking status updates'],
-      ['messages','Messages from agents'],
+      ['messages','New messages and enquiries'],
       ['followed_agents','New listings from followed agents'],
       ['listing_updates','Listing review and publishing updates'],
       ['organization_updates','Organization and agent updates'],
@@ -1362,14 +1361,16 @@ async function updateAuthControls(user){
   login.hidden=false;login.textContent='Sign out';login.setAttribute('aria-label','Sign out of Makazi Go');login.dataset.authAction='logout';signup.hidden=true;
   if(postsNav)postsNav.hidden=false;login.setAttribute('aria-label','Sign out of Makazi Go');login.dataset.authAction='logout';signup.hidden=true;
   const roles=Array.isArray(user.roles)?user.roles:[];
-  const activeRole=roles.includes(user.activeRole)?user.activeRole:roles.includes('agent')?'agent':'tenant';
+  const activeRole=roles.includes(user.activeRole)?user.activeRole:roles.includes('property_owner')?'property_owner':roles.includes('agent')?'agent':roles.some(role=>['agency','developer'].includes(role))?'professional':roles.includes('tenant')?'tenant':'';
+  const professionalProfileRole=roles.includes('property_owner')?'property_owner':roles.includes('agent')?'agent':'professional';
+  const professionalLabel=roles.includes('property_owner')?'Property owner':roles.includes('agent')?'Agent':roles.includes('agency')?'Agency':'Developer';
   resetProfileControl(agentButton);resetProfileControl(tenantButton);
   if(agentButton)agentButton.hidden=!roles.some(role=>['agent','property_owner','agency','developer'].includes(role));
   if(tenantButton)tenantButton.hidden=!roles.includes('tenant');
   if(roles.some(role=>['agent','property_owner','agency','developer'].includes(role))&&agentButton){
-    agentButton.dataset.profileRole='agent';
-    agentButton.onclick=()=>openOwnProfile('agent').catch(error=>showToast(`Profile could not be opened: ${error.message}`));
-    agentName.textContent=[user.firstName,user.lastName].filter(Boolean).join(' ')||'Agent';
+    agentButton.dataset.profileRole=professionalProfileRole;
+    agentButton.onclick=()=>openOwnProfile(professionalProfileRole).catch(error=>showToast(`Profile could not be opened: ${error.message}`));
+    agentName.textContent=[user.firstName,user.lastName].filter(Boolean).join(' ')||professionalLabel;
     agentAvatar.src=cacheBustUrl(user.profileImageUrl||user.avatarUrl)||DEFAULT_AGENT_AVATAR;
   }
   if(roles.includes('tenant')&&tenantButton){
@@ -1417,8 +1418,8 @@ async function updateAuthControls(user){
   if(agentButton)agentButton.hidden=!roles.some(role=>['agent','property_owner','agency','developer'].includes(role));
   if(tenantButton)tenantButton.hidden=!roles.includes('tenant');
   if(roles.some(role=>['agent','property_owner','agency','developer'].includes(role))&&agentButton){
-    agentButton.dataset.profileRole='agent';agentButton.onclick=()=>openOwnProfile('agent').catch(error=>showToast(`Profile could not be opened: ${error.message}`));
-    agentName.textContent=[user.firstName,user.lastName].filter(Boolean).join(' ')||'Agent';agentAvatar.src=cacheBustUrl(user.profileImageUrl||user.avatarUrl)||DEFAULT_AGENT_AVATAR;
+    agentButton.dataset.profileRole=professionalProfileRole;agentButton.onclick=()=>openOwnProfile(professionalProfileRole).catch(error=>showToast(`Profile could not be opened: ${error.message}`));
+    agentName.textContent=[user.firstName,user.lastName].filter(Boolean).join(' ')||professionalLabel;agentAvatar.src=cacheBustUrl(user.profileImageUrl||user.avatarUrl)||DEFAULT_AGENT_AVATAR;
     try{const profile=(await apiJson(`/api/agents/${user.mainAgentId||user.id}/profile`)).profile;if(renderVersion!==window.stayNestAuthRenderVersion)return;agentAvatar.src=mediaUrl(profile.profileImageUrl||profile.avatarUrl||agentAvatar.src);agentName.textContent=[profile.firstName,profile.lastName].filter(Boolean).join(' ')||agentName.textContent}catch(error){if(renderVersion===window.stayNestAuthRenderVersion)console.warn('Agent profile details unavailable:',error.message)}
   }
   if(roles.includes('tenant')&&tenantButton){

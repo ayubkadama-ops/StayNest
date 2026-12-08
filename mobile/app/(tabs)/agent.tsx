@@ -56,8 +56,13 @@ function featureRows(features: unknown) {
 }
 
 export default function AgentWorkspaceScreen() {
-  const params = useLocalSearchParams<{ audience?: string | string[] }>();
+  const params = useLocalSearchParams<{ audience?: string | string[]; bookingId?: string | string[] }>();
   const { user, loading: sessionLoading, error: sessionError } = useAuth();
+  const rawBookingId = Array.isArray(params.bookingId) ? params.bookingId[0] : params.bookingId;
+  const parsedBookingId = rawBookingId && /^[1-9]\d*$/.test(rawBookingId) ? Number(rawBookingId) : null;
+  const requestedBookingId = parsedBookingId !== null && Number.isSafeInteger(parsedBookingId)
+    ? parsedBookingId
+    : null;
   const [summary, setSummary] = useState<AgentSummary | null>(null);
   const [listings, setListings] = useState<AgentListing[]>([]);
   const [bookings, setBookings] = useState<AgentBooking[]>([]);
@@ -146,7 +151,7 @@ export default function AgentWorkspaceScreen() {
 
     if (canViewBookings) {
       requests.push(
-        getAgentBookings()
+        getAgentBookings(requestedBookingId ?? undefined)
           .then((result) => {
             if (active) setBookings(result);
           })
@@ -192,7 +197,7 @@ export default function AgentWorkspaceScreen() {
     return () => {
       active = false;
     };
-  }, [canManageListings, canManageProfile, canViewBookings, canUseWorkspace, refreshKey, selectedAudience, sessionLoading]);
+  }, [canManageListings, canManageProfile, canViewBookings, canUseWorkspace, refreshKey, requestedBookingId, selectedAudience, sessionLoading]);
 
   const refreshWorkspace = () => {
     if (!canUseWorkspace) return;
@@ -602,7 +607,11 @@ export default function AgentWorkspaceScreen() {
                 ))
               ) : (
                 <View style={styles.emptyCard}>
-                  <Text style={styles.bodyText}>No booking requests yet.</Text>
+                  <Text style={styles.bodyText}>
+                    {requestedBookingId
+                      ? 'This booking request is no longer available or you do not have access to manage it.'
+                      : 'No booking requests yet.'}
+                  </Text>
                 </View>
               )}
             </View>

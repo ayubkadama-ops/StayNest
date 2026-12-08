@@ -55,11 +55,13 @@ function formatNotificationDate(value: string): string {
 }
 
 function categoryFor(type: string): string {
-  if (type.startsWith('booking_') || type === 'booking_request') return 'Booking update';
+  if (type.startsWith('booking_') || type === 'booking_request' || type === 'response_time_nudge') return 'Booking update';
+  if (type === 'plan_limit_reached') return 'Plan & subscription update';
   if (type === 'listing_review_received') return 'Review update';
-  if (type.startsWith('verification_') || type.startsWith('agent_')) return 'Account update';
+  if (type.startsWith('verification_') || type.startsWith('agent_') || type === 'role_changed') return 'Account update';
   if (type.startsWith('owner_') || type.startsWith('business_') || type.startsWith('subagent_')
-    || type.startsWith('listing_agent_') || type.startsWith('organization_')) return 'Organization & property management';
+    || type.startsWith('listing_agent_') || type.startsWith('organization_')
+    || type === 'team_access_updated') return 'Organization & property management';
   return 'System update';
 }
 
@@ -282,8 +284,8 @@ export default function NotificationsScreen() {
               <Text style={styles.notificationTitle}>Push notifications</Text>
               <Text style={styles.bodyText}>
                 {pushEnabled
-                  ? 'This device is registered for booking, owner verification, property, and team alerts.'
-                  : 'Enable device alerts for booking updates, organization decisions, direct-publishing access, and agent invitations.'}
+                  ? 'This device is registered for new messages, booking, owner verification, property, and team alerts.'
+                  : 'Enable device alerts for new messages, booking updates, organization decisions, and important account changes.'}
               </Text>
               <AnimatedPressable
                 accessibilityRole="button"
@@ -328,6 +330,10 @@ export default function NotificationsScreen() {
               || (safeId(data?.paymentId) && notification.type.startsWith('payment_')));
             const pendingOrganizationInvitation = organizationInvitationId
               && notification.type === 'organization_agent_invitation';
+            const bookingHref = notification.type === 'booking_request'
+              && user.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role))
+              ? { pathname: '/agent', params: { bookingId: String(bookingId) } } as Href
+              : { pathname: '/bookings', params: { bookingId: String(bookingId) } } as Href;
             return (
               <Animated.View entering={FadeInDown.delay(Math.min(index, 6) * 45).duration(280)} key={notification.id} style={[styles.card, !notification.readAt && styles.unreadCard]}>
                 <Text style={styles.category}>{categoryFor(notification.type)}</Text>
@@ -335,14 +341,16 @@ export default function NotificationsScreen() {
                 {notification.body ? <Text style={styles.bodyText}>{notification.body}</Text> : null}
                 <Text style={styles.date}>{formatNotificationDate(notification.createdAt)}</Text>
                 {bookingId && (notification.type.startsWith('booking_') || notification.type === 'booking_request') ? (
-                  <Link href={{ pathname: '/bookings', params: { bookingId: String(bookingId) } }} asChild>
+                  <Link href={bookingHref} asChild>
                     <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
                       <Text style={styles.actionText}>View booking</Text>
                     </AnimatedPressable>
                   </Link>
                 ) : null}
                 {planUpdate ? (
-                  <Link href={(user.roles.includes('tenant') ? '/tenant-subscriptions' : '/subscription-plans') as Href} asChild>
+                  <Link href={(user.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role))
+                    ? '/subscription-plans'
+                    : '/tenant-subscriptions') as Href} asChild>
                     <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
                       <Text style={styles.actionText}>View plan</Text>
                     </AnimatedPressable>

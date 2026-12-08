@@ -252,9 +252,9 @@ export default function BookingsScreen() {
             <ActivityIndicator color="#087f5b" size="large" />
             <Text style={styles.intro}>Loading your bookings…</Text>
           </View>
-        ) : !user?.roles.includes('tenant') ? (
+        ) : !user?.roles.some((role) => ['tenant', 'agent', 'property_owner', 'agency', 'developer'].includes(role)) ? (
           <View style={styles.card}>
-            <Text style={styles.intro}>Sign in with a tenant account to see your bookings.</Text>
+            <Text style={styles.intro}>Sign in with a tenant or professional account to see your bookings.</Text>
           </View>
         ) : bookings.length === 0 ? (
           <View style={styles.card}>

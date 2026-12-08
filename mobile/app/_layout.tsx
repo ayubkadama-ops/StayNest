@@ -285,12 +285,18 @@ function NotificationResponseRouter() {
           params: { id: String(conversationId), recipientId: String(senderId) },
         });
       } else if (Number.isSafeInteger(bookingId) && bookingId > 0) {
-        router.push({ pathname: '/bookings', params: { bookingId: String(bookingId) } });
+        if (notificationType === 'booking_request'
+          && user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) {
+          router.push({ pathname: '/agent', params: { bookingId: String(bookingId) } });
+        } else {
+          router.push({ pathname: '/bookings', params: { bookingId: String(bookingId) } });
+        }
       } else if ((Number.isSafeInteger(subscriptionId) && subscriptionId > 0)
         || notificationType.startsWith('subscription_')
         || notificationType.startsWith('plan_')
         || (Number.isSafeInteger(paymentId) && paymentId > 0 && notificationType.startsWith('payment_'))) {
-        router.push((user?.roles.includes('tenant') ? '/tenant-subscriptions' : '/subscription-plans') as Href);
+        const hasProfessionalRole = user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role));
+        router.push((hasProfessionalRole ? '/subscription-plans' : '/tenant-subscriptions') as Href);
       } else if (Number.isSafeInteger(listingId) && listingId > 0) {
         router.push({ pathname: '/listing', params: { id: String(listingId) } });
       } else if (Number.isSafeInteger(businessId) && businessId > 0) {

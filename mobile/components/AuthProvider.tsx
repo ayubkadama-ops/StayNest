@@ -6,6 +6,9 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
+import { Alert, Platform } from 'react-native';
 
 import {
   getCurrentUser,
@@ -19,6 +22,7 @@ import {
 } from '@/constants/marketplaceApi';
 import {
   disablePushNotifications,
+  enablePushNotifications,
   hasPushProjectConfiguration,
   registerPushNotificationsIfPermitted,
 } from '@/constants/pushNotifications';
@@ -96,6 +100,51 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (loading || !user?.id || (Platform.OS !== 'ios' && Platform.OS !== 'android')
+      || !hasPushProjectConfiguration()) return undefined;
+
+    let active = true;
+    const promptKey = `makazigo.push-opt-in-prompted:${user.id}`;
+    const promptForPush = async () => {
+      if (await AsyncStorage.getItem(promptKey)) return;
+      const permission = await Notifications.getPermissionsAsync();
+      if (!active) return;
+      if (permission.granted) {
+        await AsyncStorage.setItem(promptKey, 'granted');
+        return;
+      }
+
+      await AsyncStorage.setItem(promptKey, 'asked');
+      Alert.alert(
+        'Stay up to date',
+        'Allow Makazi Go to notify you about new messages, booking requests, and important account updates. Notification sounds follow your phone settings.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          {
+            text: 'Enable notifications',
+            onPress: () => {
+              void enablePushNotifications()
+                .then(() => setPushError(null))
+                .catch((requestError: unknown) => {
+                  setPushError(requestError instanceof Error
+                    ? requestError.message
+                    : 'Push alerts could not be enabled for this device.');
+                });
+            },
+          },
+        ],
+      );
+    };
+
+    void promptForPush().catch((requestError: unknown) => {
+      setPushError(requestError instanceof Error
+        ? requestError.message
+        : 'Push notification permission could not be checked.');
+    });
+    return () => { active = false; };
+  }, [loading, user?.id]);
 
   const signIn = useCallback(async (
     identifier: string,

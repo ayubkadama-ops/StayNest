@@ -230,7 +230,7 @@ export default function ListingScreen() {
     if (!user) {
       Alert.alert(
         'Sign in to continue',
-        'A tenant account is required to send a booking or viewing request. Your property will remain open when you return.',
+        'A tenant or professional account is required to send a booking or viewing request. Your property will remain open when you return.',
         [
           { text: 'Not now', style: 'cancel' },
           { text: 'Sign in', onPress: promptSignIn },
@@ -238,8 +238,8 @@ export default function ListingScreen() {
       );
       return;
     }
-    if (!user.roles.includes('tenant')) {
-      setBookingError('Sign in with a tenant account to send booking and viewing requests.');
+    if (!user.roles.some((role) => ['tenant', 'agent', 'property_owner', 'agency', 'developer'].includes(role))) {
+      setBookingError('Sign in with a tenant or professional account to send booking and viewing requests.');
       return;
     }
     if (bookingInFlight.current) return;

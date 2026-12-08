@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   buildNotificationEmail,
@@ -19,8 +20,42 @@ test('non-critical events map to category preferences', () => {
   assert.equal(preferenceForEvent('booking_declined'), 'booking_updates');
   assert.equal(preferenceForEvent('listing_published'), 'listing_updates');
   assert.equal(preferenceForEvent('organization_agent_suspended'), 'organization_updates');
+  assert.equal(preferenceForEvent('subagent_created'), 'organization_updates');
+  assert.equal(preferenceForEvent('verification_status_changed'), 'organization_updates');
+  assert.equal(preferenceForEvent('team_access_updated'), 'organization_updates');
+  assert.equal(preferenceForEvent('role_changed'), 'organization_updates');
+  assert.equal(preferenceForEvent('listing_agent_invitation'), 'organization_updates');
+  assert.equal(preferenceForEvent('response_time_nudge'), 'booking_updates');
+  assert.equal(preferenceForEvent('agent_review_received'), 'listing_updates');
   assert.equal(preferenceForEvent('subscription_expired'), 'subscription_updates');
   assert.equal(preferenceForEvent('announcement'), 'marketing');
+});
+
+test('notification inbox is available through regular and administrator navigation', async () => {
+  const [server, navigation, web] = await Promise.all([
+    readFile(new URL('../server/index.js', import.meta.url), 'utf8'),
+    readFile(new URL('../mobile/components/PersistentNavigation.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app.js', import.meta.url), 'utf8'),
+  ]);
+  const routeStart = server.indexOf("app.get('/api/notifications',");
+  const routeEnd = server.indexOf("app.get('/api/notifications/unread-count',", routeStart);
+  assert.ok(routeStart >= 0 && routeEnd > routeStart);
+  assert.match(server.slice(routeStart, routeEnd), /requireAuth/);
+  assert.doesNotMatch(server.slice(routeStart, routeEnd), /requireRole|requireAgentAccess/);
+  assert.equal((navigation.match(/key: 'notifications', label: 'Notifications'/g) || []).length, 2);
+  assert.match(web, /async function openNotifications\(\)/);
+});
+
+test('default notifications use email and push; the in-app record is always retained', async () => {
+  const [source, server] = await Promise.all([
+    readFile(new URL('../server/notifications.js', import.meta.url), 'utf8'),
+    readFile(new URL('../server/index.js', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(source, /const requestedChannels = channels \|\| \['push', 'email'\]/);
+  assert.match(source, /INSERT INTO notifications \(user_id,type,title,body,data,event_key\)/);
+  assert.match(source, /!bypassPreferences && preference/);
+  assert.match(server, /bypassPreferences: true/);
 });
 
 test('custom email copy includes contextual call-to-action for booking events', () => {

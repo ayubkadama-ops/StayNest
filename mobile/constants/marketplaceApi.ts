@@ -1874,18 +1874,48 @@ async function getCsrfToken(): Promise<string> {
   return payload.token;
 }
 
+async function csrfProtectedJson(
+  path: string,
+  method: 'POST' | 'PATCH' | 'DELETE',
+  body?: Record<string, unknown>,
+  additionalHeaders: Record<string, string> = {},
+): Promise<unknown> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    ...additionalHeaders,
+    'X-CSRF-Token': await getCsrfToken(),
+  };
+  const send = () => fetch(apiUrl(path), {
+    method,
+    headers,
+    credentials: 'include',
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+  let response = await send();
+  let payload: unknown = response.status === 204 ? null : await responseJson(response);
+  if (response.status === 403 && isRecord(payload) && payload.error === 'Invalid CSRF token') {
+    headers['X-CSRF-Token'] = await getCsrfToken();
+    response = await send();
+    payload = response.status === 204 ? null : await responseJson(response);
+  }
+  if (!response.ok) throw responseError(payload, response.status);
+  return payload;
+}
+
 async function postJson(
   path: string,
   body: Record<string, unknown>,
   csrfProtected: boolean,
   additionalHeaders: Record<string, string> = {},
 ): Promise<unknown> {
+  if (csrfProtected) return csrfProtectedJson(path, 'POST', body, additionalHeaders);
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'Content-Type': 'application/json',
     ...additionalHeaders,
   };
-  if (csrfProtected) headers['X-CSRF-Token'] = await getCsrfToken();
 
   const response = await fetch(apiUrl(path), {
     method: 'POST',
@@ -1899,34 +1929,11 @@ async function postJson(
 }
 
 async function patchJson(path: string, body: Record<string, unknown>): Promise<unknown> {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-    'X-CSRF-Token': await getCsrfToken(),
-  };
-  const response = await fetch(apiUrl(path), {
-    method: 'PATCH',
-    headers,
-    credentials: 'include',
-    body: JSON.stringify(body),
-  });
-  const payload = await responseJson(response);
-  if (!response.ok) throw responseError(payload, response.status);
-  return payload;
+  return csrfProtectedJson(path, 'PATCH', body);
 }
 
 async function deleteJson(path: string): Promise<void> {
-  const response = await fetch(apiUrl(path), {
-    method: 'DELETE',
-    headers: {
-      Accept: 'application/json',
-      'X-CSRF-Token': await getCsrfToken(),
-    },
-    credentials: 'include',
-  });
-  if (response.status === 204) return;
-  const payload = await responseJson(response);
-  if (!response.ok) throw responseError(payload, response.status);
+  await csrfProtectedJson(path, 'DELETE');
 }
 
 export async function getCurrentUser(): Promise<SessionUser | null> {
@@ -2274,18 +2281,7 @@ export async function unregisterNotificationDevice(token: string): Promise<void>
   if (!/^(?:Expo|Exponent)PushToken\[[A-Za-z0-9_-]{8,230}\]$/.test(token)) {
     throw new Error('The device returned an invalid push token.');
   }
-  const response = await fetch(apiUrl('/api/notifications/device'), {
-    method: 'DELETE',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      'X-CSRF-Token': await getCsrfToken(),
-    },
-    credentials: 'include',
-    body: JSON.stringify({ token }),
-  });
-  const payload = await responseJson(response);
-  if (!response.ok) throw responseError(payload, response.status);
+  const payload = await csrfProtectedJson('/api/notifications/device', 'DELETE', { token });
   if (!isRecord(payload) || payload.ok !== true) {
     throw new Error('The server did not confirm push notifications were disabled.');
   }
@@ -3410,8 +3406,14 @@ export async function uploadAgentListingMedia(
   }
 }
 
-export async function getAgentBookings(): Promise<AgentBooking[]> {
-  const payload = await getJson('/api/agent/bookings');
+export async function getAgentBookings(bookingId?: number): Promise<AgentBooking[]> {
+  if (bookingId !== undefined && (!Number.isSafeInteger(bookingId) || bookingId < 1)) {
+    throw new Error('Choose a valid booking request.');
+  }
+  const path = bookingId === undefined
+    ? '/api/agent/bookings'
+    : `/api/agent/bookings?bookingId=${encodeURIComponent(bookingId)}`;
+  const payload = await getJson(path);
   if (!isRecord(payload) || !Array.isArray(payload.bookings)) {
     throw new Error('The server returned an invalid agent bookings response.');
   }

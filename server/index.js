@@ -19,6 +19,7 @@ import { calculateBooking, calculateRentalBooking, calculateStayBooking, validat
 import { boundedPage, isValidDate, nonEmptyString, positiveId, registrationDetails } from './validation.js';
 import { geocodeAddress } from './geocoding.js';
 import { notifyUser, queueEmail, verifyUnsubscribeToken, startNotificationWorker } from './notifications.js';
+import { canPlaceBooking } from './booking-access.js';
 import { startNotificationScheduler } from './notification-scheduler.js';
 import { getGa4Analytics } from './google-analytics.js';
 import { OAuth2Client } from 'google-auth-library';
@@ -39,6 +40,7 @@ import {
 } from './seo.js';
 import { createAgentEcosystemRouter } from './agent-ecosystem-router.js';
 import { canAssignRole, hasListingRolePermission, isSupportedRole } from './role-matrix.js';
+import { assignUserRoles } from './user-role-assignment.js';
 import { normalizeListingCategoryDetails, validateAdvertisingAuthorization } from './listing-category-details.js';
 import { validateIdentityDocuments } from './identity-verification.js';
 import { securityHeaders } from './security-headers.js';
@@ -823,6 +825,7 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
       }
       await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
       req.session.cookie.maxAge = 1000 * 60 * 60 * 8;
+      req.session.csrfToken = crypto.randomBytes(32).toString('hex');
       req.session.user = { id: user.id, firstName: user.firstName || firstName, lastName: user.lastName || lastName, roles };
       return res.redirect('/index.html?auth=google');
     } catch (error) {
@@ -869,11 +872,11 @@ app.post('/api/auth/google/complete', requireCsrf, identityDocumentUpload, async
       'INSERT INTO user_profiles (user_id, first_name, last_name, display_name, avatar_url, city) VALUES (?, ?, ?, ?, ?, ?)',
       [result.insertId, pending.firstName, pending.lastName, `${pending.firstName} ${pending.lastName}`.slice(0, 160), pending.avatarUrl || DEFAULT_PROFILE_AVATAR, location]
     );
-    if (role === 'property_owner') {
-      await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name IN ("tenant", "property_owner")', [result.insertId]);
-    } else {
-      await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name=?', [result.insertId, role]);
-    }
+    await assignUserRoles(
+      connection,
+      result.insertId,
+      role === 'property_owner' ? ['tenant', 'property_owner'] : [role]
+    );
     if (['agent', 'property_owner'].includes(role)) {
       await connection.execute(
         'INSERT INTO agent_profiles (user_id, phone, approval_status) VALUES (?, ?, "pending")',
@@ -1005,6 +1008,7 @@ app.post('/api/auth/google/mobile/exchange', requireCsrf, async (req, res, next)
     await connection.commit();
     await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
     req.session.cookie.maxAge = 1000 * 60 * 60 * 8;
+    req.session.csrfToken = crypto.randomBytes(32).toString('hex');
     req.session.user = {
       id: user.id,
       firstName: handoff.first_name,
@@ -1081,11 +1085,11 @@ app.post('/api/auth/google/mobile/register', signupLimiter, requireCsrf, identit
         details.bio || null
       ]
     );
-    if (role === 'property_owner') {
-      await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name IN ("tenant", "property_owner")', [created.insertId]);
-    } else {
-      await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name=?', [created.insertId, role]);
-    }
+    await assignUserRoles(
+      connection,
+      created.insertId,
+      role === 'property_owner' ? ['tenant', 'property_owner'] : [role]
+    );
     if (['agent', 'property_owner'].includes(role)) {
       await connection.execute(
         'INSERT INTO agent_profiles (user_id,phone,bio,agency_name,approval_status) VALUES (?,?,?,?, "pending")',
@@ -1204,6 +1208,10 @@ const requireAuth = async (req, res, next) => {
 };
 const requireRole = (role) => (req, res, next) =>
   hasRole(req.session.user?.roles, role) ? next() : res.status(403).json({ error: 'Insufficient permissions' });
+const requireBookingCustomer = (req, res, next) =>
+  canPlaceBooking(req.session.user)
+    ? next()
+    : res.status(403).json({ error: 'A tenant or professional account is required to make bookings' });
 async function adminIpAllowed(ip) {
   const [rules] = await pool.query('SELECT rule_type, cidr FROM admin_ip_rules WHERE enabled=TRUE');
   const matches = rule => ipMatchesNetwork(ip, rule.cidr);
@@ -1585,7 +1593,11 @@ async function notifyAdministrators(notification) {
      WHERE u.status="active" AND r.name="administrator"`
   );
   const channels = notification.channels || ['email', 'in_app'];
-  await Promise.all(admins.map(admin => notifyUser(admin.id, { ...notification, channels })));
+  await Promise.all(admins.map(admin => notifyUser(admin.id, {
+    ...notification,
+    channels,
+    bypassPreferences: true,
+  })));
 }
 
 async function saveIdentityVerification(database, userId, submission) {
@@ -1641,11 +1653,11 @@ app.post('/api/auth/register', signupLimiter, identityDocumentUpload, async (req
       [email, details.phone || null, await bcrypt.hash(password, 12)]
     );
     await connection.execute('INSERT INTO user_profiles (user_id, first_name, last_name, avatar_url, city, bio) VALUES (?, ?, ?, ?, ?, ?)', [result.insertId, firstName, lastName, DEFAULT_PROFILE_AVATAR, details.city || null, details.bio || null]);
-    if (role === 'property_owner') {
-      await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name IN ("tenant", "property_owner")', [result.insertId]);
-    } else {
-      await connection.execute('INSERT INTO user_roles (user_id, role_id) SELECT ?, id FROM roles WHERE name = ?', [result.insertId, role]);
-    }
+    await assignUserRoles(
+      connection,
+      result.insertId,
+      role === 'property_owner' ? ['tenant', 'property_owner'] : [role]
+    );
     if (['agent', 'property_owner'].includes(role)) {
       await connection.execute(
         'INSERT INTO agent_profiles (user_id, phone, bio, agency_name, approval_status) VALUES (?, ?, ?, ?, "pending")',
@@ -1686,7 +1698,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
   try {
     const identifier = String(req.body.identifier || req.body.email || req.body.username || '').toLowerCase().trim();
     const [rows] = await pool.execute(
-      'SELECT u.id, u.status, u.password_hash, u.mfa_enabled, u.mfa_secret_encrypted, u.failed_login_count, u.failed_login_round, u.login_locked_until, MAX(u.last_failed_login_at) last_failed_login_at, u.require_password_change, p.first_name firstName, p.last_name lastName, GROUP_CONCAT(r.name) roles FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id WHERE (u.email=? OR u.username=? OR u.phone=?) AND u.status IN ("active","pending","suspended") GROUP BY u.id, u.status, p.first_name, p.last_name',
+      'SELECT u.id, u.status, u.password_hash, u.mfa_enabled, u.mfa_secret_encrypted, u.failed_login_count, u.failed_login_round, u.login_locked_until, MAX(u.last_failed_login_at) last_failed_login_at, u.require_password_change, p.first_name firstName, p.last_name lastName, GROUP_CONCAT(r.name ORDER BY CASE WHEN r.name="property_owner" THEN 0 ELSE 1 END, r.name) roles FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id LEFT JOIN user_roles ur ON ur.user_id=u.id LEFT JOIN roles r ON r.id=ur.role_id WHERE (u.email=? OR u.username=? OR u.phone=?) AND u.status IN ("active","pending","suspended") GROUP BY u.id, u.status, p.first_name, p.last_name',
       [identifier, identifier, identifier]
     );
     const user = rows[0];
@@ -1959,7 +1971,7 @@ app.get('/api/auth/me', (req, res, next) => req.session.user?.id ? requireAuth(r
               u.mfa_enabled mfaEnabled,
               COALESCE(ap.profile_image_url, p.avatar_url) profileImageUrl,
               ap.approval_status professionalApprovalStatus,
-              GROUP_CONCAT(r.name ORDER BY r.name SEPARATOR ',') roles
+              GROUP_CONCAT(r.name ORDER BY CASE WHEN r.name='property_owner' THEN 0 ELSE 1 END, r.name SEPARATOR ',') roles
        FROM users u
        LEFT JOIN user_profiles p ON p.user_id=u.id
        LEFT JOIN agent_profiles ap ON ap.user_id=u.id
@@ -4569,6 +4581,10 @@ app.get('/api/host/bookings', requireAuth, requireAgentAccess('bookings.view'), 
 
 app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'), async (req, res, next) => {
   try {
+    const requestedBookingId = req.query.bookingId === undefined ? null : positiveId(req.query.bookingId);
+    if (req.query.bookingId !== undefined && !requestedBookingId) {
+      return res.status(400).json({ error: 'Choose a valid booking request.' });
+    }
     const visibility = await getLeadVisibility(pool, agentOwnerId(req), req.query);
     const [bookings] = await pool.execute(
       `SELECT b.id, b.booking_code bookingCode, b.booking_kind bookingKind, b.appointment_at appointmentAt,
@@ -4593,10 +4609,11 @@ app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'),
              WHERE team.business_id=l.business_id AND team.agent_user_id=?
                AND team.status='accepted'
                AND (team.organization_role='manager' OR l.agent_user_id=?)))
+         AND (? IS NULL OR b.id=?)
        ORDER BY b.created_at DESC, b.id DESC
        LIMIT ${visibility.limit} OFFSET ${visibility.offset}`,
       [agentOwnerId(req), req.session.user.id, agentOwnerId(req),
-        req.session.user.id, req.session.user.id],
+        req.session.user.id, req.session.user.id, requestedBookingId, requestedBookingId],
     );
     res.json({
       bookings,
@@ -4654,7 +4671,7 @@ app.post('/api/bookings/:id/cancel', requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.patch('/api/bookings/:id/reschedule', requireAuth, requireRole('tenant'), async (req, res, next) => {
+app.patch('/api/bookings/:id/reschedule', requireAuth, requireBookingCustomer, async (req, res, next) => {
   let connection;
   let transactionOpen = false;
   try {
@@ -7245,25 +7262,17 @@ app.post('/api/admin/users/:id/role', requireAuth, requireAdminAccess('access'),
       return res.status(403).json({ error: 'Only the founder administrator can assign this role' });
     }
     await connection.beginTransaction();
-    await connection.execute('INSERT IGNORE INTO roles (name) VALUES (?)', [role]);
-    if (role === 'property_owner') {
-      await connection.execute('INSERT IGNORE INTO roles (name) VALUES (?)', ['tenant']);
-    }
-    const [roleRows] = await connection.execute('SELECT id FROM roles WHERE name=?', [role]);
-    if (!roleRows.length) { await connection.rollback(); return res.status(400).json({ error: 'Role not found' }); }
     const [userRows] = await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [userId]);
     if (!userRows.length) { await connection.rollback(); return res.status(404).json({ error: 'User not found' }); }
     const alreadyAdministrator = await isAdministratorAccount(userId, connection);
     if (!req.session.adminGate && alreadyAdministrator) { await connection.rollback(); return res.status(403).json({ error: 'Only the founder administrator can manage administrator accounts' }); }
     await connection.execute('DELETE ur FROM user_roles ur JOIN roles old_role ON old_role.id=ur.role_id WHERE ur.user_id=? AND old_role.name IN ("tenant","agent","property_owner")', [userId]);
-    if (role === 'property_owner') {
-      await connection.execute(
-        'INSERT IGNORE INTO user_roles (user_id, role_id, assigned_by) SELECT ?, id, ? FROM roles WHERE name IN ("tenant", "property_owner")',
-        [userId, req.session.user.id]
-      );
-    } else {
-      await connection.execute('INSERT IGNORE INTO user_roles (user_id, role_id, assigned_by) VALUES (?, ?, ?)', [userId, roleRows[0].id, req.session.user.id]);
-    }
+    await assignUserRoles(
+      connection,
+      userId,
+      role === 'property_owner' ? ['tenant', 'property_owner'] : [role],
+      req.session.user?.id || null
+    );
     if (role === 'administrator' && !alreadyAdministrator) {
       await connection.execute('INSERT INTO admin_access_profiles (user_id, managed_by) VALUES (?, ?)', [userId, req.session.user.id || null]);
     }
@@ -7891,7 +7900,7 @@ app.post('/api/identity-documents', requireAuth, requireAgentAccess('identity.ma
   } catch (error) { next(error); }
 });
 
-app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, next) => {
+app.post('/api/bookings', requireAuth, requireBookingCustomer, async (req, res, next) => {
   const connection = await pool.getConnection();
   try {
     if (!(await isFeatureEnabled('bookings'))) return res.status(503).json({ error: 'Booking requests are temporarily paused' });
@@ -8156,7 +8165,7 @@ app.post('/api/bookings', requireAuth, requireRole('tenant'), async (req, res, n
   } finally { connection.release(); }
 });
 
-app.post('/api/bookings/:id/payments', requireAuth, requireRole('tenant'), async (req, res, next) => {
+app.post('/api/bookings/:id/payments', requireAuth, requireBookingCustomer, async (req, res, next) => {
   const bookingId = positiveId(req.params.id);
   const method = req.body.method === 'hosted' || req.body.method === 'wallet_push' ? req.body.method : null;
   if (!bookingId) return res.status(400).json({ error: 'Choose a valid booking.' });
