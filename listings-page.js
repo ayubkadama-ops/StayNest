@@ -72,6 +72,12 @@ function listingDetailUrl(listing) {
   const path = listingCanonicalPath(item);
   return `${path}?returnTo=${encodeURIComponent(returnTo)}`;
 }
+function propertyGroupUrl(groupId) {
+  const url = new URL(location.href);
+  url.searchParams.delete('listing');
+  url.searchParams.set('group', String(groupId));
+  return `${url.pathname}${url.search}`;
+}
 let discoveryMap;
 let discoveryMarkers;
 let currentListings = [];
@@ -108,7 +114,7 @@ function renderDiscoveryMap(listings) {
     });
     const marker = L.marker([latitude, longitude], { icon: priceMarker }).addTo(discoveryMarkers);
     const preview = document.createElement('a');
-    preview.href = listingDetailUrl(listing);
+    preview.href = listing.propertyGroupId ? propertyGroupUrl(listing.propertyGroupId) : listingDetailUrl(listing);
     preview.className = 'listing-map-preview';
     const title = document.createElement('strong');
     title.textContent = listing.title;
@@ -125,15 +131,16 @@ function renderDiscoveryMap(listings) {
 }
 function cardMarkup(listing) {
   const cover = imageUrl(listing.coverUrl);
+  const grouped = Boolean(listing.propertyGroupId);
   const enquiryOnly = !['stay', 'both'].includes(listing.transactionType);
   const facts = enquiryOnly ? 'Contact agent for area and terms' : `${bedroomSummary(listing)} · Up to ${listing.maxGuests || 0} guests`;
   const agentName = [listing.agentFirstName, listing.agentLastName].filter(Boolean).join(' ') || listing.agencyName || 'Makazi Go agent';
   const agent = listing.agentId ? `<a class="all-listing-agent" href="/index.html?view=agent&agent=${encodeURIComponent(listing.agentId)}" data-agent-link>${escapeHtml(agentName)}</a>` : `<span class="all-listing-agent">${escapeHtml(agentName)}</span>`;
   return `<article class="all-listing-card" data-listing-id="${escapeHtml(listing.id)}">
-    <button class="all-listing-cover" type="button" aria-label="Open ${escapeHtml(listing.title)}"><img src="${escapeHtml(cover)}" data-image-fallback="/assets/ezgif-frame-018.jpg" alt="${escapeHtml(listing.title)}" loading="lazy"><span class="cover-label">View property</span></button>
-    <button class="all-listing-save ${listing.saved ? 'saved' : ''}" type="button" data-save-listing="${escapeHtml(listing.id)}" aria-label="${listing.saved ? 'Remove' : 'Save'} ${escapeHtml(listing.title)}" aria-pressed="${Boolean(listing.saved)}">${listing.saved ? '♥' : '♡'}</button>
-    <div class="all-listing-actions"><button type="button" data-share-listing="${escapeHtml(listing.id)}">Share</button><button type="button" data-compare-listing="${escapeHtml(listing.id)}">Compare</button></div>
-    <div class="all-listing-copy"><div><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml([listing.neighborhood, listing.city].filter(Boolean).join(', '))}</p></div><strong>${escapeHtml(money(listing))}</strong><p class="all-listing-meta">${escapeHtml(listing.propertyType || 'Property')} · ${facts}</p>${listing.propertyVerificationStatus === 'verified' ? '<p class="all-listing-verification">Makazi Go property checks complete</p>' : ''}<p class="all-listing-rating">${Number(listing.rating) > 0 ? `★ ${Number(listing.rating).toFixed(1)} (${Number(listing.reviewCount) || 0} reviews)` : 'No guest reviews yet'}</p><p class="all-listing-agent-row">Posted by ${agent}</p></div>
+    <button class="all-listing-cover" type="button" aria-label="Open ${escapeHtml(listing.title)}"><img src="${escapeHtml(cover)}" data-image-fallback="/assets/ezgif-frame-018.jpg" alt="${escapeHtml(listing.title)}" loading="lazy"><span class="cover-label">${grouped ? `${Number(listing.propertyGroupUnitCount)||0} properties` : 'View property'}</span></button>
+    ${grouped?'':`<button class="all-listing-save ${listing.saved ? 'saved' : ''}" type="button" data-save-listing="${escapeHtml(listing.id)}" aria-label="${listing.saved ? 'Remove' : 'Save'} ${escapeHtml(listing.title)}" aria-pressed="${Boolean(listing.saved)}">${listing.saved ? '♥' : '♡'}</button>`}
+    <div class="all-listing-actions"><button type="button" data-share-listing="${escapeHtml(listing.id)}">Share</button>${grouped?'':`<button type="button" data-compare-listing="${escapeHtml(listing.id)}">Compare</button>`}</div>
+    <div class="all-listing-copy"><div><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml([listing.neighborhood, listing.city].filter(Boolean).join(', '))}</p></div><strong>${escapeHtml(money(listing))}</strong><p class="all-listing-meta">${escapeHtml(listing.propertyType || 'Property')} · ${grouped?`${Number(listing.propertyGroupUnitCount)||0} separately bookable properties`:facts}</p>${listing.propertyVerificationStatus === 'verified' ? '<p class="all-listing-verification">Makazi Go property checks complete</p>' : ''}<p class="all-listing-rating">${Number(listing.rating) > 0 ? `★ ${Number(listing.rating).toFixed(1)} (${Number(listing.reviewCount) || 0} reviews)` : 'No guest reviews yet'}</p><p class="all-listing-agent-row">${grouped?`Owned by ${escapeHtml(listing.propertyGroupOwnerName||'Property owner')}`:`Posted by ${agent}`}</p></div>
   </article>`;
 }
 let searchTimer;
@@ -178,7 +185,9 @@ async function loadListings(event, { historyMode = 'replace', silent = false } =
     grid.querySelectorAll('[data-listing-id]').forEach(card => card.addEventListener('click', event => {
       if (event.target.closest('[data-agent-link],[data-save-listing],[data-share-listing],[data-compare-listing]')) return;
       const listing = currentListings.find(item => String(item.id) === card.dataset.listingId);
-      location.href = listingDetailUrl(listing || card.dataset.listingId);
+      location.href = listing?.propertyGroupId
+        ? propertyGroupUrl(listing.propertyGroupId)
+        : listingDetailUrl(listing || card.dataset.listingId);
     }));
     grid.querySelectorAll('[data-agent-link]').forEach(link => link.addEventListener('click', event => event.stopPropagation()));
     grid.querySelectorAll('[data-save-listing]').forEach(button => button.addEventListener('click', async event => {
@@ -203,7 +212,7 @@ async function loadListings(event, { historyMode = 'replace', silent = false } =
       event.stopPropagation();
       const listing = listings.find(item => String(item.id) === button.dataset.shareListing);
       if (!listing) return;
-      const url = new URL(listingDetailUrl(listing), location.origin).href;
+      const url = new URL(listing.propertyGroupId ? propertyGroupUrl(listing.propertyGroupId) : listingDetailUrl(listing), location.origin).href;
       try {
         if (navigator.share) await navigator.share({ title: listing.title, url });
         else {
@@ -280,6 +289,7 @@ function showListingResults({ historyMode = 'none' } = {}) {
   detailController?.abort();
   const url = new URL(location.href);
   url.searchParams.delete('listing');
+  url.searchParams.delete('group');
   if (historyMode !== 'none') history[`${historyMode}State`]({ filters: url.searchParams.toString() }, '', `${url.pathname}${url.search}`);
   inlineDetail.hidden = true;
   filters.hidden = false;
@@ -333,6 +343,35 @@ async function openDetail(id, { updateHistory = true } = {}) {
     inlineDetail.querySelector('[data-return-to-results]').onclick = () => showListingResults({ historyMode: 'replace' });
   }
 }
+function propertyGroupMarkup(result) {
+  const group=result.group;
+  const units=Array.isArray(result.units)?result.units:[];
+  return `<button class="listing-back-button" type="button" data-group-back>← All listings</button>
+    <div class="property-group-heading"><p class="eyebrow">${escapeHtml(group.propertyType)} · ${Number(group.unitCount)||units.length} properties</p><h1>${escapeHtml(group.name)}</h1><p>${escapeHtml([group.city,group.region].filter(Boolean).join(', '))}</p><p>${escapeHtml(group.description||'Choose an individual property to view its complete details and booking or purchase options.')}</p><strong>Owned by ${escapeHtml(group.ownerName||'Property owner')}</strong></div>
+    <div class="property-group-units">${units.length?units.map(unit=>`<a class="property-group-unit" href="${escapeHtml(listingDetailUrl(unit))}"><img src="${escapeHtml(imageUrl(unit.coverUrl))}" data-image-fallback="/assets/ezgif-frame-018.jpg" alt="${escapeHtml(unit.title)}" loading="lazy"><div><h2>${escapeHtml(unit.title)}</h2><p>${escapeHtml([unit.neighborhood,unit.city].filter(Boolean).join(', '))}</p><strong>${escapeHtml(money(unit))}</strong><p>${Number(unit.bedrooms)||0} bedrooms · ${Number(unit.bathrooms)||0} bathrooms · Up to ${Number(unit.maxGuests)||0} guests</p><span>View details and booking options →</span></div></a>`).join(''):'<p class="feed-empty">No published units are available right now.</p>'}</div>`;
+}
+async function openPropertyGroup(id, { updateHistory = true } = {}) {
+  detailController?.abort();
+  const controller=new AbortController();
+  detailController=controller;
+  const url=new URL(location.href);
+  url.searchParams.delete('listing');
+  url.searchParams.set('group',String(id));
+  if(updateHistory)history.pushState({propertyGroupId:String(id)},'',`${url.pathname}${url.search}`);
+  inlineDetail.hidden=false;filters.hidden=true;resultNote.hidden=true;grid.hidden=true;
+  inlineDetail.innerHTML='<p class="feed-empty" role="status">Loading property details...</p>';
+  window.scrollTo({top:0,behavior:'smooth'});
+  try{
+    const result=await api(publicListingsApiUrl(`/api/property-groups/${encodeURIComponent(id)}/details`),publicListingsRequestOptions({signal:controller.signal}));
+    if(controller.signal.aborted)return;
+    inlineDetail.innerHTML=propertyGroupMarkup(result);
+    inlineDetail.querySelector('[data-group-back]').onclick=()=>showListingResults({historyMode:'replace'});
+  }catch(error){
+    if(error.name==='AbortError')return;
+    inlineDetail.innerHTML=`<button class="listing-back-button" type="button" data-return-to-results>← All listings</button><p class="feed-empty">${escapeHtml(error.message)}</p>`;
+    inlineDetail.querySelector('[data-return-to-results]').onclick=()=>showListingResults({historyMode:'replace'});
+  }
+}
 function wireDetail(listing) {
   document.querySelector('#backToListings').onclick = () => showListingResults({ historyMode: 'push' });
   document.querySelector('#viewAgent').onclick = () => { if (listing.agentId) location.href = `/index.html?view=agent&agent=${encodeURIComponent(listing.agentId)}`; };
@@ -369,10 +408,12 @@ document.querySelector('#listingsNext').addEventListener('click', () => {
   void loadListings(null, { historyMode: 'push' });
 });
 syncFiltersFromUrl();
-window.addEventListener('popstate', () => { syncFiltersFromUrl(); const listingId = new URLSearchParams(location.search).get('listing'); if (listingId) location.replace(listingDetailUrl(listingId)); else showListingResults(); });
+window.addEventListener('popstate', () => { syncFiltersFromUrl(); const params=new URLSearchParams(location.search),listingId=params.get('listing'),groupId=params.get('group');if(listingId)location.replace(listingDetailUrl(listingId));else if(groupId)void openPropertyGroup(groupId,{updateHistory:false});else showListingResults(); });
 const initialListing = new URLSearchParams(location.search).get('listing');
+const initialGroup = new URLSearchParams(location.search).get('group');
 if (!dailyPlansRedirecting) {
   if (initialListing) location.replace(listingDetailUrl(initialListing));
+  else if (initialGroup) void openPropertyGroup(initialGroup,{updateHistory:false});
   else void loadListings();
 }
 

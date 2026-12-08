@@ -27,7 +27,7 @@ import { googleMobileRedirectUri, isValidGoogleMobileRedirectUri, verifyGoogleId
 import { professionalApprovalFailure, requiresProfessionalApproval } from './professional-approval.js';
 import { ADMIN_ACCESS_FEATURES, canAccessAdminFeature } from './admin-access.js';
 import { applySchemaMigrations } from './schema-migrations.js';
-import { buildDiscoveryPaginationSql, createDiscoveryPlan } from './discovery.js';
+import { buildDiscoveryPaginationSql, createDiscoveryPlan, groupedDiscoveryPredicate } from './discovery.js';
 import {
   buildLocationLandingPages,
   buildRobotsTxt,
@@ -2371,11 +2371,14 @@ app.get('/api/listings/discover', async (req, res, next) => {
   try {
     const plan = createDiscoveryPlan(req.query);
     if (plan.error) return res.status(400).json({ error: plan.error });
+    const groupedPredicate = groupedDiscoveryPredicate(plan.whereSql);
     const [[count]] = await pool.execute(
       `SELECT COUNT(*) total
        FROM listings l JOIN property_types pt ON pt.id=l.property_type_id
-       WHERE ${plan.whereSql} AND ${listingPlanVisibilitySql('l')}`,
-      plan.params
+       LEFT JOIN property_groups pg ON pg.id=l.property_group_id
+       WHERE ${plan.whereSql} AND ${listingPlanVisibilitySql('l')}
+         AND ${groupedPredicate}`,
+      [...plan.params, ...plan.params]
     );
     const total = Number(count.total) || 0;
     const totalPages = Math.ceil(total / plan.limit);
@@ -2384,7 +2387,17 @@ app.get('/api/listings/discover', async (req, res, next) => {
     plan.filters.page = page;
     const savedUserId = Number(req.session.user?.id) || 0;
     const [listingRows] = await pool.execute(
-      `SELECT l.id, l.title, l.description, l.city, l.neighborhood, l.region, l.currency,
+      `SELECT l.id, COALESCE(pg.name,l.title) title,
+        COALESCE(pg.description,l.description) description,
+        COALESCE(pg.city,l.city) city, l.neighborhood,
+        COALESCE(pg.region,l.region) region, l.currency,
+        l.property_group_id propertyGroupId, pg.name propertyGroupName,
+        (SELECT COUNT(*) FROM listings group_unit
+         WHERE group_unit.property_group_id=pg.id
+           AND group_unit.status='published' AND group_unit.deleted_at IS NULL) propertyGroupUnitCount,
+        CASE WHEN pg.id IS NULL THEN NULL
+          WHEN business.public_profile_enabled=TRUE THEN business.legal_name
+          ELSE 'Property owner' END propertyGroupOwnerName,
         l.district, l.ward, l.property_size propertySize, l.furnished,
         l.approximate_latitude, l.approximate_longitude, l.latitude, l.longitude,
         l.transaction_type transactionType, l.sale_price salePrice,
@@ -2406,16 +2419,30 @@ app.get('/api/listings/discover', async (req, res, next) => {
           WHERE featured.listing_id=l.id AND featured.starts_at<=UTC_TIMESTAMP()
             AND featured.ends_at>UTC_TIMESTAMP()) isFeatured,
         up.first_name agentFirstName, up.last_name agentLastName, ap.agency_name agencyName,
-        (SELECT lm.public_url FROM listing_media lm WHERE lm.listing_id=l.id ORDER BY lm.is_cover DESC, lm.sort_order ASC, lm.id ASC LIMIT 1) coverUrl
+        COALESCE(
+          (SELECT group_media.public_url
+           FROM listings group_unit
+           JOIN listing_media group_media ON group_media.listing_id=group_unit.id
+           WHERE group_unit.property_group_id=pg.id
+             AND group_unit.status='published' AND group_unit.deleted_at IS NULL
+           ORDER BY group_unit.published_at DESC, group_media.is_cover DESC,
+             group_media.sort_order, group_media.id
+           LIMIT 1),
+          (SELECT lm.public_url FROM listing_media lm WHERE lm.listing_id=l.id
+           ORDER BY lm.is_cover DESC, lm.sort_order ASC, lm.id ASC LIMIT 1)
+        ) coverUrl
        FROM listings l
        JOIN property_types pt ON pt.id=l.property_type_id
+       LEFT JOIN property_groups pg ON pg.id=l.property_group_id
+       LEFT JOIN businesses business ON business.id=pg.business_id
        LEFT JOIN listing_verifications lv ON lv.listing_id=l.id
        LEFT JOIN user_profiles up ON up.user_id=l.agent_user_id
        LEFT JOIN agent_profiles ap ON ap.user_id=l.agent_user_id
        WHERE ${plan.whereSql} AND ${listingPlanVisibilitySql('l')}
+         AND ${groupedPredicate}
        ORDER BY isFeatured DESC, ${plan.orderBy}
        ${paginationSql}`,
-       [savedUserId, ...plan.params, ...plan.orderParams]
+       [savedUserId, ...plan.params, ...plan.params, ...plan.orderParams]
     );
     const listings = listingRows.map(withPublicListingCoordinates);
     res.json({
@@ -2980,6 +3007,7 @@ app.get('/api/owner/dashboard', requireAuth, requireRole('property_owner'), asyn
     );
     const [listings] = await pool.execute(
       `SELECT l.id, l.title, l.slug, l.status, l.city, l.updated_at updatedAt,
+              l.property_group_id propertyGroupId, pg.name propertyGroupName,
               COALESCE(v.verification_status, 'unverified') propertyVerificationStatus,
               (SELECT lai.status FROM listing_agent_invitations lai
                WHERE lai.listing_id=l.id AND lai.owner_user_id=?
@@ -2990,6 +3018,7 @@ app.get('/api/owner/dashboard', requireAuth, requireRole('property_owner'), asyn
                  AND lai.status IN ('pending','accepted')
                ORDER BY lai.invited_at DESC LIMIT 1) managingAgentId
        FROM listings l
+       LEFT JOIN property_groups pg ON pg.id=l.property_group_id
        LEFT JOIN listing_verifications v ON v.listing_id=l.id
        WHERE l.owner_user_id=? AND l.deleted_at IS NULL
        ORDER BY l.updated_at DESC LIMIT 50`,
@@ -3014,6 +3043,95 @@ app.get('/api/owner/organizations', requireAuth, requireRole('property_owner'), 
     const data = await getOwnerOrganizationsData(pool, req.session.user.id);
     res.json(data);
   } catch (error) { next(error); }
+});
+
+app.get('/api/owner/property-groups', requireAuth, requireRole('property_owner'), async (req, res, next) => {
+  try {
+    const [groups] = await pool.execute(
+      `SELECT pg.id, pg.name, pg.description, pg.city, pg.region,
+        pt.name propertyType, pg.business_id businessId, b.legal_name businessName,
+        COUNT(l.id) unitCount,
+        SUM(l.status='published') publishedUnitCount,
+        (SELECT lm.public_url
+         FROM listings cover_listing
+         JOIN listing_media lm ON lm.listing_id=cover_listing.id
+         WHERE cover_listing.property_group_id=pg.id AND cover_listing.deleted_at IS NULL
+         ORDER BY (cover_listing.status='published') DESC, cover_listing.id,
+           lm.is_cover DESC, lm.sort_order, lm.id
+         LIMIT 1) coverUrl
+       FROM property_groups pg
+       JOIN property_types pt ON pt.id=pg.property_type_id
+       LEFT JOIN businesses b ON b.id=pg.business_id
+       LEFT JOIN listings l ON l.property_group_id=pg.id AND l.deleted_at IS NULL
+       WHERE pg.owner_user_id=?
+       GROUP BY pg.id, pg.name, pg.description, pg.city, pg.region,
+         pt.name, pg.business_id, b.legal_name
+       ORDER BY pg.updated_at DESC, pg.id DESC`,
+      [req.session.user.id]
+    );
+    res.json({ groups: groups.map(group => ({
+      ...group,
+      id: Number(group.id),
+      businessId: group.businessId == null ? null : Number(group.businessId),
+      unitCount: Number(group.unitCount) || 0,
+      publishedUnitCount: Number(group.publishedUnitCount) || 0
+    })) });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/owner/property-groups', requireAuth, requireRole('property_owner'), async (req, res, next) => {
+  const name = String(req.body.name || '').trim().slice(0, 180);
+  const description = String(req.body.description || '').trim().slice(0, 5000) || null;
+  const city = String(req.body.city || '').trim().slice(0, 100) || null;
+  const region = String(req.body.region || '').trim().slice(0, 100) || null;
+  const propertyType = String(req.body.propertyType || '').trim();
+  const businessId = req.body.businessId ? positiveId(req.body.businessId) : null;
+  if (!name || !propertyType) return res.status(400).json({ error: 'A property name and category are required.' });
+  if (req.body.businessId && !businessId) return res.status(400).json({ error: 'Choose a valid owner organization.' });
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [req.session.user.id]);
+    const [[type]] = await connection.execute('SELECT id FROM property_types WHERE name=?', [propertyType]);
+    if (!type) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'Choose a supported property category.' });
+    }
+    if (businessId) {
+      const [[business]] = await connection.execute(
+        'SELECT id FROM businesses WHERE id=? AND owner_user_id=? AND business_type="owner"',
+        [businessId, req.session.user.id]
+      );
+      if (!business) {
+        await connection.rollback();
+        return res.status(403).json({ error: 'You cannot link this property group to that organization.' });
+      }
+    }
+    const [result] = await connection.execute(
+      `INSERT INTO property_groups
+        (owner_user_id, business_id, property_type_id, name, description, city, region)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [req.session.user.id, businessId, type.id, name, description, city, region]
+    );
+    await connection.commit();
+    res.status(201).json({
+      group: {
+        id: Number(result.insertId),
+        name,
+        description,
+        city,
+        region,
+        propertyType,
+        businessId,
+        unitCount: 0,
+        publishedUnitCount: 0,
+        coverUrl: null
+      }
+    });
+  } catch (error) {
+    try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    next(error);
+  } finally { connection.release(); }
 });
 
 app.get('/api/owner/organization', requireAuth, requireRole('property_owner'), async (req, res, next) => {
@@ -3176,21 +3294,50 @@ app.patch('/api/owner/organizations/:id/properties/:listingId', requireAuth, req
   if (!businessId || !listingId || typeof req.body.linked !== 'boolean') {
     return res.status(400).json({ error: 'Choose a valid organization, property, and link setting.' });
   }
+  const connection = await pool.getConnection();
   try {
-    const [[listing]] = await pool.execute(
-      'SELECT id FROM listings WHERE id=? AND owner_user_id=? AND deleted_at IS NULL',
+    await connection.beginTransaction();
+    const [[listing]] = await connection.execute(
+      'SELECT id, property_group_id propertyGroupId FROM listings WHERE id=? AND owner_user_id=? AND deleted_at IS NULL FOR UPDATE',
       [listingId, req.organizationAccess.ownerId]
     );
-    if (!listing) return res.status(404).json({ error: 'Property not found.' });
-    await pool.execute(
-      'UPDATE listings SET business_id=? WHERE id=? AND owner_user_id=?',
-      [req.body.linked ? businessId : null, listingId, req.organizationAccess.ownerId]
-    );
+    if (!listing) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Property not found.' });
+    }
+    if (listing.propertyGroupId) {
+      const [[group]] = await connection.execute(
+        'SELECT business_id businessId FROM property_groups WHERE id=? AND owner_user_id=? FOR UPDATE',
+        [listing.propertyGroupId, req.organizationAccess.ownerId]
+      );
+      if (!group || (group.businessId && Number(group.businessId) !== businessId)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Unlink a named property from its current organization before changing its organization.' });
+      }
+      const nextBusinessId = req.body.linked ? businessId : null;
+      await connection.execute(
+        'UPDATE property_groups SET business_id=? WHERE id=? AND owner_user_id=?',
+        [nextBusinessId, listing.propertyGroupId, req.organizationAccess.ownerId]
+      );
+      await connection.execute(
+        'UPDATE listings SET business_id=? WHERE property_group_id=? AND owner_user_id=?',
+        [nextBusinessId, listing.propertyGroupId, req.organizationAccess.ownerId]
+      );
+    } else {
+      await connection.execute(
+        'UPDATE listings SET business_id=? WHERE id=? AND owner_user_id=?',
+        [req.body.linked ? businessId : null, listingId, req.organizationAccess.ownerId]
+      );
+    }
+    await connection.commit();
     await audit(req, req.body.linked ? 'owner_property_linked_to_organization' : 'owner_property_unlinked_from_organization', 'listing', listingId, {
       businessId,
     });
     res.json({ ok: true, businessId: req.body.linked ? businessId : null });
-  } catch (error) { next(error); }
+  } catch (error) {
+    try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    next(error);
+  } finally { connection.release(); }
 });
 
 app.patch('/api/owner/organizations/:id/properties/:listingId/agent', requireAuth, requireOrganizationManager, async (req, res, next) => {
@@ -3721,8 +3868,11 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
     }
     await connection.beginTransaction();
     const [[listing]] = await connection.execute(
-      `SELECT l.*, pt.name propertyType FROM listings l
+      `SELECT l.*, pt.name propertyType, groupType.name propertyGroupType
+       FROM listings l
        JOIN property_types pt ON pt.id=l.property_type_id
+       LEFT JOIN property_groups pg ON pg.id=l.property_group_id
+       LEFT JOIN property_types groupType ON groupType.id=pg.property_type_id
        WHERE l.id=? AND (l.owner_user_id=? OR l.agent_user_id=?
          OR EXISTS (SELECT 1 FROM business_agent_invitations manager
            WHERE manager.business_id=l.business_id AND manager.agent_user_id=?
@@ -3837,6 +3987,10 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
     if (journey.error) {
       await connection.rollback();
       return res.status(400).json({ error: journey.error });
+    }
+    if (listing.property_group_id && journey.propertyType !== listing.propertyGroupType) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'A property unit must keep the same category as its named property.' });
     }
     if (occupancy.error) {
       await connection.rollback();
@@ -4370,8 +4524,30 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     if (privacyType && !['entire_place', 'private_room', 'shared_room'].includes(privacyType)) return res.status(400).json({ error: 'Choose a valid privacy type' });
     if (!['national_id', 'passport', 'drivers_license', 'business_license'].includes(documentType)) return res.status(400).json({ error: 'Invalid registration document type' });
     const ownerId = agentOwnerId(req);
-    const requestedBusinessId = req.body.businessId ? positiveId(req.body.businessId) : null;
+    let requestedBusinessId = req.body.businessId ? positiveId(req.body.businessId) : null;
     if (req.body.businessId && !requestedBusinessId) return res.status(400).json({ error: 'Choose a valid owner organization.' });
+    const requestedPropertyGroupId = req.body.propertyGroupId ? positiveId(req.body.propertyGroupId) : null;
+    if (req.body.propertyGroupId && !requestedPropertyGroupId) return res.status(400).json({ error: 'Choose a valid property group.' });
+    let propertyGroup = null;
+    if (requestedPropertyGroupId) {
+      [[propertyGroup]] = await pool.execute(
+        `SELECT pg.id, pg.property_type_id propertyTypeId, pt.name propertyType,
+          pg.business_id businessId
+         FROM property_groups pg JOIN property_types pt ON pt.id=pg.property_type_id
+         WHERE pg.id=? AND pg.owner_user_id=?`,
+        [requestedPropertyGroupId, ownerId]
+      );
+      if (!propertyGroup) return res.status(404).json({ error: 'Property group not found.' });
+      if (propertyGroup.propertyType !== journey.propertyType) {
+        return res.status(400).json({ error: 'A property unit must use the same category as its property group.' });
+      }
+      if (propertyGroup.businessId) {
+        if (requestedBusinessId && Number(requestedBusinessId) !== Number(propertyGroup.businessId)) {
+          return res.status(400).json({ error: 'A property unit must use the organization assigned to its property group.' });
+        }
+        requestedBusinessId = Number(propertyGroup.businessId);
+      }
+    }
     let ownerAuthorized = req.session.user.roles.includes('property_owner');
     if (!ownerAuthorized && req.session.user.isSubAgent && req.session.user.mainAgentId) {
       const [[ownerRole]] = await pool.execute(
@@ -4443,6 +4619,33 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     connection = await pool.getConnection();
     await connection.beginTransaction();
     await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [ownerId]);
+    if (requestedPropertyGroupId) {
+      const [[lockedGroup]] = await connection.execute(
+        `SELECT pg.property_type_id propertyTypeId, pt.name propertyType,
+          pg.business_id businessId
+         FROM property_groups pg JOIN property_types pt ON pt.id=pg.property_type_id
+         WHERE pg.id=? AND pg.owner_user_id=? FOR UPDATE`,
+        [requestedPropertyGroupId, ownerId]
+      );
+      if (!lockedGroup) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Property group not found.' });
+      }
+      if (lockedGroup.propertyType !== journey.propertyType) {
+        await connection.rollback();
+        return res.status(400).json({ error: 'A property unit must use the same category as its property group.' });
+      }
+      if (lockedGroup.businessId && Number(lockedGroup.businessId) !== Number(requestedBusinessId)) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'The property group organization changed. Reload the workspace and try again.' });
+      }
+      if (!lockedGroup.businessId && requestedBusinessId) {
+        await connection.execute(
+          'UPDATE property_groups SET business_id=? WHERE id=? AND business_id IS NULL',
+          [requestedBusinessId, requestedPropertyGroupId]
+        );
+      }
+    }
     const entitlements = await getEntitlements(connection, ownerId, planAudience);
     await assertPlanLimit(
       connection,
@@ -4456,7 +4659,7 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     savePhase = 'insert_listing';
     [result] = await connection.execute(
       `INSERT INTO listings (
-        owner_user_id, business_id, agent_user_id, property_type_id, structure_type, privacy_type,
+        owner_user_id, business_id, property_group_id, agent_user_id, property_type_id, structure_type, privacy_type,
         title, slug, description, status, booking_mode, rental_mode, transaction_type,
         currency, sale_price, nightly_price, monthly_price, yearly_price,
         plot_size, plot_size_unit, land_use, title_status, floor_area, commercial_use,
@@ -4467,7 +4670,7 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
         venue_type,seated_capacity,standing_capacity,venue_room_count,venue_details,venue_rules,venue_pricing,venue_availability,
         published_at
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, "TZS",
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         UTC_TIMESTAMP(),
@@ -4476,7 +4679,7 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
         ?, ?, ?, ?, ?, ?, ?, IF(?="published", UTC_TIMESTAMP(), NULL)
       )`,
       [
-        ownerId, requestedBusinessId, ownerId, types[0].id, structureType || null, privacyType || null,
+        ownerId, requestedBusinessId, requestedPropertyGroupId, ownerId, types[0].id, structureType || null, privacyType || null,
         title, slug, description, listingStatus, bookingMode, journey.rentalMode, journey.transactionType,
         journey.prices.salePrice, journey.prices.nightlyPrice, journey.prices.monthlyPrice, journey.prices.yearlyPrice,
         journey.plotSize, journey.plotSizeUnit, journey.landUse, journey.titleStatus,
@@ -5059,6 +5262,61 @@ app.delete('/api/search-alerts/:id', requireAuth, requireRole('tenant'), async (
     const [result] = await pool.execute('DELETE FROM search_alerts WHERE id=? AND user_id=?', [req.params.id, req.session.user.id]);
     if (!result.affectedRows) return res.status(404).json({ error: 'Search alert not found' });
     res.status(204).end();
+  } catch (error) { next(error); }
+});
+
+app.get('/api/property-groups/:id/details', async (req, res, next) => {
+  const groupId = positiveId(req.params.id);
+  if (!groupId) return res.status(400).json({ error: 'Choose a valid property group.' });
+  try {
+    const [[group]] = await pool.execute(
+      `SELECT pg.id, pg.name, pg.description,
+        COALESCE(pg.city, (SELECT unit.city FROM listings unit
+          WHERE unit.property_group_id=pg.id AND unit.status='published'
+            AND unit.deleted_at IS NULL
+          ORDER BY unit.published_at DESC, unit.id DESC LIMIT 1)) city,
+        COALESCE(pg.region, (SELECT unit.region FROM listings unit
+          WHERE unit.property_group_id=pg.id AND unit.status='published'
+            AND unit.deleted_at IS NULL
+          ORDER BY unit.published_at DESC, unit.id DESC LIMIT 1)) region,
+        pt.name propertyType,
+        CASE WHEN b.public_profile_enabled=TRUE THEN b.legal_name ELSE 'Property owner' END ownerName,
+        (SELECT COUNT(*) FROM listings unit
+         WHERE unit.property_group_id=pg.id AND unit.status='published'
+           AND unit.deleted_at IS NULL) unitCount
+       FROM property_groups pg
+       JOIN property_types pt ON pt.id=pg.property_type_id
+       LEFT JOIN businesses b ON b.id=pg.business_id
+       WHERE pg.id=?
+         AND EXISTS (SELECT 1 FROM listings listing
+           WHERE listing.property_group_id=pg.id
+             AND listing.status='published' AND listing.deleted_at IS NULL)`,
+      [groupId]
+    );
+    if (!group) return res.status(404).json({ error: 'Property group not found.' });
+    const [units] = await pool.execute(
+      `SELECT l.id, l.slug, l.title, l.description, l.city, l.neighborhood,
+        l.currency, l.transaction_type transactionType, l.sale_price salePrice,
+        l.nightly_price nightlyPrice, l.monthly_price monthlyPrice,
+        l.yearly_price yearlyPrice, l.bedrooms, l.bathrooms, l.max_guests maxGuests,
+        l.average_rating rating, l.review_count reviewCount,
+        pt.name propertyType, l.structure_type structureType,
+        (SELECT lm.public_url FROM listing_media lm WHERE lm.listing_id=l.id
+         ORDER BY lm.is_cover DESC, lm.sort_order, lm.id LIMIT 1) coverUrl
+       FROM listings l
+       JOIN property_types pt ON pt.id=l.property_type_id
+       WHERE l.property_group_id=? AND l.status='published' AND l.deleted_at IS NULL
+       ORDER BY l.published_at DESC, l.id DESC`,
+      [groupId]
+    );
+    res.json({
+      group: {
+        ...group,
+        id: Number(group.id),
+        unitCount: Number(group.unitCount) || units.length
+      },
+      units: units.map(unit => ({ ...unit, id: Number(unit.id) }))
+    });
   } catch (error) { next(error); }
 });
 

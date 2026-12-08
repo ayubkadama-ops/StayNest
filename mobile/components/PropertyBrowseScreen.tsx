@@ -10,7 +10,7 @@ import {
   StyleSheet,
   TextInput,
 } from 'react-native';
-import { Link, useFocusEffect, useRouter } from 'expo-router';
+import { Link, useFocusEffect, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -733,7 +733,9 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
         ) : listings.length ? (
           <View style={styles.listingList}>
             {listings.map((item, index) => {
-              const listingHref = { pathname: '/listing' as const, params: { id: String(item.id) } };
+              const listingHref = item.propertyGroupId
+                ? `/property-group?id=${item.propertyGroupId}` as Href
+                : { pathname: '/listing' as const, params: { id: String(item.id) } };
               const agentName = [item.agentFirstName, item.agentLastName].filter(Boolean).join(' ')
                 || item.agencyName
                 || 'Makazi Go agent';
@@ -768,17 +770,19 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
                     <View style={styles.listingTypeBadge}>
                       <Text style={styles.listingTypeText}>{item.propertyType || 'Property'}</Text>
                     </View>
-                    <AnimatedPressable
-                      accessibilityRole="button"
-                      accessibilityLabel={item.saved ? `Remove ${item.title} from saved properties` : `Save ${item.title}`}
-                      accessibilityState={{ disabled: Boolean(savingListingIds[item.id]), selected: Boolean(item.saved) }}
-                      disabled={Boolean(savingListingIds[item.id])}
-                      onPress={() => void toggleSaved(item)}
-                      style={styles.saveButton}>
-                      <Text style={[styles.saveButtonText, item.saved && styles.saveButtonActive]}>
-                        {savingListingIds[item.id] ? '…' : item.saved ? '♥' : '♡'}
-                      </Text>
-                    </AnimatedPressable>
+                    {!item.propertyGroupId ? (
+                      <AnimatedPressable
+                        accessibilityRole="button"
+                        accessibilityLabel={item.saved ? `Remove ${item.title} from saved properties` : `Save ${item.title}`}
+                        accessibilityState={{ disabled: Boolean(savingListingIds[item.id]), selected: Boolean(item.saved) }}
+                        disabled={Boolean(savingListingIds[item.id])}
+                        onPress={() => void toggleSaved(item)}
+                        style={styles.saveButton}>
+                        <Text style={[styles.saveButtonText, item.saved && styles.saveButtonActive]}>
+                          {savingListingIds[item.id] ? '…' : item.saved ? '♥' : '♡'}
+                        </Text>
+                      </AnimatedPressable>
+                    ) : null}
                   </View>
                   <Link href={listingHref} asChild>
                     <Pressable accessibilityRole="link" style={styles.listingCopy}>
@@ -787,7 +791,11 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
                         {[item.neighborhood, item.city].filter(Boolean).join(', ') || 'Tanzania'}
                       </Text>
                       <Text style={styles.listingPrice}>{priceLabel(item)}</Text>
-                      <Text style={styles.listingMeta}>{facts}</Text>
+                      <Text style={styles.listingMeta}>
+                        {item.propertyGroupId
+                          ? `${item.propertyGroupUnitCount || 0} properties · ${item.propertyType || 'Property'}`
+                          : facts}
+                      </Text>
                       <Text style={styles.listingMeta}>
                         {item.rating && item.rating > 0
                           ? `★ ${item.rating.toFixed(1)} (${item.reviewCount ?? 0} reviews)`
@@ -796,7 +804,11 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
                       {item.propertyVerificationStatus === 'verified' ? (
                         <Text style={styles.verificationLabel}>Makazi Go property checks complete</Text>
                       ) : null}
-                      <Text numberOfLines={1} style={styles.postedBy}>Posted by {agentName}</Text>
+                      <Text numberOfLines={1} style={styles.postedBy}>
+                        {item.propertyGroupId
+                          ? `Owned by ${item.propertyGroupOwnerName || 'Property owner'}`
+                          : `Posted by ${agentName}`}
+                      </Text>
                     </Pressable>
                   </Link>
                 </Animated.View>

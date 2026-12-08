@@ -18,11 +18,13 @@ import {
   getMyEntitlements,
   getOwnerDashboard,
   getOwnerOrganizations,
+  getOwnerPropertyGroups,
   inviteAgentToOwnerListing,
   revokeAgentFromOwnerListing,
   type AgentDirectoryItem,
   type OwnerDashboard,
   type OwnerManagedOrganization,
+  type OwnerPropertyGroup,
   type AudienceEntitlements,
 } from '@/constants/marketplaceApi';
 
@@ -34,6 +36,7 @@ export default function OwnerWorkspaceScreen() {
   const { user, loading: sessionLoading } = useAuth();
   const [dashboard, setDashboard] = useState<OwnerDashboard | null>(null);
   const [organizations, setOrganizations] = useState<OwnerManagedOrganization[]>([]);
+  const [propertyGroups, setPropertyGroups] = useState<OwnerPropertyGroup[]>([]);
   const [organizationLimit, setOrganizationLimit] = useState(1);
   const [entitlements, setEntitlements] = useState<AudienceEntitlements | null>(null);
   const [agents, setAgents] = useState<AgentDirectoryItem[]>([]);
@@ -55,11 +58,12 @@ export default function OwnerWorkspaceScreen() {
     let active = true;
     setLoading(true);
     setError(null);
-    void Promise.all([getOwnerDashboard(), getOwnerOrganizations(), getMyEntitlements()])
-      .then(([result, catalog, entitlementData]) => {
+    void Promise.all([getOwnerDashboard(), getOwnerOrganizations(), getOwnerPropertyGroups(), getMyEntitlements()])
+      .then(([result, catalog, groups, entitlementData]) => {
         if (!active) return;
         setDashboard(result);
         setOrganizations(catalog.organizations);
+        setPropertyGroups(groups);
         setOrganizationLimit(catalog.organizationLimit);
         setEntitlements(entitlementData.audiences.owners || null);
       })
@@ -192,9 +196,32 @@ export default function OwnerWorkspaceScreen() {
         </View>
 
         <View style={styles.buttonRow}>
-          <Link href={'/agent-listing' as Href} asChild><Pressable style={styles.primaryButton}><Text style={styles.primaryText}>Create a property</Text></Pressable></Link>
+          <Link href={'/owner-property-group' as Href} asChild><Pressable style={styles.primaryButton}><Text style={styles.primaryText}>Create a named property</Text></Pressable></Link>
           <Link href={'/agent-team' as Href} asChild><Pressable style={styles.secondaryButton}><Text style={styles.secondaryText}>Manage agents</Text></Pressable></Link>
           <Link href="/notifications" asChild><Pressable style={styles.secondaryButton}><Text style={styles.secondaryText}>Notification settings</Text></Pressable></Link>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Named properties</Text>
+          <Text style={styles.bodyText}>Group separate homes, rooms, venues, or other units under one public property name.</Text>
+          {propertyGroups.length ? propertyGroups.map((group) => (
+            <View key={group.id} style={styles.card}>
+              <Text style={styles.listingTitle}>{group.name}</Text>
+              <Text style={styles.bodyText}>
+                {group.propertyType} · {group.unitCount} units · {group.publishedUnitCount} published
+                {group.businessName ? ` · ${group.businessName}` : ''}
+              </Text>
+              <Link
+                href={`/agent-listing?propertyGroupId=${group.id}&category=${encodeURIComponent(group.propertyType)}${group.businessId ? `&businessId=${group.businessId}` : ''}` as Href}
+                asChild>
+                <Pressable accessibilityRole="link" style={styles.secondaryButton}>
+                  <Text style={styles.secondaryText}>Add a unit</Text>
+                </Pressable>
+              </Link>
+            </View>
+          )) : (
+            <View style={styles.card}><Text style={styles.bodyText}>No named properties yet. Create one, then add its first unit.</Text></View>
+          )}
         </View>
 
         <View style={styles.card}>

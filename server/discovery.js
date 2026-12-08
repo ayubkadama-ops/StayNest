@@ -13,7 +13,9 @@ const SEARCH_COLUMNS = Object.freeze([
   'l.district',
   'l.ward',
   'l.address_line1',
-  'pt.name'
+  'pt.name',
+  'pg.name',
+  'pg.description'
 ]);
 const PRICE_COLUMNS = Object.freeze({
   sale: 'l.sale_price',
@@ -331,4 +333,19 @@ export function buildDiscoveryPaginationSql(limit, page) {
     throw new RangeError('Discovery pagination must use bounded integers');
   }
   return `LIMIT ${limit} OFFSET ${(page - 1) * limit}`;
+}
+
+export function groupedDiscoveryPredicate(whereSql) {
+  const groupedWhere = whereSql
+    .replace(/\bl\./g, 'group_unit.')
+    .replace(/\bpt\./g, 'group_type.')
+    .replace(/\bpg\./g, 'unit_group.');
+  return `(l.property_group_id IS NULL OR l.id = (
+    SELECT MIN(group_unit.id)
+    FROM listings group_unit
+    JOIN property_types group_type ON group_type.id=group_unit.property_type_id
+    JOIN property_groups unit_group ON unit_group.id=group_unit.property_group_id
+    WHERE group_unit.property_group_id=l.property_group_id
+      AND ${groupedWhere}
+  ))`;
 }

@@ -36,10 +36,11 @@ test('subscription lifecycle migration is additive and startup-ordered', async (
   const migration = await readFile(migrationUrl, 'utf8');
   const schema = await readFile(schemaUrl, 'utf8');
 
-  assert.equal(SCHEMA_MIGRATIONS.at(-4), 'subscription-lifecycle-migration.sql');
-  assert.equal(SCHEMA_MIGRATIONS.at(-3), 'subscription-entitlements-migration.sql');
-  assert.equal(SCHEMA_MIGRATIONS.at(-2), 'notification-email-queue-migration.sql');
-  assert.equal(SCHEMA_MIGRATIONS.at(-1), 'listing-visibility-plan-migration.sql');
+  assert.equal(SCHEMA_MIGRATIONS.at(-5), 'subscription-lifecycle-migration.sql');
+  assert.equal(SCHEMA_MIGRATIONS.at(-4), 'subscription-entitlements-migration.sql');
+  assert.equal(SCHEMA_MIGRATIONS.at(-3), 'notification-email-queue-migration.sql');
+  assert.equal(SCHEMA_MIGRATIONS.at(-2), 'listing-visibility-plan-migration.sql');
+  assert.equal(SCHEMA_MIGRATIONS.at(-1), 'property-groups-migration.sql');
   assert.match(migration, /ADD COLUMN subscription_status ENUM\('pending','active','grace','expired','cancelled'\) NULL/);
   assert.match(migration, /ADD COLUMN source ENUM\('payment','admin','trial'\) NULL/);
   assert.match(migration, /ADD COLUMN payment_reference VARCHAR\(190\) NULL/);

@@ -117,7 +117,7 @@ test('professional workspace receives only admin-enabled plan concepts and no ch
     execute: async (sql, parameters) => {
       if (sql.includes('FROM user_roles')) return [[{ name: 'agent' }]];
       if (sql.startsWith('UPDATE professional_subscriptions')) return [{ affectedRows: 0 }];
-      if (sql.includes('FROM professional_subscriptions') && sql.includes("COALESCE(subscription_status,status)='active'")) {
+      if (sql.startsWith('SELECT ps.id, ps.plan_key planKey') && sql.includes("COALESCE(ps.subscription_status,ps.status)='active'")) {
         return [[{
           id: 21,
           planKey: 'professional-agent',

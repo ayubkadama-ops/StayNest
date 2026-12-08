@@ -225,9 +225,29 @@ CREATE TABLE property_types (
 INSERT IGNORE INTO property_types (name)
 VALUES ('apartment'), ('house'), ('room'), ('commercial'), ('short_stay'), ('land'), ('hotel');
 
+CREATE TABLE property_groups (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  owner_user_id BIGINT UNSIGNED NOT NULL,
+  business_id BIGINT UNSIGNED NULL,
+  property_type_id SMALLINT UNSIGNED NOT NULL,
+  name VARCHAR(180) NOT NULL,
+  description TEXT NULL,
+  city VARCHAR(100) NULL,
+  region VARCHAR(100) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_property_group_owner FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_property_group_business FOREIGN KEY (business_id) REFERENCES businesses(id) ON DELETE SET NULL,
+  CONSTRAINT fk_property_group_type FOREIGN KEY (property_type_id) REFERENCES property_types(id),
+  INDEX idx_property_groups_owner (owner_user_id, created_at, id),
+  INDEX idx_property_groups_business (business_id, id)
+) ENGINE=InnoDB;
+
 CREATE TABLE listings (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   owner_user_id BIGINT UNSIGNED NOT NULL,
+  business_id BIGINT UNSIGNED NULL,
+  property_group_id BIGINT UNSIGNED NULL,
   agent_user_id BIGINT UNSIGNED NULL,
   property_type_id SMALLINT UNSIGNED NOT NULL,
   structure_type VARCHAR(40) NULL,
@@ -284,6 +304,8 @@ CREATE TABLE listings (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   deleted_at DATETIME NULL,
   CONSTRAINT fk_listing_owner FOREIGN KEY (owner_user_id) REFERENCES users(id),
+  CONSTRAINT fk_listing_business FOREIGN KEY (business_id) REFERENCES businesses(id) ON DELETE SET NULL,
+  CONSTRAINT fk_listing_property_group FOREIGN KEY (property_group_id) REFERENCES property_groups(id) ON DELETE SET NULL,
   CONSTRAINT fk_listing_agent FOREIGN KEY (agent_user_id) REFERENCES users(id),
   CONSTRAINT fk_listing_type FOREIGN KEY (property_type_id) REFERENCES property_types(id),
   CONSTRAINT chk_listing_prices CHECK (sale_price IS NOT NULL OR nightly_price IS NOT NULL OR monthly_price IS NOT NULL OR yearly_price IS NOT NULL),
@@ -294,6 +316,8 @@ CREATE TABLE listings (
   INDEX idx_listings_furnishing_search (status, furnished),
   INDEX idx_listings_size_search (status, property_size),
   INDEX idx_listings_owner_active_plan (owner_user_id, deleted_at, status, created_at, id),
+  INDEX idx_listings_property_group (property_group_id, status, deleted_at),
+  INDEX idx_listings_business (business_id, status, deleted_at),
   INDEX idx_listings_agent_active_plan (agent_user_id, deleted_at, status, created_at, id),
   INDEX idx_listings_geo (latitude, longitude),
   INDEX idx_listings_price (status, nightly_price, monthly_price, yearly_price),

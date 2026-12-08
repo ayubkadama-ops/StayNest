@@ -58,7 +58,7 @@ test('entitlements use the role free plan and report owner usage without persist
   assert.equal(statements.some(sql => sql.startsWith('INSERT INTO professional_subscriptions')), false);
 });
 
-test('grace subscriptions retain their snapshot limits through the entitlement query', async () => {
+test('grace subscriptions use the current plan limits after a plan edit', async () => {
   let subscriptionSql = '';
   const database = {
     async execute(sql) {
@@ -71,7 +71,7 @@ test('grace subscriptions retain their snapshot limits through the entitlement q
           currency: 'TZS',
           billingInterval: 'monthly',
           lifecycleStatus: 'grace',
-          features: '{"max_photos_per_listing":30,"video_upload":true}',
+          features: '{"max_active_listings":5,"max_photos_per_listing":30,"video_upload":true}',
         }], []];
       }
       if (sql.includes('activeListings')) return [[{ activeListings: 0 }], []];
@@ -87,7 +87,9 @@ test('grace subscriptions retain their snapshot limits through the entitlement q
   const result = await getEntitlements(database, 9, 'owners');
 
   assert.match(subscriptionSql, /subscription_status='grace' AND ps\.grace_ends_at>UTC_TIMESTAMP\(\)/);
+  assert.match(subscriptionSql, /COALESCE\(plan\.features_json, ps\.features_snapshot_json\) features/);
   assert.equal(result.plan.status, 'grace');
+  assert.equal(result.limits.max_active_listings, 5);
   assert.equal(result.limits.max_photos_per_listing, 30);
   assert.equal(result.featureFlags.video_upload, true);
   assert.equal(result.usage.featuredDaysThisMonth, 2);

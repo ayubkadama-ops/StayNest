@@ -32,6 +32,7 @@ type ListingForm = AgentListingInput;
 
 const initialForm: ListingForm = {
   businessId: '',
+  propertyGroupId: '',
   title: '',
   description: '',
   propertyType: 'house',
@@ -125,13 +126,15 @@ function withTransaction(
 }
 
 export default function AgentListingScreen() {
-  const params = useLocalSearchParams<{ id?: string | string[]; category?: string | string[]; businessId?: string | string[] }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; category?: string | string[]; businessId?: string | string[]; propertyGroupId?: string | string[] }>();
   const rawId = Array.isArray(params.id) ? params.id[0] : params.id;
   const rawCategory = Array.isArray(params.category) ? params.category[0] : params.category;
   const rawBusinessId = Array.isArray(params.businessId) ? params.businessId[0] : params.businessId;
+  const rawPropertyGroupId = Array.isArray(params.propertyGroupId) ? params.propertyGroupId[0] : params.propertyGroupId;
   const requestedCategory = isListingCategory(rawCategory) ? rawCategory : null;
   const listingId = rawId && /^[1-9]\d*$/.test(rawId) ? Number(rawId) : null;
   const requestedBusinessId = rawBusinessId && /^[1-9]\d*$/.test(rawBusinessId) ? rawBusinessId : '';
+  const requestedPropertyGroupId = rawPropertyGroupId && /^[1-9]\d*$/.test(rawPropertyGroupId) ? rawPropertyGroupId : '';
   const router = useRouter();
   const { user, loading: authLoading, error: authError } = useAuth();
   const [form, setForm] = useState<ListingForm>(() => formForCategory(requestedCategory));
@@ -159,8 +162,12 @@ export default function AgentListingScreen() {
   ), [form.propertyType]);
 
   useEffect(() => {
-    if (!listingId) setForm({ ...formForCategory(requestedCategory), businessId: requestedBusinessId });
-  }, [listingId, requestedBusinessId, requestedCategory]);
+    if (!listingId) setForm({
+      ...formForCategory(requestedCategory),
+      businessId: requestedBusinessId,
+      propertyGroupId: requestedPropertyGroupId,
+    });
+  }, [listingId, requestedBusinessId, requestedCategory, requestedPropertyGroupId]);
 
   useEffect(() => {
     if (!rawId) return;
@@ -457,7 +464,13 @@ export default function AgentListingScreen() {
         </Text>
 
         <Section title="1. Property type">
-          <ChoiceRow values={categoryChoices} selected={form.propertyType} onSelect={selectCategory} />
+          {requestedPropertyGroupId ? (
+            <Text style={styles.bodyText}>
+              This unit will be added to the {listingCategories.find((item) => item.value === form.propertyType)?.label || form.propertyType} group. Its category and organization are fixed to match the group.
+            </Text>
+          ) : (
+            <ChoiceRow values={categoryChoices} selected={form.propertyType} onSelect={selectCategory} />
+          )}
           <Text style={styles.label}>Offer</Text>
           <ChoiceRow values={allowedTransactions} selected={form.transactionType} onSelect={transactionChange} />
           {['stay', 'both'].includes(form.transactionType) ? (

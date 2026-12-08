@@ -49,6 +49,7 @@ test('agent listing insert values and bindings match its column list', async () 
   const values = splitTopLevelList(statement[2]);
   const placeholders = (statement[2].match(/\?/g) || []).length;
 
+  assert.ok(columns.includes('property_group_id'), 'new listings must persist their optional property group');
   assert.equal(values.length, columns.length, 'each listing column must have one value');
   assert.equal(placeholders, splitTopLevelList(bindings).length, 'each SQL placeholder must have one binding');
 });

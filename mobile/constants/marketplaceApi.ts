@@ -84,6 +84,10 @@ export type ListingSummary = {
   agencyName: string | null;
   profileImageUrl: string | null;
   coverUrl: string | null;
+  propertyGroupId: number | null;
+  propertyGroupName: string | null;
+  propertyGroupUnitCount: number | null;
+  propertyGroupOwnerName: string | null;
   saved: boolean | null;
   liked: boolean | null;
 };
@@ -296,9 +300,57 @@ export type OwnerDashboard = {
     status: string;
     city: string | null;
     updatedAt: string | null;
+    propertyGroupId: number | null;
+    propertyGroupName: string | null;
     propertyVerificationStatus: string;
     agentInvitationStatus: string | null;
     managingAgentId: number | null;
+  }[];
+};
+
+export type OwnerPropertyGroup = {
+  id: number;
+  name: string;
+  description: string | null;
+  city: string | null;
+  region: string | null;
+  propertyType: string;
+  businessId: number | null;
+  businessName: string | null;
+  unitCount: number;
+  publishedUnitCount: number;
+  coverUrl: string | null;
+};
+
+export type PropertyGroupDetails = {
+  group: {
+    id: number;
+    name: string;
+    description: string | null;
+    city: string | null;
+    region: string | null;
+    propertyType: string;
+    ownerName: string;
+    unitCount: number;
+  };
+  units: {
+    id: number;
+    title: string;
+    description: string | null;
+    city: string | null;
+    neighborhood: string | null;
+    currency: string | null;
+    transactionType: string | null;
+    salePrice: number | null;
+    nightlyPrice: number | null;
+    monthlyPrice: number | null;
+    yearlyPrice: number | null;
+    bedrooms: number | null;
+    bathrooms: number | null;
+    maxGuests: number | null;
+    rating: number | null;
+    reviewCount: number | null;
+    coverUrl: string | null;
   }[];
 };
 
@@ -831,6 +883,7 @@ export type AgentListing = {
 
 export type AgentListingInput = {
   businessId: string;
+  propertyGroupId?: string;
   title: string;
   description: string;
   propertyType: string;
@@ -1559,6 +1612,10 @@ function parseListing(value: unknown): ListingSummary {
     agencyName: nullableString(value.agencyName, 'agency name'),
     profileImageUrl: nullableString(value.profileImageUrl, 'agent photo'),
     coverUrl: nullableString(value.coverUrl, 'cover image'),
+    propertyGroupId: value.propertyGroupId == null ? null : requiredId(value.propertyGroupId),
+    propertyGroupName: nullableString(value.propertyGroupName, 'property group name'),
+    propertyGroupUnitCount: nullableNumber(value.propertyGroupUnitCount, 'property group unit count'),
+    propertyGroupOwnerName: nullableString(value.propertyGroupOwnerName, 'property group owner name'),
     saved: nullableBoolean(value.saved, 'saved state'),
     liked: nullableBoolean(value.liked, 'liked state'),
   };
@@ -2675,9 +2732,108 @@ export async function getOwnerDashboard(): Promise<OwnerDashboard> {
         status: nullableString(value.status, 'owner listing status') || 'unknown',
         city: nullableString(value.city, 'owner listing city'),
         updatedAt: nullableString(value.updatedAt, 'owner listing update time'),
+        propertyGroupId: value.propertyGroupId == null ? null : requiredId(value.propertyGroupId),
+        propertyGroupName: nullableString(value.propertyGroupName, 'owner property group name'),
         propertyVerificationStatus: nullableString(value.propertyVerificationStatus, 'property verification status') || 'unverified',
         agentInvitationStatus: nullableString(value.agentInvitationStatus, 'agent invitation status'),
         managingAgentId: value.managingAgentId == null ? null : requiredId(value.managingAgentId),
+      };
+    }),
+  };
+}
+
+export async function getOwnerPropertyGroups(): Promise<OwnerPropertyGroup[]> {
+  const payload = await getJson('/api/owner/property-groups');
+  if (!isRecord(payload) || !Array.isArray(payload.groups)) {
+    throw new Error('The server returned an invalid owner property-group list.');
+  }
+  return payload.groups.map((value): OwnerPropertyGroup => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid owner property group.');
+    return {
+      id: requiredId(value.id),
+      name: nullableString(value.name, 'property group name') || '',
+      description: nullableString(value.description, 'property group description'),
+      city: nullableString(value.city, 'property group city'),
+      region: nullableString(value.region, 'property group region'),
+      propertyType: nullableString(value.propertyType, 'property group category') || 'house',
+      businessId: value.businessId == null ? null : requiredId(value.businessId),
+      businessName: nullableString(value.businessName, 'property group organization'),
+      unitCount: Number(value.unitCount) || 0,
+      publishedUnitCount: Number(value.publishedUnitCount) || 0,
+      coverUrl: nullableString(value.coverUrl, 'property group cover'),
+    };
+  });
+}
+
+export async function createOwnerPropertyGroup(input: {
+  name: string;
+  propertyType: string;
+  description: string;
+  city: string;
+  region: string;
+  businessId?: number;
+}): Promise<OwnerPropertyGroup> {
+  const payload = await postJson('/api/owner/property-groups', input, true);
+  if (!isRecord(payload) || !isRecord(payload.group)) {
+    throw new Error('The server did not confirm property-group creation.');
+  }
+  const [group] = [payload.group].map((value): OwnerPropertyGroup => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid property group.');
+    return {
+      id: requiredId(value.id),
+      name: nullableString(value.name, 'property group name') || '',
+      description: nullableString(value.description, 'property group description'),
+      city: nullableString(value.city, 'property group city'),
+      region: nullableString(value.region, 'property group region'),
+      propertyType: nullableString(value.propertyType, 'property group category') || 'house',
+      businessId: value.businessId == null ? null : requiredId(value.businessId),
+      businessName: nullableString(value.businessName, 'property group organization'),
+      unitCount: Number(value.unitCount) || 0,
+      publishedUnitCount: Number(value.publishedUnitCount) || 0,
+      coverUrl: nullableString(value.coverUrl, 'property group cover'),
+    };
+  });
+  return group;
+}
+
+export async function getPropertyGroupDetails(id: number): Promise<PropertyGroupDetails> {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid property group.');
+  const payload = await getJson(`/api/property-groups/${id}/details`);
+  if (!isRecord(payload) || !isRecord(payload.group) || !Array.isArray(payload.units)) {
+    throw new Error('The server returned invalid property group details.');
+  }
+  const group = payload.group;
+  return {
+    group: {
+      id: requiredId(group.id),
+      name: nullableString(group.name, 'property group name') || '',
+      description: nullableString(group.description, 'property group description'),
+      city: nullableString(group.city, 'property group city'),
+      region: nullableString(group.region, 'property group region'),
+      propertyType: nullableString(group.propertyType, 'property group category') || 'property',
+      ownerName: nullableString(group.ownerName, 'property group owner') || 'Property owner',
+      unitCount: Number(group.unitCount) || 0,
+    },
+    units: payload.units.map((value) => {
+      if (!isRecord(value)) throw new Error('The server returned an invalid property unit.');
+      return {
+        id: requiredId(value.id),
+        title: nullableString(value.title, 'unit title') || 'Property unit',
+        description: nullableString(value.description, 'unit description'),
+        city: nullableString(value.city, 'unit city'),
+        neighborhood: nullableString(value.neighborhood, 'unit neighborhood'),
+        currency: nullableString(value.currency, 'unit currency'),
+        transactionType: nullableString(value.transactionType, 'unit transaction type'),
+        salePrice: nullableNumber(value.salePrice, 'unit sale price'),
+        nightlyPrice: nullableNumber(value.nightlyPrice, 'unit nightly price'),
+        monthlyPrice: nullableNumber(value.monthlyPrice, 'unit monthly price'),
+        yearlyPrice: nullableNumber(value.yearlyPrice, 'unit yearly price'),
+        bedrooms: nullableNumber(value.bedrooms, 'unit bedrooms'),
+        bathrooms: nullableNumber(value.bathrooms, 'unit bathrooms'),
+        maxGuests: nullableNumber(value.maxGuests, 'unit maximum guests'),
+        rating: nullableNumber(value.rating, 'unit rating'),
+        reviewCount: nullableNumber(value.reviewCount, 'unit review count'),
+        coverUrl: nullableString(value.coverUrl, 'unit cover'),
       };
     }),
   };

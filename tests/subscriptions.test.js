@@ -84,7 +84,7 @@ test('missing tenant subscription provisions the enabled Freemium plan with a fe
   const connectionStatements = [];
   const pool = {
     async execute(sql) {
-      if (sql.startsWith('SELECT id, plan_key planKey')) return [[], []];
+      if (sql.startsWith('SELECT ps.id, ps.plan_key planKey')) return [[], []];
       return [{ affectedRows: 1 }, []];
     },
     async getConnection() {
@@ -96,7 +96,7 @@ test('missing tenant subscription provisions the enabled Freemium plan with a fe
         async execute(sql, values) {
           connectionStatements.push({ sql, values });
           if (sql.startsWith('SELECT id FROM users')) return [[{ id: 7 }], []];
-          if (sql.startsWith('SELECT id, plan_key planKey')) return [[], []];
+          if (sql.startsWith('SELECT ps.id, ps.plan_key planKey')) return [[], []];
           if (sql.includes('FROM monetization_plans')) {
             return [[{
               planKey: 'tenant-free',
@@ -123,6 +123,33 @@ test('missing tenant subscription provisions the enabled Freemium plan with a fe
   assert.match(insert.sql, /user_id, audience, plan_key/);
   assert.equal(insert.values[1], 'tenants');
   assert.deepEqual(JSON.parse(insert.values[6]), subscription.features);
+});
+
+test('active subscription reads current plan features instead of stale snapshots', async () => {
+  let subscriptionSql = '';
+  const pool = {
+    async execute(sql) {
+      if (sql.startsWith('UPDATE professional_subscriptions')) return [{ affectedRows: 0 }, []];
+      if (sql.includes('FROM professional_subscriptions ps')) {
+        subscriptionSql = sql;
+        return [[{
+          planKey: 'owner-plus-monthly-v2',
+          planName: 'Owner Plus',
+          amount: '10000',
+          currency: 'TZS',
+          billingInterval: 'monthly',
+          status: 'active',
+          features: '{"max_active_listings":5}',
+        }], []];
+      }
+      throw new Error(`Unexpected SQL in active subscription fixture: ${sql}`);
+    },
+  };
+
+  const subscription = await getActiveSubscription(pool, 7, 'owners');
+
+  assert.match(subscriptionSql, /COALESCE\(plan\.features_json, ps\.features_snapshot_json\) features/);
+  assert.equal(subscription.features.max_active_listings, 5);
 });
 
 test('checkout rejects a duplicate active plan by key but allows a different paid plan', async () => {

@@ -60,6 +60,7 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-lifecycle-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-entitlements-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-visibility-plan-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('property-groups-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('professional-free-plans-repair-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('owner-organizations-repair-migration.sql'));
   assert.ok(
@@ -78,6 +79,27 @@ test('property marketplace migrations are part of the startup sequence', () => {
     SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
       > SCHEMA_MIGRATIONS.indexOf('sub-agent-migration.sql')
   );
+});
+
+test('grouped inventory migration creates owner-scoped groups and a nullable listing link', async () => {
+  const migration = await readFile(
+    new URL('../database/property-groups-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const schema = await readFile(new URL('../database/schema.sql', import.meta.url), 'utf8');
+
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('owner-organizations-migration.sql')
+      < SCHEMA_MIGRATIONS.indexOf('property-groups-migration.sql')
+  );
+  assert.match(migration, /CREATE TABLE IF NOT EXISTS property_groups/);
+  assert.match(migration, /owner_user_id BIGINT UNSIGNED NOT NULL/);
+  assert.match(migration, /property_type_id SMALLINT UNSIGNED NOT NULL/);
+  assert.match(migration, /ADD COLUMN property_group_id BIGINT UNSIGNED NULL/);
+  assert.match(migration, /FOREIGN KEY \(property_group_id\) REFERENCES property_groups\(id\) ON DELETE SET NULL/);
+  assert.match(schema, /CREATE TABLE property_groups/);
+  assert.match(schema, /property_group_id BIGINT UNSIGNED NULL/);
+  assert.doesNotMatch(migration, /\b(?:DROP|RENAME|MODIFY)\b/i);
 });
 
 test('role migration widens the TiDB auto-increment key and its foreign-key column', async () => {

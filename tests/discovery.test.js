@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildDiscoveryPaginationSql, createDiscoveryPlan } from '../server/discovery.js';
+import { buildDiscoveryPaginationSql, createDiscoveryPlan, groupedDiscoveryPredicate } from '../server/discovery.js';
 
 test('discovery builds combined geographic, journey, room, size, and furnishing filters', () => {
   const plan = createDiscoveryPlan({
@@ -111,7 +111,7 @@ test('pagination, relevance, and sorting are bounded and deterministic', () => {
   assert.doesNotMatch(plan.whereSql, /MATCH\(|AGAINST/);
   assert.match(plan.orderBy, /CASE WHEN l\.title LIKE \? THEN 0 WHEN l\.neighborhood LIKE \? OR l\.city LIKE \? THEN 1/);
   assert.deepEqual(plan.orderParams, ['%house in Mwanza%', '%house in Mwanza%', '%house in Mwanza%']);
-  assert.equal(plan.params.filter(value => value === '%house in Mwanza%').length, 9);
+  assert.equal(plan.params.filter(value => value === '%house in Mwanza%').length, 11);
   assert.match(createDiscoveryPlan({ sort: 'price_low', pricePeriod: 'monthly' }).orderBy, /l\.monthly_price ASC, l\.id DESC/);
   assert.match(createDiscoveryPlan({ sort: 'price_high', pricePeriod: 'sale' }).orderBy, /l\.sale_price DESC, l\.id DESC/);
   assert.match(createDiscoveryPlan({ sort: 'unknown' }).error, /sort order/);
@@ -123,4 +123,15 @@ test('pagination SQL uses bounded integer literals for TiDB LIMIT syntax', () =>
   assert.throws(() => buildDiscoveryPaginationSql('24', 2), /bounded integers/);
   assert.throws(() => buildDiscoveryPaginationSql(61, 1), /bounded integers/);
   assert.throws(() => buildDiscoveryPaginationSql(24, 10001), /bounded integers/);
+});
+
+test('group discovery keeps one matching unit and evaluates filters against group names', () => {
+  const plan = createDiscoveryPlan({ q: 'garden house', propertyType: 'house' });
+  const predicate = groupedDiscoveryPredicate(plan.whereSql);
+
+  assert.match(predicate, /SELECT MIN\(group_unit\.id\)/);
+  assert.match(predicate, /group_unit\.property_group_id=l\.property_group_id/);
+  assert.match(predicate, /group_type\.name LIKE \?/);
+  assert.match(predicate, /unit_group\.name LIKE \?/);
+  assert.match(predicate, /l\.property_group_id IS NULL/);
 });

@@ -139,9 +139,10 @@ async function getAudienceEntitlements(database, userId, audience) {
         CASE WHEN ps.status='pending_payment' THEN 'pending'
              WHEN ps.status='failed' THEN 'expired'
              ELSE ps.status END) lifecycleStatus,
-      ps.features_snapshot_json features, plan.features_json planFeatures
+      COALESCE(plan.features_json, ps.features_snapshot_json) features
      FROM professional_subscriptions ps
-     LEFT JOIN monetization_plans plan ON plan.plan_key=ps.plan_key
+     LEFT JOIN monetization_plans plan
+       ON plan.plan_key=ps.plan_key AND plan.audience=ps.audience
      WHERE ps.user_id=? AND ps.audience=?
        AND (
          (COALESCE(ps.subscription_status,
@@ -508,7 +509,7 @@ export async function getActiveSubscription(pool, userId, audience) {
     ? 'owner-free-v2'
     : audience === 'agents' ? 'agent-free-v2' : null;
   const legacyFreeExclusion = v2FreePlanKey
-    ? 'AND NOT (amount=0 AND plan_key<>?)'
+    ? 'AND NOT (ps.amount=0 AND ps.plan_key<>?)'
     : '';
   const activeParameters = v2FreePlanKey
     ? [userId, audience, v2FreePlanKey]
@@ -516,7 +517,7 @@ export async function getActiveSubscription(pool, userId, audience) {
   const configuredGraceDays = Number.parseInt(process.env.SUBSCRIPTION_GRACE_DAYS || '3', 10);
   const graceDays = Number.isInteger(configuredGraceDays) ? Math.min(30, Math.max(1, configuredGraceDays)) : 3;
   await pool.execute(
-    `UPDATE professional_subscriptions
+    `UPDATE professional_subscriptions ps
      SET status='active', subscription_status='grace',
        grace_ends_at=DATE_ADD(expires_at, INTERVAL ? DAY)
      WHERE user_id=? AND audience=?
@@ -527,7 +528,7 @@ export async function getActiveSubscription(pool, userId, audience) {
     [graceDays, ...activeParameters]
   );
   await pool.execute(
-    `UPDATE professional_subscriptions
+    `UPDATE professional_subscriptions ps
      SET status='expired', subscription_status='expired'
      WHERE user_id=? AND audience=?
        ${legacyFreeExclusion}
@@ -537,19 +538,22 @@ export async function getActiveSubscription(pool, userId, audience) {
   );
 
   let [[subscription]] = await pool.execute(
-    `SELECT id, plan_key planKey, plan_name planName, amount, currency,
-      billing_interval billingInterval,
-      COALESCE(subscription_status,status) status, starts_at startsAt, expires_at expiresAt,
-      grace_ends_at graceEndsAt, features_snapshot_json features
-     FROM professional_subscriptions
-     WHERE user_id=? AND audience=?
+    `SELECT ps.id, ps.plan_key planKey, ps.plan_name planName, ps.amount, ps.currency,
+      ps.billing_interval billingInterval,
+      COALESCE(ps.subscription_status,ps.status) status, ps.starts_at startsAt,
+      ps.expires_at expiresAt, ps.grace_ends_at graceEndsAt,
+      COALESCE(plan.features_json, ps.features_snapshot_json) features
+     FROM professional_subscriptions ps
+     LEFT JOIN monetization_plans plan
+       ON plan.plan_key=ps.plan_key AND plan.audience=ps.audience
+     WHERE ps.user_id=? AND ps.audience=?
        ${legacyFreeExclusion}
        AND (
-         (COALESCE(subscription_status,status)='active'
-           AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP()))
-         OR (subscription_status='grace' AND grace_ends_at>UTC_TIMESTAMP())
+         (COALESCE(ps.subscription_status,ps.status)='active'
+           AND (ps.expires_at IS NULL OR ps.expires_at>UTC_TIMESTAMP()))
+         OR (ps.subscription_status='grace' AND ps.grace_ends_at>UTC_TIMESTAMP())
        )
-     ORDER BY starts_at DESC, id DESC LIMIT 1`,
+     ORDER BY ps.starts_at DESC, ps.id DESC LIMIT 1`,
     activeParameters
   );
   if (subscription) {
@@ -565,19 +569,22 @@ export async function getActiveSubscription(pool, userId, audience) {
     await connection.beginTransaction();
     await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [userId]);
     [[subscription]] = await connection.execute(
-      `SELECT id, plan_key planKey, plan_name planName, amount, currency,
-        billing_interval billingInterval,
-        COALESCE(subscription_status,status) status, starts_at startsAt, expires_at expiresAt,
-        grace_ends_at graceEndsAt, features_snapshot_json features
-       FROM professional_subscriptions
-       WHERE user_id=? AND audience=?
+      `SELECT ps.id, ps.plan_key planKey, ps.plan_name planName, ps.amount, ps.currency,
+        ps.billing_interval billingInterval,
+        COALESCE(ps.subscription_status,ps.status) status, ps.starts_at startsAt,
+        ps.expires_at expiresAt, ps.grace_ends_at graceEndsAt,
+        COALESCE(plan.features_json, ps.features_snapshot_json) features
+       FROM professional_subscriptions ps
+       LEFT JOIN monetization_plans plan
+         ON plan.plan_key=ps.plan_key AND plan.audience=ps.audience
+       WHERE ps.user_id=? AND ps.audience=?
          ${legacyFreeExclusion}
          AND (
-           (COALESCE(subscription_status,status)='active'
-             AND (expires_at IS NULL OR expires_at>UTC_TIMESTAMP()))
-           OR (subscription_status='grace' AND grace_ends_at>UTC_TIMESTAMP())
+           (COALESCE(ps.subscription_status,ps.status)='active'
+             AND (ps.expires_at IS NULL OR ps.expires_at>UTC_TIMESTAMP()))
+           OR (ps.subscription_status='grace' AND ps.grace_ends_at>UTC_TIMESTAMP())
          )
-       ORDER BY starts_at DESC, id DESC LIMIT 1 FOR UPDATE`,
+       ORDER BY ps.starts_at DESC, ps.id DESC LIMIT 1 FOR UPDATE`,
       activeParameters
     );
     if (!subscription) {

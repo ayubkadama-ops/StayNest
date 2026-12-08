@@ -53,7 +53,8 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'subscription-lifecycle-migration.sql',
   'subscription-entitlements-migration.sql',
   'notification-email-queue-migration.sql',
-  'listing-visibility-plan-migration.sql'
+  'listing-visibility-plan-migration.sql',
+  'property-groups-migration.sql'
 ]);
 
 async function columnExists(pool, tableName, columnName) {
