@@ -42,6 +42,18 @@ function smtpTransport() {
   });
 }
 
+function resendErrorDetails(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
+  const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+  const message = typeof payload.message === 'string'
+    ? payload.message
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})/gi, '[redacted]@$1')
+      .slice(0, 240)
+    : '';
+  return [name, message].filter(Boolean).join(': ');
+}
+
 export async function sendBrandedEmail({ to, subject, text, actionUrl, actionLabel, unsubscribeUrl }) {
   if (!to) return false;
   const from = process.env.RESEND_FROM || process.env.EMAIL_FROM || process.env.SMTP_USER;
@@ -62,7 +74,16 @@ export async function sendBrandedEmail({ to, subject, text, actionUrl, actionLab
           : undefined
       })
     });
-    if (!response.ok) throw new Error(`Resend email delivery failed (${response.status})`);
+    if (!response.ok) {
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch {
+        payload = null;
+      }
+      const details = resendErrorDetails(payload);
+      throw new Error(`Resend email delivery failed (${response.status})${details ? `: ${details}` : ''}`);
+    }
     return true;
   }
 

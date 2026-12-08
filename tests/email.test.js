@@ -67,6 +67,24 @@ test('Resend delivery sends branded HTML, text, and recipient', async t => {
   assert.match(payload.html, /Verify email/);
 });
 
+test('Resend delivery errors include a sanitized provider reason', async t => {
+  withEmailEnvironment(t, {
+    RESEND_API_KEY: 're_test_key',
+    RESEND_FROM: 'Makazi Go <mail@example.test>'
+  });
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    name: 'validation_error',
+    message: 'Sender sender@example.com uses an unverified domain.\nVerify it first.'
+  }), { status: 403 }));
+
+  await assert.rejects(
+    sendBrandedEmail({ to: 'tenant@example.test', subject: 'Test', text: 'Test' }),
+    {
+      message: 'Resend email delivery failed (403): validation_error: Sender [redacted]@example.com uses an unverified domain. Verify it first.'
+    }
+  );
+});
+
 test('HTTP email provider takes precedence over blocked SMTP in hosted environments', async t => {
   withEmailEnvironment(t, {
     RESEND_API_KEY: 're_test_key',
