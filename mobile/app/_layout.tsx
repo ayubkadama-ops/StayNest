@@ -5,8 +5,8 @@ import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, DeviceEventEmitter, Platform, StyleSheet, View } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ActivityIndicator, Alert, DeviceEventEmitter, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
 import { AuthProvider, useAuth } from '@/components/AuthProvider';
@@ -31,9 +31,9 @@ SplashScreen.preventAutoHideAsync();
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
+      shouldShowBanner: false,
+      shouldShowList: false,
+      shouldPlaySound: false,
       shouldSetBadge: false,
     }),
   });
@@ -251,7 +251,13 @@ function AdministratorRouteRedirect() {
 function NotificationResponseRouter() {
   const router = useRouter();
   const { user } = useAuth();
+  const insets = useSafeAreaInsets();
   const lastResponse = useRef<string | null>(null);
+  const [incomingNotification, setIncomingNotification] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
+  const [incomingCount, setIncomingCount] = useState(0);
 
   useEffect(() => {
     if (Platform.OS === 'web') return undefined;
@@ -304,6 +310,11 @@ function NotificationResponseRouter() {
     const subscription = Notifications.addNotificationResponseReceivedListener(openNotification);
     const receivedSubscription = Notifications.addNotificationReceivedListener((notification) => {
       const type = String(notification.request.content.data?.type || '');
+      setIncomingNotification({
+        title: notification.request.content.title || 'Makazi Go update',
+        body: notification.request.content.body || '',
+      });
+      setIncomingCount((count) => count + 1);
       if (type === 'payment_completed' || type === 'booking_confirmed') {
         void playHaptic('success');
       } else if (type === 'payment_failed') {
@@ -327,10 +338,109 @@ function NotificationResponseRouter() {
     };
   }, [router, user?.roles]);
 
-  return null;
+  if (!incomingNotification) return null;
+
+  return (
+    <View pointerEvents="box-none" style={[styles.notificationPromptLayer, { top: insets.top + 8 }]}>
+      <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.notificationPrompt}>
+        <View style={styles.notificationPromptHeader}>
+          <Text style={styles.notificationPromptEyebrow}>MAKAZI GO · UPDATE</Text>
+          <Pressable
+            accessibilityLabel="Dismiss notification preview"
+            accessibilityRole="button"
+            onPress={() => {
+              setIncomingNotification(null);
+              setIncomingCount(0);
+            }}
+            style={styles.notificationPromptClose}>
+            <Text style={styles.notificationPromptCloseText}>×</Text>
+          </Pressable>
+        </View>
+        <Text style={styles.notificationPromptTitle}>{incomingNotification.title}</Text>
+        {incomingNotification.body ? (
+          <Text numberOfLines={3} style={styles.notificationPromptBody}>{incomingNotification.body}</Text>
+        ) : null}
+        <View style={styles.notificationPromptFooter}>
+          <Text style={styles.notificationPromptCount}>
+            {incomingCount > 1 ? `${incomingCount} new updates` : 'New account update'}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setIncomingNotification(null);
+              setIncomingCount(0);
+              router.push('/notifications');
+            }}
+            style={styles.notificationPromptAction}>
+            <Text style={styles.notificationPromptActionText}>View all</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
   loadingRoot: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#062b22' },
+  notificationPromptLayer: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 110,
+    elevation: 24,
+  },
+  notificationPrompt: {
+    padding: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.82)',
+    backgroundColor: 'rgba(250,253,251,0.97)',
+    shadowColor: '#062b22',
+    shadowOpacity: 0.18,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 18,
+  },
+  notificationPromptHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  notificationPromptEyebrow: {
+    color: '#087f5b',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1.1,
+  },
+  notificationPromptClose: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 15,
+    backgroundColor: '#edf4ef',
+  },
+  notificationPromptCloseText: { color: '#34483e', fontSize: 22, lineHeight: 25 },
+  notificationPromptTitle: { color: '#173222', fontSize: 16, lineHeight: 22, fontWeight: '800' },
+  notificationPromptBody: { marginTop: 4, color: '#53665b', fontSize: 13, lineHeight: 19 },
+  notificationPromptFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#e3ece5',
+  },
+  notificationPromptCount: { color: '#68796f', fontSize: 12, fontWeight: '600' },
+  notificationPromptAction: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: '#087f5b',
+  },
+  notificationPromptActionText: { color: '#fff', fontSize: 13, fontWeight: '800' },
 });

@@ -293,13 +293,9 @@ test('feature-gated actions are wired and reject unavailable features', async ()
   );
 });
 
-test('public listing visibility SQL ranks listings by plan allowance and preserves unrelated roles', () => {
+test('listing plan limits do not restrict visibility of existing listings', () => {
   const sql = listingPlanVisibilitySql('listing');
 
-  assert.match(sql, /owner-free-v2/);
-  assert.match(sql, /agent-free-v2/);
-  assert.match(sql, /newer\.created_at>listing\.created_at/);
-  assert.match(sql, /NOT EXISTS/);
-  assert.match(sql, /newer\.status IN \('draft','pending_review','published','unpublished'\)/);
+  assert.equal(sql, '1=1');
   assert.throws(() => listingPlanVisibilitySql('l; DROP TABLE users'));
 });

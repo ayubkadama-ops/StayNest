@@ -2652,10 +2652,10 @@ app.get('/api/notifications', requireAuth, async (req, res, next) => {
   try {
     const { page, limit, offset } = boundedPage(req.query);
     const [notifications] = await pool.execute(
-      `SELECT id, type, title, body, data, read_at readAt, created_at createdAt FROM notifications WHERE user_id=? AND type<>"new_message" AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY ORDER BY (read_at IS NULL) DESC, created_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
+      `SELECT id, type, title, body, data, read_at readAt, created_at createdAt FROM notifications WHERE user_id=? AND type<>"new_message" ORDER BY created_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
       [req.session.user.id]
     );
-    const [[counts]] = await pool.query('SELECT COUNT(*) unread FROM notifications WHERE user_id=? AND type<>"new_message" AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY AND read_at IS NULL', [req.session.user.id]);
+    const [[counts]] = await pool.query('SELECT COUNT(*) unread FROM notifications WHERE user_id=? AND type<>"new_message" AND read_at IS NULL', [req.session.user.id]);
     res.json({ notifications, unread: counts.unread, page, limit });
   } catch (error) { next(error); }
 });
@@ -2666,7 +2666,7 @@ app.get('/api/notifications/unread-count', requireAuth, async (req, res, next) =
       `SELECT COUNT(*) unread
        FROM notifications
        WHERE user_id=? AND type<>"new_message"
-       AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY AND read_at IS NULL`,
+       AND read_at IS NULL`,
       [req.session.user.id]
     );
     res.json({ unread: Number(row?.unread || 0) });
@@ -2675,7 +2675,7 @@ app.get('/api/notifications/unread-count', requireAuth, async (req, res, next) =
 
 app.post('/api/notifications/read', requireAuth, async (req, res, next) => {
   try {
-    await pool.execute('UPDATE notifications SET read_at=COALESCE(read_at, UTC_TIMESTAMP()) WHERE user_id=? AND type<>"new_message" AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY', [req.session.user.id]);
+    await pool.execute('UPDATE notifications SET read_at=COALESCE(read_at, UTC_TIMESTAMP()) WHERE user_id=? AND type<>"new_message"', [req.session.user.id]);
     res.json({ ok: true });
   } catch (error) { next(error); }
 });
@@ -6221,7 +6221,7 @@ app.post('/api/admin/subscriptions/:id/status', requireAuth, requireAdminAccess(
         : status === 'active' ? 'Your Makazi Go plan is active'
           : status === 'expired' ? 'Your Makazi Go plan has expired' : 'Your subscription was cancelled',
       body: status === 'grace'
-        ? `Your paid limits remain available until ${graceEndsAt}. Listings above the free-plan limit may be hidden afterward. Reason: ${reason}`
+        ? `Your paid limits remain available until ${graceEndsAt}. Existing published listings stay visible afterward; the free-plan limit applies when adding listings. Reason: ${reason}`
         : `An administrator changed your subscription status to ${status}. Reason: ${reason}`,
       data: { subscriptionId: id, graceEndsAt, reason },
       channels: ['email', 'push'],

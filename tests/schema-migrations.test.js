@@ -54,6 +54,7 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-audiences-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-lifecycle-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-entitlements-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('listing-visibility-plan-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('owner-organizations-repair-migration.sql'));
   assert.ok(
     SCHEMA_MIGRATIONS.indexOf('owner-organizations-migration.sql')

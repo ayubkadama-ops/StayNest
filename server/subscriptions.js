@@ -467,72 +467,8 @@ export function planLimitResponse(error) {
 
 export function listingPlanVisibilitySql(alias = 'l') {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(alias)) throw new Error('Choose a valid listing SQL alias.');
-  const activeStatuses = "'draft','pending_review','published','unpublished'";
-  const limitFor = (audience, userExpression, freePlanKey) => {
-    const activeSubscription = `ps.user_id=${userExpression} AND ps.audience='${audience}'
-      AND NOT (ps.amount=0 AND ps.plan_key<>'${freePlanKey}')
-      AND (
-        (COALESCE(ps.subscription_status, ps.status)='active'
-          AND (ps.expires_at IS NULL OR ps.expires_at>UTC_TIMESTAMP()))
-        OR (ps.subscription_status='grace' AND ps.grace_ends_at>UTC_TIMESTAMP())
-      )`;
-    const activeExists = `SELECT 1 FROM professional_subscriptions ps
-      WHERE ${activeSubscription} LIMIT 1`;
-    const activeLimit = `SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(
-        COALESCE(ps.features_snapshot_json, plan.features_json), '$.max_active_listings'
-      )) AS UNSIGNED)
-      FROM professional_subscriptions ps
-      LEFT JOIN monetization_plans plan ON plan.plan_key=ps.plan_key
-      WHERE ${activeSubscription}
-      ORDER BY ps.starts_at DESC, ps.id DESC LIMIT 1`;
-    const freeLimit = `SELECT CAST(JSON_UNQUOTE(JSON_EXTRACT(features_json, '$.max_active_listings')) AS UNSIGNED)
-      FROM monetization_plans WHERE plan_key='${freePlanKey}' AND audience='${audience}'`;
-    return `(CASE WHEN EXISTS (${activeExists}) THEN (${activeLimit})
-      ELSE COALESCE((${freeLimit}), 0) END)`;
-  };
-  const ownerLimit = limitFor('owners', `${alias}.owner_user_id`, 'owner-free-v2');
-  const agentLimit = limitFor('agents', `${alias}.agent_user_id`, 'agent-free-v2');
-  return `(
-    (
-      EXISTS (SELECT 1 FROM user_roles ownerRole
-        JOIN roles ownerRoleName ON ownerRoleName.id=ownerRole.role_id
-        WHERE ownerRole.user_id=${alias}.owner_user_id AND ownerRoleName.name='property_owner')
-      AND (
-        ${ownerLimit} IS NULL
-        OR (SELECT COUNT(*) FROM listings newer
-            WHERE newer.owner_user_id=${alias}.owner_user_id
-              AND newer.deleted_at IS NULL AND newer.status IN (${activeStatuses})
-              AND (newer.created_at>${alias}.created_at
-                OR (newer.created_at=${alias}.created_at AND newer.id>${alias}.id)))
-           < ${ownerLimit}
-      )
-    )
-    OR (
-      NOT EXISTS (SELECT 1 FROM user_roles ownerRole
-        JOIN roles ownerRoleName ON ownerRoleName.id=ownerRole.role_id
-        WHERE ownerRole.user_id=${alias}.owner_user_id AND ownerRoleName.name='property_owner')
-      AND EXISTS (SELECT 1 FROM user_roles agentRole
-        JOIN roles agentRoleName ON agentRoleName.id=agentRole.role_id
-        WHERE agentRole.user_id=${alias}.agent_user_id AND agentRoleName.name='agent')
-      AND (
-        ${agentLimit} IS NULL
-        OR (SELECT COUNT(*) FROM listings newer
-            WHERE newer.agent_user_id=${alias}.agent_user_id
-              AND newer.deleted_at IS NULL AND newer.status IN (${activeStatuses})
-              AND (newer.created_at>${alias}.created_at
-                OR (newer.created_at=${alias}.created_at AND newer.id>${alias}.id)))
-           < ${agentLimit}
-      )
-    )
-    OR (
-      NOT EXISTS (SELECT 1 FROM user_roles ownerRole
-        JOIN roles ownerRoleName ON ownerRoleName.id=ownerRole.role_id
-        WHERE ownerRole.user_id=${alias}.owner_user_id AND ownerRoleName.name='property_owner')
-      AND NOT EXISTS (SELECT 1 FROM user_roles agentRole
-        JOIN roles agentRoleName ON agentRoleName.id=agentRole.role_id
-        WHERE agentRole.user_id=${alias}.agent_user_id AND agentRoleName.name='agent')
-    )
-  )`;
+  // Listing caps are enforced when creating listings, never when viewing existing ones.
+  return '1=1';
 }
 
 export function validateSubscriptionFeatures(audience, features) {

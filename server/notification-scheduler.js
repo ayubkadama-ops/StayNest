@@ -1,6 +1,5 @@
 import { pool } from './db.js';
 import { notifyUser } from './notifications.js';
-import { listingPlanVisibilitySql } from './subscriptions.js';
 
 function dateOnly(value) {
   return value instanceof Date ? value.toISOString().slice(0, 10) : String(value || '').slice(0, 10);
@@ -118,30 +117,6 @@ async function notifyUpcomingStays() {
   }
 }
 
-async function notifyListingsHiddenByPlanLimit() {
-  const [listings] = await pool.query(
-    `SELECT l.id,l.title,l.owner_user_id ownerId,l.agent_user_id agentId,
-       l.managing_agent_id managingAgentId
-     FROM listings l
-     WHERE l.status='published' AND l.deleted_at IS NULL
-       AND NOT ${listingPlanVisibilitySql('l')}
-     ORDER BY l.updated_at DESC,l.id DESC LIMIT 100`
-  );
-  for (const listing of listings) {
-    const recipients = new Set([listing.ownerId, listing.agentId, listing.managingAgentId]
-      .filter(Boolean).map(Number));
-    for (const userId of recipients) {
-      await notifyUser(userId, {
-        type: 'listing_hidden_plan_limit',
-        title: 'A listing is hidden by your current plan',
-        body: `"${listing.title || 'Your listing'}" is not visible because your current plan allows fewer active listings. Upgrade your plan or review which listings should stay active.`,
-        data: { listingId: Number(listing.id) },
-        dedupeKey: `listing-plan-hidden:${listing.id}:${userId}`
-      });
-    }
-  }
-}
-
 async function notifyPaymentEvents() {
   const [pending] = await pool.query(
     `SELECT p.id,p.booking_id bookingId,COALESCE(b.guest_user_id,ps.user_id) userId,
@@ -252,7 +227,7 @@ async function processSubscriptionLifecycle() {
     await notifyUser(plan.userId, {
       type: 'subscription_grace_started',
       title: 'Your plan is in its grace period',
-      body: `Your ${plan.planName} plan remains active until ${dateOnly(plan.graceEndsAt)}. Listings above your free-plan limit may be hidden after that date.`,
+      body: `Your ${plan.planName} plan remains active until ${dateOnly(plan.graceEndsAt)}. Existing published listings stay visible after grace; the free-plan limit applies when adding listings.`,
       data: { subscriptionId: Number(plan.id), graceEndsAt: plan.graceEndsAt },
       dedupeKey: `subscription-grace:${plan.id}`
     });
@@ -279,7 +254,6 @@ export async function scheduleNotifications() {
   await notifyPendingBookingReminders();
   await expireUnansweredBookings();
   await notifyUpcomingStays();
-  await notifyListingsHiddenByPlanLimit();
   await notifyPaymentEvents();
   await processSubscriptionLifecycle();
 }

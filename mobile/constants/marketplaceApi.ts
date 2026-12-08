@@ -2228,6 +2228,14 @@ export async function getSystemNotifications(page = 1): Promise<{
   };
 }
 
+export async function getSystemNotificationUnreadCount(): Promise<number> {
+  const payload = await getJson('/api/notifications/unread-count');
+  if (!isRecord(payload)) {
+    throw new Error('The server returned an invalid unread notifications response.');
+  }
+  return requiredCount(payload.unread, 'unread notifications');
+}
+
 export async function markSystemNotificationsRead(): Promise<void> {
   const payload = await postJson('/api/notifications/read', {}, true);
   if (!isRecord(payload) || payload.ok !== true) {

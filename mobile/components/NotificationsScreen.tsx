@@ -63,28 +63,13 @@ function categoryFor(type: string): string {
   return 'System update';
 }
 
-function notificationTarget(type: string, data: Record<string, unknown> | null, roles: string[]): string {
-  const invitationId = safeId(data?.organizationInvitationId);
-  const bookingId = safeId(data?.bookingId);
-  const listingId = safeId(data?.listingId);
-  const businessId = safeId(data?.businessId ?? data?.organizationId);
-  if (invitationId) return `/notifications?invitationId=${invitationId}`;
-  if (bookingId) return `/bookings?bookingId=${bookingId}`;
-  if (safeId(data?.subscriptionId) || type.startsWith('subscription_') || type.startsWith('plan_')
-    || (safeId(data?.paymentId) && type.startsWith('payment_'))) {
-    return roles.includes('tenant') ? '/tenant-subscriptions' : '/subscription-plans';
-  }
-  if (listingId && (type.startsWith('listing_') || type.startsWith('booking_'))) return `/listing?id=${listingId}`;
-  if (businessId && roles.includes('property_owner')) return `/owner-organization?businessId=${businessId}`;
-  if (businessId && type === 'organization_agent_revoked') return '/notifications';
-  if (businessId) return `/organization?id=${businessId}`;
-  return '/notifications';
-}
-
 export default function NotificationsScreen() {
   const { user, loading: sessionLoading, pushError } = useAuth();
   const [notifications, setNotifications] = useState<SystemNotification[]>([]);
   const [unread, setUnread] = useState(0);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,12 +79,8 @@ export default function NotificationsScreen() {
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMessage, setPushMessage] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [browserPermission, setBrowserPermission] = useState(
-    Platform.OS === 'web' && typeof Notification !== 'undefined' ? Notification.permission : 'default',
-  );
   const previousUnread = useRef<number | null>(null);
   const requestInFlight = useRef(false);
-  const knownNotificationIds = useRef<Set<number>>(new Set());
 
   const loadNotifications = useCallback(async (silent = false) => {
     if (requestInFlight.current) return;
@@ -109,27 +90,17 @@ export default function NotificationsScreen() {
     setReadError(null);
     try {
       const result = await getSystemNotifications();
-      const newNotifications = result.notifications.filter((item) => !knownNotificationIds.current.has(item.id));
-      if (Platform.OS === 'web' && knownNotificationIds.current.size && typeof Notification !== 'undefined'
-        && Notification.permission === 'granted') {
-        newNotifications.slice(0, 3).forEach((item) => {
-          const data = notificationData(item.data);
-          const systemNotification = new Notification(item.title, {
-            body: item.body,
-            tag: `makazi-go-${item.id}`,
-            data: { target: notificationTarget(item.type, data, user?.roles || []) },
-          });
-          systemNotification.onclick = (event) => {
-            event.preventDefault();
-            const target = String((systemNotification.data as { target?: string } | undefined)?.target || '/notifications');
-            window.focus();
-            window.location.assign(target);
-            systemNotification.close();
-          };
+      setNotifications((current) => {
+        if (!silent) return result.notifications;
+        const byId = new Map<number, SystemNotification>();
+        result.notifications.forEach((item) => byId.set(item.id, item));
+        current.forEach((item) => {
+          if (!byId.has(item.id)) byId.set(item.id, item);
         });
-      }
-      result.notifications.forEach((item) => knownNotificationIds.current.add(item.id));
-      setNotifications(result.notifications);
+        return [...byId.values()];
+      });
+      if (!silent) setPage(1);
+      setHasMore(result.notifications.length === result.limit);
       setUnread(result.unread);
       if (previousUnread.current !== null && result.unread > previousUnread.current) {
         void playHaptic('tap');
@@ -193,6 +164,27 @@ export default function NotificationsScreen() {
     setRefreshing(false);
   };
 
+  const loadOlderNotifications = async () => {
+    if (loadingOlder || !hasMore) return;
+    setLoadingOlder(true);
+    setError(null);
+    try {
+      const result = await getSystemNotifications(page + 1);
+      setNotifications((current) => {
+        const existingIds = new Set(current.map((item) => item.id));
+        return [...current, ...result.notifications.filter((item) => !existingIds.has(item.id))];
+      });
+      setPage(result.page);
+      setHasMore(result.notifications.length === result.limit);
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error
+        ? requestError.message
+        : 'Older notifications could not be loaded.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
   const retryMarkRead = async () => {
     setReadError(null);
     try {
@@ -228,21 +220,6 @@ export default function NotificationsScreen() {
         : 'Push notification settings could not be updated.');
     } finally {
       setPushBusy(false);
-    }
-  };
-
-  const requestBrowserNotifications = async () => {
-    if (typeof Notification === 'undefined') return;
-    try {
-      const permission = await Notification.requestPermission();
-      setBrowserPermission(permission);
-      setPushMessage(permission === 'granted'
-        ? 'Browser system notifications are enabled while Makazi Go is open.'
-        : 'Browser notifications were not enabled. You can change this in your browser settings.');
-    } catch (requestError: unknown) {
-      setPushMessage(requestError instanceof Error
-        ? requestError.message
-        : 'Browser notification permission could not be requested.');
     }
   };
 
@@ -300,16 +277,6 @@ export default function NotificationsScreen() {
               <Text style={styles.secondaryText}>Open secure inbox</Text>
             </AnimatedPressable>
           </Link>
-          {Platform.OS === 'web' && typeof Notification !== 'undefined' ? (
-            <AnimatedPressable
-              accessibilityRole="button"
-              onPress={() => void requestBrowserNotifications()}
-              style={styles.secondaryButton}>
-              <Text style={styles.secondaryText}>
-                {browserPermission === 'granted' ? 'Browser alerts enabled' : 'Enable browser system alerts'}
-              </Text>
-            </AnimatedPressable>
-          ) : null}
           {Platform.OS !== 'web' ? (
             <View style={styles.pushCard}>
               <Text style={styles.notificationTitle}>Push notifications</Text>
@@ -428,6 +395,19 @@ export default function NotificationsScreen() {
               <Text style={styles.notificationTitle}>You are all caught up</Text>
               <Text style={styles.bodyText}>New account, booking, and marketplace updates will appear here.</Text>
             </View>
+          ) : null}
+          {hasMore ? (
+            <AnimatedPressable
+              accessibilityRole="button"
+              disabled={loadingOlder}
+              onPress={() => void loadOlderNotifications()}
+              style={[styles.secondaryButton, loadingOlder && styles.disabledButton]}>
+              {loadingOlder ? (
+                <ActivityIndicator color="#087f5b" />
+              ) : (
+                <Text style={styles.secondaryText}>Load older notifications</Text>
+              )}
+            </AnimatedPressable>
           ) : null}
         </ScrollView>
       )}

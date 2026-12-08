@@ -7,15 +7,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '@/components/AuthProvider';
 import AnimatedPressable from '@/components/AnimatedPressable';
 import {
+  getSystemNotificationUnreadCount,
   getUnreadMessageCount,
   resolveMediaUrl,
 } from '@/constants/marketplaceApi';
 
-type NavigationKey = 'home' | 'messages' | 'search' | 'agents' | 'listings' | 'account';
+type NavigationKey = 'home' | 'messages' | 'notifications' | 'search' | 'agents' | 'listings' | 'account';
 
 const navigationItems = [
   { key: 'home', label: 'Home', icon: { ios: 'house.fill', android: 'home', web: 'home' } },
   { key: 'messages', label: 'Messages', icon: { ios: 'bubble.left.and.bubble.right.fill', android: 'chat', web: 'chat' } },
+  { key: 'notifications', label: 'Notifications', icon: { ios: 'bell.fill', android: 'notifications', web: 'notifications' } },
   { key: 'search', label: 'Search', icon: { ios: 'magnifyingglass', android: 'search', web: 'search' } },
   { key: 'agents', label: 'Agents', icon: { ios: 'person.2.fill', android: 'groups', web: 'groups' } },
   { key: 'listings', label: 'Listings', icon: { ios: 'list.bullet.rectangle', android: 'view_list', web: 'view_list' } },
@@ -24,6 +26,7 @@ const navigationItems = [
 
 const adminNavigationItems = [
   { key: 'dashboard', label: 'Founder dashboard', icon: { ios: 'square.grid.2x2.fill', android: 'dashboard', web: 'dashboard' }, href: '/admin?section=dashboard' as Href },
+  { key: 'notifications', label: 'Notifications', icon: { ios: 'bell.fill', android: 'notifications', web: 'notifications' }, href: '/notifications' as Href },
   { key: 'users', label: 'People and access', icon: { ios: 'person.3.fill', android: 'groups', web: 'groups' }, href: '/admin-users' as Href },
   { key: 'roles', label: 'Role and security', icon: { ios: 'lock.shield.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }, href: '/admin-settings?section=permissions' as Href },
   { key: 'agents', label: 'Agent approval', icon: { ios: 'checkmark.shield.fill', android: 'verified_user', web: 'verified_user' }, href: '/admin-agent-verifications' as Href },
@@ -33,6 +36,7 @@ const adminNavigationItems = [
 ] as const;
 
 function activeAdminNavigationKey(routeName: string | undefined, section: string | undefined): string {
+  if (routeName === 'notifications') return 'notifications';
   if (routeName === 'admin-users' || routeName === 'admin-user-detail') return 'users';
   if (routeName === 'admin-agent-verifications') return 'agents';
   if (routeName === 'admin-posts') return 'identity';
@@ -45,6 +49,7 @@ function activeAdminNavigationKey(routeName: string | undefined, section: string
 
 function activeNavigationKey(pathname: string): NavigationKey {
   if (/^\/(messages|conversation|compose-message)(\/|$)/.test(pathname)) return 'messages';
+  if (pathname === '/notifications' || pathname.startsWith('/notifications/')) return 'notifications';
   if (pathname === '/search' || pathname.startsWith('/search/')) return 'search';
   if (pathname === '/agents' || pathname.startsWith('/agents/') || pathname.startsWith('/agent-profile')) {
     if (pathname.startsWith('/agent-profile-edit')) return 'account';
@@ -89,6 +94,7 @@ export default function PersistentNavigation() {
   const activeKey = activeNavigationKey(pathname);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 96);
 
   useEffect(() => {
@@ -100,6 +106,7 @@ export default function PersistentNavigation() {
     let requestInFlight = false;
     if (!user) {
       setUnreadMessages(0);
+      setUnreadNotifications(0);
       return () => { active = false; };
     }
 
@@ -110,8 +117,13 @@ export default function PersistentNavigation() {
         console.warn('Unread message count could not be refreshed:', error);
         return null;
       });
+      const notificationCount = await getSystemNotificationUnreadCount().catch((error: unknown) => {
+        console.warn('Unread notification count could not be refreshed:', error);
+        return null;
+      });
       if (active) {
         if (messageCount !== null) setUnreadMessages(messageCount);
+        if (notificationCount !== null) setUnreadNotifications(notificationCount);
       }
       requestInFlight = false;
     };
@@ -131,7 +143,8 @@ export default function PersistentNavigation() {
   }, [user?.id]);
 
   const isAdminRoute = pathname.startsWith('/admin')
-    || segments.some((segment) => segment === 'admin' || segment.startsWith('admin-'));
+    || segments.some((segment) => segment === 'admin' || segment.startsWith('admin-'))
+    || (pathname.startsWith('/notifications') && user?.roles.includes('administrator'));
 
   if (isAdminRoute) {
     const activeAdminKey = activeAdminNavigationKey(segments[segments.length - 1], requestedSection);
@@ -142,13 +155,22 @@ export default function PersistentNavigation() {
             const selected = activeAdminKey === item.key;
             return (
               <AnimatedPressable
-                accessibilityLabel={item.label}
+                accessibilityLabel={item.key === 'notifications' && unreadNotifications > 0
+                  ? `${item.label}, ${unreadNotifications} unread`
+                  : item.label}
                 accessibilityRole="tab"
                 accessibilityState={{ selected }}
                 key={item.key}
                 onPress={() => router.replace(item.href)}
                 style={[styles.adminItem, selected && styles.selectedItem]}>
-                <SymbolView name={item.icon} size={24} tintColor={selected ? '#ffffff' : '#34483e'} />
+                <View style={styles.navIconWrap}>
+                  <SymbolView name={item.icon} size={24} tintColor={selected ? '#ffffff' : '#34483e'} />
+                  {item.key === 'notifications' && unreadNotifications > 0 ? (
+                    <View style={styles.unreadBadge}>
+                      <Text style={styles.unreadBadgeText}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
+                    </View>
+                  ) : null}
+                </View>
               </AnimatedPressable>
             );
           })}
@@ -164,6 +186,9 @@ export default function PersistentNavigation() {
         break;
       case 'messages':
         router.replace('/messages');
+        break;
+      case 'notifications':
+        router.replace('/notifications');
         break;
       case 'search':
         router.replace('/search' as Href);
@@ -185,7 +210,9 @@ export default function PersistentNavigation() {
       <View accessibilityRole="tablist" style={styles.bar}>
         {navigationItems.map((item) => {
           const selected = activeKey === item.key;
-          const badgeCount = item.key === 'messages' ? unreadMessages : 0;
+          const badgeCount = item.key === 'messages'
+            ? unreadMessages
+            : item.key === 'notifications' ? unreadNotifications : 0;
           return (
             <AnimatedPressable
               accessibilityLabel={badgeCount > 0 ? `${item.label}, ${badgeCount} unread` : item.label}

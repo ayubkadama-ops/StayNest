@@ -27,7 +27,7 @@ const eventCopy = {
   booking_lapsed: ['Your booking request expired', 'The host did not respond before the request expired. You can send a new request or browse similar homes.'],
   booking_request: ['A guest sent a booking request', 'A guest is waiting for your response. Review the dates and respond from your bookings.'],
   booking_review_request: ['How was your stay?', 'Your stay has ended. Share a review to help other guests and hosts.'],
-  listing_hidden_plan_limit: ['A listing is hidden by your current plan', 'Your plan currently allows fewer active listings. Upgrade your plan or choose which listings to keep visible.'],
+  listing_hidden_plan_limit: ['Your listing plan limit changed', 'Existing published listings remain visible. Your plan limit applies when adding new listings.'],
   listing_pending_review: ['Your listing was submitted', 'Your listing is under review. We will email you when its status changes.'],
   listing_published: ['Your listing is approved', 'Your listing is now published and visible to guests.'],
   listing_rejected: ['Your listing needs changes', 'Review the moderation reason and update your listing before resubmitting.'],
@@ -40,10 +40,10 @@ const eventCopy = {
   security_new_device: ['New sign-in to your Makazi Go account', 'We noticed a successful sign-in from a new network. If this was not you, change your password and contact support.'],
   security_suspicious_login: ['Security alert for your Makazi Go account', 'We noticed a sign-in after several failed attempts. If this was not you, change your password and contact support.'],
   subscription_activated: ['Your Makazi Go plan is active', 'Your plan is active. Your included listings, organization, and agent limits are now available.'],
-  subscription_downgrade_applied: ['Your Makazi Go plan changed', 'Your new plan has lower limits. Existing data remains saved; review which listings and agents should remain active.'],
+  subscription_downgrade_applied: ['Your Makazi Go plan changed', 'Your new plan has lower limits. Existing published listings remain visible; listing limits apply when adding listings.'],
   subscription_expiry_reminder: ['Your Makazi Go plan expires in 3 days', 'Renew or change your plan to keep your current limits.'],
-  subscription_grace_started: ['Your plan is in its grace period', 'Your paid limits remain available during grace. Listings may be hidden after the grace period ends.'],
-  subscription_expired: ['Your Makazi Go plan has expired', 'Your account has moved to the free plan. Upgrade to restore paid limits.']
+  subscription_grace_started: ['Your plan is in its grace period', 'Your paid limits remain available during grace. Existing published listings stay visible after grace; the free-plan limit applies when adding listings.'],
+  subscription_expired: ['Your Makazi Go plan has expired', 'Your account has moved to the free plan. Existing published listings remain visible; upgrade to add listings beyond the free-plan limit or restore other paid features.']
 };
 
 export function isMandatoryEvent(type) {

@@ -203,6 +203,25 @@ function showToast(message,type='success'){
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>{toast.classList.remove('show');setTimeout(()=>{if(!toast.classList.contains('show'))toast.hidden=true},320)},4200);
 }
+function dismissNotificationPrompt(){
+  const prompt=document.querySelector('#notificationPrompt');
+  if(prompt)prompt.hidden=true;
+}
+function showNotificationPrompt(notification,count=1){
+  let prompt=document.querySelector('#notificationPrompt');
+  if(!prompt){
+    prompt=document.createElement('section');
+    prompt.id='notificationPrompt';
+    prompt.className='notification-prompt';
+    prompt.setAttribute('role','status');
+    prompt.setAttribute('aria-live','polite');
+    document.body.append(prompt);
+  }
+  prompt.innerHTML=`<div class="notification-prompt-head"><span class="notification-prompt-mark" aria-hidden="true">⌂</span><span class="notification-prompt-label">Makazi Go update</span><button class="notification-prompt-close" type="button" aria-label="Dismiss notification preview">×</button></div><strong class="notification-prompt-title">${escapeHtml(notification.title||'New update')}</strong>${notification.body?`<p class="notification-prompt-body">${escapeHtml(notification.body)}</p>`:''}<div class="notification-prompt-footer"><span>${count>1?`${count} new updates`:'Important account activity'}</span><button class="notification-prompt-action" type="button">View notifications</button></div>`;
+  prompt.hidden=false;
+  prompt.querySelector('.notification-prompt-close').onclick=dismissNotificationPrompt;
+  prompt.querySelector('.notification-prompt-action').onclick=()=>{dismissNotificationPrompt();void openNotifications()};
+}
 document.querySelector('#toast .toast-close')?.addEventListener('click',()=>{clearTimeout(toastTimer);toast.classList.remove('show');setTimeout(()=>{toast.hidden=true},320)});
 if(new URLSearchParams(location.search).get('feature')==='makazi-go-ai')showToast('Makazi Go AI recommendations are not available yet. Use marketplace search to browse available properties.','info');
 const modal=document.querySelector('#modal'),content=document.querySelector('#modalContent');
@@ -335,7 +354,7 @@ function liveNotificationMarkup(notification){
       :type==='organization_agent_invitation'&&Number(data.organizationInvitationId)?`<div class="booking-actions"><button class="primary" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="accepted">Accept invitation</button><button class="outline-btn" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="declined">Decline</button></div>`
         :((type.startsWith('subscription_')||type.startsWith('plan_')||Number(data.subscriptionId)||(type.startsWith('payment_')&&Number(data.paymentId)))?`<button class="outline-btn notification-action" data-plan-link>View plan</button>`
           :currentUser?.roles?.includes('property_owner')&&Number(data.businessId)?`<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId)}">View organization</button>`:'');
-  return `<article class="notification-item ${notification.readAt?'':'unread'}"><span class="notification-category">${escapeHtml(category)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body||'')}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${action}</article>`;
+  return `<article class="notification-item ${notification.readAt?'':'unread'}" data-notification-id="${Number(notification.id)||0}"><span class="notification-category">${escapeHtml(category)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body||'')}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${action}</article>`;
 }
 function wireLiveNotificationActions(root){
   root.querySelectorAll('[data-booking-id]').forEach(button=>button.onclick=()=>openBookingDetails(Number(button.dataset.bookingId)));
@@ -1178,53 +1197,44 @@ async function openBookingDetails(id){try{const result=await apiJson(`/api/booki
 async function decideBooking(id,status){try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/agent/bookings/${id}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status})});closeModal();showToast(status==='confirmed'?'Booking approved. The guest must pay to confirm the stay.':'Booking declined and tenant notified');await loadAgentBookings()}catch(error){showToast(error.message)}}
 async function openNotifications(){
   try{
-    const result=await apiJson('/api/notifications');
-    const notificationData=notification=>{
-      try{return typeof notification.data==='string'?JSON.parse(notification.data):(notification.data||{})}
-      catch{return {}}
-    };
-    const categoryFor=notification=>{
-      const type=String(notification.type||'');
-      if(type.startsWith('booking_')||type==='booking_request')return 'Booking update';
-      if(type==='listing_review_received'||type==='agent_review_received')return 'Review update';
-      if(type.startsWith('verification_')||type.startsWith('agent_'))return 'Account update';
-      if(type.startsWith('owner_')||type.startsWith('business_')||type.startsWith('organization_')
-        ||type.startsWith('listing_agent_'))return 'Organization & property management';
-      return 'Important update';
-    };
-    const actionFor=notification=>{
-      const data=notificationData(notification);
-      if(String(notification.type||'').startsWith('booking_')||notification.type==='booking_request')return `<button class="outline-btn notification-action" data-booking-id="${Number(data.bookingId)||0}">View booking</button>`;
-      if(['listing_review_received','listing_agent_invitation','listing_agent_revoked'].includes(notification.type)&&Number(data.listingId))return `<button class="outline-btn notification-action" data-listing-id="${Number(data.listingId)}">View property</button>`;
-      if(notification.type==='organization_agent_invitation'&&Number(data.organizationInvitationId))return `<div class="booking-actions"><button class="primary" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="accepted">Accept invitation</button><button class="outline-btn" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="declined">Decline</button></div>`;
-      if(currentUser?.roles?.includes('property_owner')&&Number(data.businessId))return `<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId)}">View organization</button>`;
-      return '';
-    };
-    const browserAlerts=typeof Notification!=='undefined'
-      ?`<button class="outline-btn" id="enableBrowserAlerts">${Notification.permission==='granted'?'Browser system alerts enabled':'Enable browser system alerts'}</button>`:'';
-    openModal(`<p class="eyebrow">Makazi Go updates</p><h2>Notifications</h2><p class="modal-intro">Important account, booking, organization, and property activity appears here. Messages stay in your separate inbox.</p>${browserAlerts}${result.notifications.length?result.notifications.map(notification=>`<article class="notification-item ${notification.readAt?'':'unread'}"><span class="notification-category">${categoryFor(notification)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body)}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${actionFor(notification)}</article>`).join(''):'<p class="empty-copy">You are all caught up. New updates will appear here.</p>'}`);
-    const notificationList=document.createElement('div');
-    notificationList.className='live-notification-list';
-    content.querySelector('.modal-intro')?.after(notificationList);
-    notificationList.append(...content.querySelectorAll('.notification-item'));
-    const emptyNotificationState=content.querySelector('.empty-copy');
-    if(emptyNotificationState)notificationList.append(emptyNotificationState);
-    startLiveDialogRefresh();
+    dismissNotificationPrompt();
+    const pageLimit=40;
+    const result=await apiJson(`/api/notifications?page=1&limit=${pageLimit}`);
+    openModal(`<section class="notification-center"><header class="notification-center-header"><p class="eyebrow">Your Makazi Go updates</p><h2>Notifications</h2><p class="modal-intro">Booking, account, organization, and property activity in one place. Messages stay in your separate inbox.</p><span class="notification-center-count">${Number(result.unread)||0} unread</span></header><div class="notification-center-list">${result.notifications.length?result.notifications.map(liveNotificationMarkup).join(''):'<p class="empty-copy">You are all caught up. New updates will appear here.</p>'}</div><button class="outline-btn notification-load-more" id="loadOlderNotifications" type="button" ${result.notifications.length<pageLimit?'hidden':''}>Load older notifications</button></section>`);
+    const notificationList=content.querySelector('.notification-center-list');
     wireLiveNotificationActions(content);
-    content.querySelector('#enableBrowserAlerts')?.addEventListener('click',async event=>{
-      const button=event.currentTarget;button.disabled=true;
+    const loadOlderButton=content.querySelector('#loadOlderNotifications');
+    let page=1;
+    loadOlderButton?.addEventListener('click',async()=>{
+      if(loadOlderButton.disabled)return;
+      loadOlderButton.disabled=true;
+      loadOlderButton.textContent='Loading…';
       try{
-        const permission=await Notification.requestPermission();
-        button.textContent=permission==='granted'?'Browser system alerts enabled':'Enable browser system alerts';
-        showToast(permission==='granted'?'Browser system notifications enabled while Makazi Go is open.':'Browser notifications were not enabled.');
-      }catch(error){showToast(`Browser notification permission could not be requested: ${error.message}`,'error')}
-      finally{button.disabled=false}
+        const nextPage=page+1;
+        const older=await apiJson(`/api/notifications?page=${nextPage}&limit=${pageLimit}`);
+        const existingIds=new Set([...notificationList.querySelectorAll('.notification-item')].map(item=>Number(item.dataset.notificationId)));
+        const unseen=older.notifications.filter(item=>!existingIds.has(Number(item.id)));
+        notificationList.insertAdjacentHTML('beforeend',unseen.map(liveNotificationMarkup).join(''));
+        page=nextPage;
+        wireLiveNotificationActions(notificationList);
+        loadOlderButton.hidden=older.notifications.length<pageLimit;
+        loadOlderButton.textContent='Load older notifications';
+        if(!unseen.length&&older.notifications.length)showToast('No additional notifications on this page.','info');
+      }catch(error){
+        showToast(`Older notifications could not be loaded: ${error.message}`,'error');
+        loadOlderButton.textContent='Try loading older notifications again';
+      }finally{
+        loadOlderButton.disabled=false;
+      }
     });
     if(result.unread){
       const csrf=(await apiJson('/api/auth/csrf')).token;
       await apiJson('/api/notifications/read',{method:'POST',headers:{'X-CSRF-Token':csrf}});
       const badge=document.querySelector('#notificationBadge');
       if(badge){badge.hidden=true;badge.textContent='0'}
+      notificationList.querySelectorAll('.notification-item.unread').forEach(item=>item.classList.remove('unread'));
+      const unreadIndicator=content.querySelector('.notification-center-count');
+      if(unreadIndicator)unreadIndicator.textContent='0 unread';
     }
   }catch(error){showToast(`Notifications could not be loaded: ${error.message}`,'error')}
 }
@@ -1345,6 +1355,7 @@ async function updateAuthControls(user){
     if(messageButton)messageButton.hidden=true;
     notificationButton.onclick=null;settingsButton.onclick=null;
     notificationBadge.hidden=true;notificationBadge.textContent='0';
+    dismissNotificationPrompt();
     resetProfileControl(agentButton);resetProfileControl(tenantButton);
     return;
   }
@@ -1376,7 +1387,6 @@ async function updateAuthControls(user){
       if(renderVersion!==window.stayNestAuthRenderVersion)return;
       notificationBadge.textContent=notifications.unread>99?'99+':notifications.unread;
       notificationBadge.hidden=!notifications.unread;
-      if(typeof Notification==='undefined')return;
       const notificationState=window.makaziSystemNotificationState||{userId:null,ids:new Set(),initialized:false};
       if(String(notificationState.userId)!==String(user.id)){
         notificationState.userId=user.id;
@@ -1384,28 +1394,11 @@ async function updateAuthControls(user){
         notificationState.initialized=false;
       }
       const items=Array.isArray(notifications.notifications)?notifications.notifications:[];
-      if(notificationState.initialized&&Notification.permission==='granted'){
-        for(const item of items){
-          if(notificationState.ids.has(Number(item.id)))continue;
-          const data=(()=>{try{return typeof item.data==='string'?JSON.parse(item.data):(item.data||{})}catch{return {}}})();
-          const target=Number(data.bookingId)||Number(data.organizationInvitationId)
-            ?'/?notifications=1'
-            :Number(data.businessId)&&user.roles?.includes('property_owner')
-              ?'/?notifications=1'
-              :Number(data.businessId)?`/organization.html?id=${encodeURIComponent(data.businessId)}`
-                :Number(data.listingId)?`/?listing=${encodeURIComponent(data.listingId)}`
-                  :'/?notifications=1';
-          const alert=new Notification(String(item.title||'Makazi Go update'),{
-            body:String(item.body||''),
-            tag:`makazi-go-${item.id}`,
-            data:{target}
-          });
-          alert.onclick=event=>{
-            event.preventDefault();
-            window.focus();
-            window.location.assign(String(alert.data?.target||'/?notifications=1'));
-            alert.close();
-          };
+      if(notificationState.initialized){
+        const newItems=items.filter(item=>!notificationState.ids.has(Number(item.id)));
+        if(newItems.length){
+          const latest=newItems.reduce((recent,item)=>new Date(item.createdAt)>new Date(recent.createdAt)?item:recent);
+          showNotificationPrompt(latest,newItems.length);
         }
       }
       notificationState.ids=new Set(items.map(item=>Number(item.id)).filter(Number.isSafeInteger));
