@@ -1,0 +1,211 @@
+{
+  "formatVersion": 1,
+  "plans": [
+    {
+      "planKey": "tenant-free",
+      "name": "Freemium",
+      "audience": "tenants",
+      "description": "Browse and book homes, save up to 10 properties, and create one search alert.",
+      "priceAmount": 0,
+      "currency": "TZS",
+      "billingInterval": "one_time",
+      "features": {
+        "saved_properties_limit": 10,
+        "search_alerts_limit": 1
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "tenant-plus",
+      "name": "Tenant Plus",
+      "audience": "tenants",
+      "description": "Keep a larger shortlist and create up to 20 saved-search alerts.",
+      "priceAmount": 5000,
+      "currency": "TZS",
+      "billingInterval": "monthly",
+      "features": {
+        "saved_properties_limit": 1000,
+        "search_alerts_limit": 20
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "owner-free-v2",
+      "name": "Owner Free",
+      "audience": "owners",
+      "description": "Add one active listing, five photos, and five monthly booking requests. Existing published listings remain visible when your plan changes.",
+      "priceAmount": 0,
+      "currency": "TZS",
+      "billingInterval": "one_time",
+      "features": {
+        "max_active_listings": 1,
+        "max_photos_per_listing": 5,
+        "booking_requests_per_month": 5,
+        "max_organizations": 0,
+        "max_agents_across_organizations": 0,
+        "featured_days_per_month": 0,
+        "video_upload": false
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "owner-plus-monthly-v2",
+      "name": "Owner Plus",
+      "audience": "owners",
+      "description": "Add up to five active listings, with 15 photos per listing, unlimited booking requests, one organization, and three agents. Existing published listings remain visible when your plan changes.",
+      "priceAmount": 10000,
+      "currency": "TZS",
+      "billingInterval": "monthly",
+      "features": {
+        "max_active_listings": 5,
+        "max_photos_per_listing": 15,
+        "max_organizations": 1,
+        "max_agents_across_organizations": 3,
+        "featured_days_per_month": 0,
+        "video_upload": false
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "owner-plus-yearly-v2",
+      "name": "Owner Plus",
+      "audience": "owners",
+      "description": "Annual Owner Plus plan with a five-active-listing creation limit, priced at ten monthly payments. Existing published listings remain visible when your plan changes.",
+      "priceAmount": 100000,
+      "currency": "TZS",
+      "billingInterval": "yearly",
+      "features": {
+        "max_active_listings": 5,
+        "max_photos_per_listing": 15,
+        "max_organizations": 1,
+        "max_agents_across_organizations": 3,
+        "featured_days_per_month": 0,
+        "video_upload": false
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "owner-pro-monthly-v2",
+      "name": "Owner Pro",
+      "audience": "owners",
+      "description": "Unlimited active listings and booking requests, 30 photos plus video per listing, five organizations, 20 agents, and seven featured days per month.",
+      "priceAmount": 25000,
+      "currency": "TZS",
+      "billingInterval": "monthly",
+      "features": {
+        "max_photos_per_listing": 30,
+        "max_organizations": 5,
+        "max_agents_across_organizations": 20,
+        "featured_days_per_month": 7,
+        "video_upload": true
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "owner-pro-yearly-v2",
+      "name": "Owner Pro",
+      "audience": "owners",
+      "description": "Annual Owner Pro plan, priced at ten monthly payments.",
+      "priceAmount": 250000,
+      "currency": "TZS",
+      "billingInterval": "yearly",
+      "features": {
+        "max_photos_per_listing": 30,
+        "max_organizations": 5,
+        "max_agents_across_organizations": 20,
+        "featured_days_per_month": 7,
+        "video_upload": true
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "agent-free-v2",
+      "name": "Agent Free",
+      "audience": "agents",
+      "description": "Add up to three active listings and view the five most recent leads. Existing published listings remain visible when your plan changes.",
+      "priceAmount": 0,
+      "currency": "TZS",
+      "billingInterval": "one_time",
+      "features": {
+        "max_active_listings": 3,
+        "visible_leads_limit": 5,
+        "max_staff_accounts": 0,
+        "full_lead_inbox": false,
+        "bulk_upload": false,
+        "boosted_placement": false,
+        "reports": false
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "agent-growth-monthly-v2",
+      "name": "Agent Growth",
+      "audience": "agents",
+      "description": "Add up to 25 active listings, with two staff accounts, full lead inbox, and bulk upload. Existing published listings remain visible when your plan changes.",
+      "priceAmount": 30000,
+      "currency": "TZS",
+      "billingInterval": "monthly",
+      "features": {
+        "max_active_listings": 25,
+        "max_staff_accounts": 2,
+        "full_lead_inbox": true,
+        "bulk_upload": true,
+        "boosted_placement": false,
+        "reports": false
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "agent-growth-yearly-v2",
+      "name": "Agent Growth",
+      "audience": "agents",
+      "description": "Annual Agent Growth plan with a 25-active-listing creation limit, priced at ten monthly payments. Existing published listings remain visible when your plan changes.",
+      "priceAmount": 300000,
+      "currency": "TZS",
+      "billingInterval": "yearly",
+      "features": {
+        "max_active_listings": 25,
+        "max_staff_accounts": 2,
+        "full_lead_inbox": true,
+        "bulk_upload": true,
+        "boosted_placement": false,
+        "reports": false
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "agent-premium-monthly-v2",
+      "name": "Agent Premium",
+      "audience": "agents",
+      "description": "Unlimited active listings, ten staff accounts, full lead inbox, bulk upload, boosted placement, and reports.",
+      "priceAmount": 80000,
+      "currency": "TZS",
+      "billingInterval": "monthly",
+      "features": {
+        "max_staff_accounts": 10,
+        "full_lead_inbox": true,
+        "bulk_upload": true,
+        "boosted_placement": true,
+        "reports": true
+      },
+      "isEnabled": true
+    },
+    {
+      "planKey": "agent-premium-yearly-v2",
+      "name": "Agent Premium",
+      "audience": "agents",
+      "description": "Annual Agent Premium plan, priced at ten monthly payments.",
+      "priceAmount": 800000,
+      "currency": "TZS",
+      "billingInterval": "yearly",
+      "features": {
+        "max_staff_accounts": 10,
+        "full_lead_inbox": true,
+        "bulk_upload": true,
+        "boosted_placement": true,
+        "reports": true
+      },
+      "isEnabled": true
+    }
+  ]
+}

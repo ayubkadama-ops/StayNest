@@ -331,6 +331,21 @@ class MarketplaceRoutingTests(SimpleTestCase):
         self.assertContains(response, 'data-listing-map')
         self.assertContains(response, 'name="amenities"')
 
+    @patch('marketplace.views._api_json')
+    def test_owner_workspace_links_to_full_owner_dashboard(self, api_json):
+        api_json.side_effect = lambda request, path: {
+            'api/auth/me': {'user': {'firstName': 'Asha', 'roles': ['tenant', 'property_owner']}},
+            'api/host/listings': {'listings': []},
+            'api/agent/summary': {'assignedListings': 0, 'pendingBookings': 0, 'verificationStatus': 0},
+            'api/agent/bookings': {'bookings': []},
+            'api/agent/invitations': {'invitations': []},
+        }[path]
+        response = self.client.get('/agent/')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Property owner workspace')
+        self.assertContains(response, 'Open full owner workspace')
+        self.assertContains(response, '/?view=owner')
+
     @patch('marketplace.views.urlopen')
     def test_leaflet_vendor_proxy_only_serves_allowlisted_assets(self, urlopen):
         upstream = type('UpstreamResponse', (), {

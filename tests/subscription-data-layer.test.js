@@ -3,12 +3,15 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { SCHEMA_MIGRATIONS } from '../server/schema-migrations.js';
+import { validateSubscriptionFeatures } from '../server/subscriptions.js';
 
 const migrationUrl = new URL('../database/subscription-lifecycle-migration.sql', import.meta.url);
 const entitlementsMigrationUrl = new URL('../database/subscription-entitlements-migration.sql', import.meta.url);
 const organizationMigrationUrl = new URL('../database/organization-membership-migration.sql', import.meta.url);
 const schemaUrl = new URL('../database/schema.sql', import.meta.url);
 const seedUrl = new URL('../database/subscription-plans-seed.sql', import.meta.url);
+const audienceSeedUrl = new URL('../database/subscription-audiences-migration.sql', import.meta.url);
+const planTemplateUrl = new URL('../subscription-plans.json', import.meta.url);
 
 function readSeedPlan(seed, planKey) {
   const row = seed.split(/\r?\n/).find((line) => line.trimStart().startsWith(`('${planKey}',`));
@@ -158,4 +161,41 @@ test('editable plan seed carries the requested owner and agent tiers', async () 
   assert.equal(agentPremium.features.max_staff_accounts, 10);
   assert.equal(agentPremium.features.boosted_placement, true);
   assert.equal(agentPremium.features.reports, true);
+});
+
+test('editable JSON plan catalog matches the live seeds and supported feature limits', async () => {
+  const [templateText, seed, audienceSeed] = await Promise.all([
+    readFile(planTemplateUrl, 'utf8'),
+    readFile(seedUrl, 'utf8'),
+    readFile(audienceSeedUrl, 'utf8'),
+  ]);
+  const template = JSON.parse(templateText);
+  const expectedKeys = [
+    'tenant-free',
+    'tenant-plus',
+    'owner-free-v2',
+    'owner-plus-monthly-v2',
+    'owner-plus-yearly-v2',
+    'owner-pro-monthly-v2',
+    'owner-pro-yearly-v2',
+    'agent-free-v2',
+    'agent-growth-monthly-v2',
+    'agent-growth-yearly-v2',
+    'agent-premium-monthly-v2',
+    'agent-premium-yearly-v2',
+  ];
+
+  assert.equal(template.formatVersion, 1);
+  assert.deepEqual(template.plans.map(plan => plan.planKey), expectedKeys);
+  for (const plan of template.plans) {
+    const source = plan.audience === 'tenants' ? audienceSeed : seed;
+    const seeded = readSeedPlan(source, plan.planKey);
+    assert.equal(plan.audience, seeded.audience);
+    assert.equal(plan.priceAmount, seeded.price);
+    assert.equal(plan.currency, seeded.currency);
+    assert.equal(plan.billingInterval, seeded.billingInterval);
+    assert.deepEqual(plan.features, seeded.features);
+    assert.equal(plan.isEnabled, seeded.enabled);
+    assert.equal(validateSubscriptionFeatures(plan.audience, plan.features), true);
+  }
 });

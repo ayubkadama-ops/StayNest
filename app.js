@@ -1561,6 +1561,8 @@ updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.
       await openTenantPlans().catch(error => showToast(`Plans could not be opened: ${error.message}`));
     } else if (requestedManagePlans === 'professional' && result.user?.roles?.some(role => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) {
       await openAgentPlans(requestedAudience).catch(error => showToast(`Plans could not be opened: ${error.message}`));
+    } else if (requestedView === 'owner' && result.user?.roles?.includes('property_owner') && !result.user.roles.includes('administrator')) {
+      await openOwnerWorkspace();
     } else if (new URLSearchParams(location.search).get('notifications')==='1' && !result.user) {
       sessionStorage.setItem('makazigo.pendingEmailAction',JSON.stringify({type:'notifications'}));
       auth('login','Sign in to view this notification.');

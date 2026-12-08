@@ -6,6 +6,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from django.conf import settings
+from django.conf import settings
 from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect, JsonResponse, StreamingHttpResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.csrf import csrf_exempt
@@ -294,7 +295,8 @@ def agent_workspace(request):
     user = _api_json(request, 'api/auth/me').get('user')
     if not user:
         return redirect(f'/account/?next={quote("/agent/")}')
-    if not set(user.get('roles', [])).intersection({'agent', 'property_owner', 'agency', 'developer'}):
+    roles = set(user.get('roles', []))
+    if not roles.intersection({'agent', 'property_owner', 'agency', 'developer'}):
         return redirect('/account/dashboard/')
     listings = _api_json(request, 'api/host/listings').get('listings', [])
     summary = _api_json(request, 'api/agent/summary')
@@ -302,6 +304,8 @@ def agent_workspace(request):
     invitations = _api_json(request, 'api/agent/invitations').get('invitations', [])
     return render(request, 'marketplace/agent_workspace.html', {
         'user': user,
+        'is_property_owner': 'property_owner' in roles,
+        'full_owner_workspace_url': f'{settings.MARKETPLACE_URL.rstrip("/")}/?view=owner',
         'listings': listings,
         'summary': summary,
         'bookings': bookings,
