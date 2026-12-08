@@ -40,7 +40,7 @@ import {
 } from './seo.js';
 import { createAgentEcosystemRouter } from './agent-ecosystem-router.js';
 import { canAssignRole, hasListingRolePermission, isSupportedRole } from './role-matrix.js';
-import { assignUserRoles } from './user-role-assignment.js';
+import { assignUserRoles, ensureRoleCatalogEntry } from './user-role-assignment.js';
 import { normalizeListingCategoryDetails, validateAdvertisingAuthorization } from './listing-category-details.js';
 import { validateIdentityDocuments } from './identity-verification.js';
 import { securityHeaders } from './security-headers.js';
@@ -7304,23 +7304,19 @@ app.delete('/api/admin/users/:id/role/:role', requireAuth, requireAdminAccess('a
       await connection.rollback();
       return res.status(403).json({ error: 'Only the founder administrator can manage administrator accounts' });
     }
-    const [[roleRow]] = await connection.query('SELECT id FROM roles WHERE name=?', [role]);
-    if (!roleRow) {
-      await connection.rollback();
-      return res.status(400).json({ error: 'Role not found' });
-    }
+    const roleId = await ensureRoleCatalogEntry(connection, role);
     if (role === 'administrator') {
       const [[count]] = await connection.query(
         `SELECT COUNT(*) count FROM user_roles ur JOIN users u ON u.id=ur.user_id
          WHERE ur.role_id=? AND u.status='active'`,
-        [roleRow.id]
+        [roleId]
       );
       if (Number(count.count) <= 1) {
         await connection.rollback();
         return res.status(400).json({ error: 'The last active administrator cannot be removed' });
       }
     }
-    const [result] = await connection.execute('DELETE FROM user_roles WHERE user_id=? AND role_id=?', [userId, roleRow.id]);
+    const [result] = await connection.execute('DELETE FROM user_roles WHERE user_id=? AND role_id=?', [userId, roleId]);
     if (!result.affectedRows) {
       await connection.rollback();
       return res.status(404).json({ error: 'Role assignment not found' });

@@ -190,6 +190,18 @@ def execute(sql, params=()):
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
 
+def ensure_role_id(role):
+    if role not in ROLES:
+        raise ValueError('Invalid role')
+    execute(
+        'INSERT INTO roles (name) VALUES (%s) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)',
+        [role],
+    )
+    role_rows = rows('SELECT id FROM roles WHERE name=%s', [role])
+    if not role_rows:
+        raise ValueError(f'The {role} role could not be created or loaded')
+    return role_rows[0]['id']
+
 def strong_password(value):
     return (
         isinstance(value, str)
@@ -1741,14 +1753,12 @@ def action(request, action):
             elif action == 'user-role':
                 user_id = int(request.POST['id']); role = request.POST.get('role', ''); operation = request.POST.get('operation', 'assign')
                 if user_id < 1 or role not in ROLES or operation not in {'assign', 'remove'}: raise ValueError('Invalid role action')
-                execute('INSERT IGNORE INTO roles (name) VALUES (%s)', [role])
-                if role == 'property_owner':
-                    execute('INSERT IGNORE INTO roles (name) VALUES (%s)', ['tenant'])
-                role_rows = rows('SELECT id FROM roles WHERE name=%s', [role])
-                if not role_rows: raise ValueError('Role not found')
+                assigned_role_names = ('tenant', 'property_owner') if role == 'property_owner' else (role,)
+                role_ids = {role_name: ensure_role_id(role_name) for role_name in assigned_role_names}
+                role_id = role_ids[role]
                 was_administrator = role == 'administrator' and bool(rows(
                     'SELECT user_id FROM user_roles WHERE user_id=%s AND role_id=%s',
-                    [user_id, role_rows[0]['id']],
+                    [user_id, role_id],
                 ))
                 if operation == 'remove':
                     if role == 'administrator' and scalar("SELECT COUNT(*) FROM user_roles ur JOIN roles r ON r.id=ur.role_id JOIN users u ON u.id=ur.user_id WHERE r.name='administrator' AND u.status='active'") <= 1:
@@ -1758,12 +1768,13 @@ def action(request, action):
                     if role in {'tenant', 'property_owner', 'agent'}:
                         execute('DELETE ur FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=%s AND r.name IN (\'tenant\',\'agent\',\'property_owner\')', [user_id])
                     if role == 'property_owner':
-                        execute(
-                            "INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) SELECT %s,id,NULL FROM roles WHERE name IN ('tenant','property_owner')",
-                            [user_id],
-                        )
+                        for owner_role_id in role_ids.values():
+                            execute(
+                                'INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)',
+                                [user_id, owner_role_id],
+                            )
                     else:
-                        execute('INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)', [user_id, role_rows[0]['id']])
+                        execute('INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)', [user_id, role_id])
                     if role == 'administrator' and not was_administrator:
                         execute('INSERT IGNORE INTO admin_access_profiles (user_id,managed_by) VALUES (%s,NULL)', [user_id])
                     if role in {'agent', 'property_owner', 'agency', 'developer'}:
