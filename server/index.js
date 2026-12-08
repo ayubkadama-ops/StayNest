@@ -4967,7 +4967,7 @@ app.post('/api/listings/:id/save', requireAuth, async (req, res, next) => {
       await connection.beginTransaction();
       await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [userId]);
       const [[existing]] = await connection.execute(
-        'SELECT id FROM saved_listings WHERE user_id=? AND listing_id=? LIMIT 1',
+        'SELECT 1 saved FROM saved_listings WHERE user_id=? AND listing_id=? LIMIT 1',
         [userId, listingId]
       );
       if (existing) {

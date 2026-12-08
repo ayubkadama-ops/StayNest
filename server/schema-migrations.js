@@ -45,6 +45,7 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'owner-workspace-migration.sql',
   'selcom-payments-migration.sql',
   'subscription-audiences-migration.sql',
+  'professional-free-plans-repair-migration.sql',
   'owner-organizations-migration.sql',
   'owner-organizations-repair-migration.sql',
   'organization-membership-migration.sql',

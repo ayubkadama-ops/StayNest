@@ -15,6 +15,8 @@ Owner and agent plans are editable records in `monetization_plans`. A user's cur
 
 The additive migrations are registered in the API startup migration runner. The editable Part 1 catalog seed is [`database/subscription-plans-seed.sql`](./database/subscription-plans-seed.sql); apply it once with the approved database client after the migrations, then verify the enabled plans and prices in Admin → Monetization plans. It disables legacy purchasable plan keys without deleting subscription history.
 
+Startup also restores missing Owner Free and Agent Free fallback records without changing plans already present in the catalog.
+
 Startup also runs additive repair migrations for existing databases whose migration history and schema have drifted. These restore missing owner-organization fields, supported role catalog entries, and the listing-like table without dropping existing data.
 
 ## Manually changing a subscription

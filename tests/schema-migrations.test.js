@@ -55,6 +55,7 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-lifecycle-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-entitlements-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-visibility-plan-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('professional-free-plans-repair-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('owner-organizations-repair-migration.sql'));
   assert.ok(
     SCHEMA_MIGRATIONS.indexOf('owner-organizations-migration.sql')
@@ -414,6 +415,38 @@ test('subscription migration adds audience snapshots and seeds editable tenant a
   assert.ok(pool.statements.some((statement) => statement.includes("('tenant-free','Freemium','tenants'")));
   assert.ok(pool.statements.some((statement) => statement.includes("('owner-free','Freemium Owner','owners'")));
   assert.ok(pool.statements.some((statement) => statement.startsWith('INSERT INTO schema_migrations')));
+});
+
+test('professional Free plans are restored without overwriting existing plan configuration', async () => {
+  const migration = await readFile(
+    new URL('../database/professional-free-plans-repair-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const statements = [];
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+    async query(sql) {
+      if (sql.startsWith('SELECT checksum FROM schema_migrations')) return [[], []];
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+
+  await applySchemaMigrations(
+    pool,
+    'database',
+    ['professional-free-plans-repair-migration.sql'],
+    async () => migration,
+  );
+
+  const seed = statements.find(statement => statement.includes('INSERT IGNORE INTO monetization_plans'));
+  assert.ok(seed);
+  assert.match(seed, /'owner-free-v2','Owner Free','owners'/);
+  assert.match(seed, /'agent-free-v2','Agent Free','agents'/);
+  assert.doesNotMatch(seed, /ON DUPLICATE KEY UPDATE/);
 });
 
 test('reputation migration separates property review status and agent review table changes', async () => {

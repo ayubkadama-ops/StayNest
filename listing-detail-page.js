@@ -7,9 +7,8 @@ import { publicListingsApiUrl, publicListingsRequestOptions } from './public-lis
 import { redirectToDailySubscriptionPlans } from './daily-subscription-prompt.js';
 
 installImageFallbacks();
-const dailyPlansRedirecting = page ? redirectToDailySubscriptionPlans() : false;
-
 const page = document.querySelector('#listingDetailPage');
+const dailyPlansRedirecting = page ? redirectToDailySubscriptionPlans() : false;
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
 const mediaUrl = value => { const source = /^(https?:\/\/|\/)/i.test(String(value || '')) ? String(value) : '/assets/ezgif-frame-018.jpg'; return window.cloudinaryAssetUrl?.(source) || source; };
 const avatarUrl = value => String(value || '').trim() ? mediaUrl(value) : '/assets/default-avatar.svg';
