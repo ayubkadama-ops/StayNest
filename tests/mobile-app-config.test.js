@@ -53,6 +53,12 @@ test('development app config accepts a public HTTPS API origin', () => {
   assert.equal(config.extra.apiOrigin, 'https://preview.example.test');
 });
 
+test('preview Android config uses the matching Firebase services file', () => {
+  const config = loadConfig({ APP_VARIANT: 'preview' });
+  assert.equal(config.android.package, 'com.makazigo.mobile.preview');
+  assert.equal(config.android.googleServicesFile, './google-services.json');
+});
+
 test('production app config requires HTTPS and owner-supplied native identifiers', () => {
   const config = loadConfig({
     APP_VARIANT: 'production',

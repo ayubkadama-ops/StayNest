@@ -80,6 +80,16 @@ module.exports = ({ config }) => {
     variant,
     `com.makazigo.mobile.${variant}`,
   );
+  const googleServicesFile = variant === 'preview' ? './google-services.json' : null;
+  if (googleServicesFile) {
+    const firebaseConfig = require(googleServicesFile);
+    const firebasePackages = (firebaseConfig.client || [])
+      .map(client => client.client_info?.android_client_info?.package_name)
+      .filter(Boolean);
+    if (!firebasePackages.includes(androidPackage)) {
+      throw new Error(`Firebase configuration does not include the Android package ${androidPackage}.`);
+    }
+  }
   const easProjectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID?.trim();
   if (easProjectId && !easProjectIdPattern.test(easProjectId)) {
     throw new Error('EXPO_PUBLIC_EAS_PROJECT_ID must be the UUID of the linked EAS project.');
@@ -96,6 +106,7 @@ module.exports = ({ config }) => {
     android: {
       ...config.android,
       package: androidPackage,
+      ...(googleServicesFile ? { googleServicesFile } : {}),
     },
     extra: {
       ...config.extra,

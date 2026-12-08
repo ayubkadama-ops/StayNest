@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "443849385204",
+    "project_id": "makazigo-19b40",
+    "storage_bucket": "makazigo-19b40.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:443849385204:android:988cb5c387325ba6866aa1",
+        "android_client_info": {
+          "package_name": "com.makazigo.mobile.preview"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAad82MwEqiYjaSRHB6r74Bpsc9br_lfDY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
