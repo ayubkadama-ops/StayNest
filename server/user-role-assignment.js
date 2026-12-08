@@ -20,11 +20,11 @@ export async function assignUserRoles(database, userId, roles, assignedBy = null
 
   const uniqueRoles = [...new Set(roles)];
   for (const role of uniqueRoles) {
-    const roleId = await ensureRoleCatalogEntry(database, role);
+    await ensureRoleCatalogEntry(database, role);
 
     await database.execute(
-      'INSERT IGNORE INTO user_roles (user_id, role_id, assigned_by) VALUES (?, ?, ?)',
-      [Number(userId), roleId, assignedBy]
+      'INSERT IGNORE INTO user_roles (user_id, role_id, assigned_by) SELECT ?, id, ? FROM roles WHERE name=?',
+      [Number(userId), assignedBy, role]
     );
   }
 

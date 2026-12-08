@@ -1768,13 +1768,16 @@ def action(request, action):
                     if role in {'tenant', 'property_owner', 'agent'}:
                         execute('DELETE ur FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=%s AND r.name IN (\'tenant\',\'agent\',\'property_owner\')', [user_id])
                     if role == 'property_owner':
-                        for owner_role_id in role_ids.values():
+                        for owner_role_name in assigned_role_names:
                             execute(
-                                'INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)',
-                                [user_id, owner_role_id],
+                                'INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) SELECT %s,id,NULL FROM roles WHERE name=%s',
+                                [user_id, owner_role_name],
                             )
                     else:
-                        execute('INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)', [user_id, role_id])
+                        execute(
+                            'INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) SELECT %s,id,NULL FROM roles WHERE name=%s',
+                            [user_id, role],
+                        )
                     if role == 'administrator' and not was_administrator:
                         execute('INSERT IGNORE INTO admin_access_profiles (user_id,managed_by) VALUES (%s,NULL)', [user_id])
                     if role in {'agent', 'property_owner', 'agency', 'developer'}:

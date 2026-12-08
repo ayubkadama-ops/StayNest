@@ -1739,7 +1739,10 @@ class AdminConsoleAccessTests(SimpleTestCase):
             'INSERT INTO roles (name) VALUES (%s) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)',
             ['agent'],
         )
-        execute.assert_any_call('INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)', [8, 3])
+        execute.assert_any_call(
+            'INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) SELECT %s,id,NULL FROM roles WHERE name=%s',
+            [8, 'agent'],
+        )
         execute.assert_any_call('INSERT IGNORE INTO agent_profiles (user_id) VALUES (%s)', [8])
         audit.assert_called_once()
 
@@ -1764,8 +1767,14 @@ class AdminConsoleAccessTests(SimpleTestCase):
             'INSERT INTO roles (name) VALUES (%s) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)',
             ['tenant'],
         )
-        execute.assert_any_call('INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)', [8, 1])
-        execute.assert_any_call('INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)', [8, 2])
+        execute.assert_any_call(
+            'INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) SELECT %s,id,NULL FROM roles WHERE name=%s',
+            [8, 'tenant'],
+        )
+        execute.assert_any_call(
+            'INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) SELECT %s,id,NULL FROM roles WHERE name=%s',
+            [8, 'property_owner'],
+        )
         audit.assert_called_once()
 
     @patch('console.views.load_founder_profile', return_value=None)
@@ -1924,8 +1933,8 @@ class AdminConsoleAccessTests(SimpleTestCase):
 
         self.assertRedirects(response, '/admin/?section=access', fetch_redirect_response=False)
         execute.assert_any_call(
-            'INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) VALUES (%s,%s,NULL)',
-            [8, 3],
+            'INSERT IGNORE INTO user_roles (user_id,role_id,assigned_by) SELECT %s,id,NULL FROM roles WHERE name=%s',
+            [8, 'administrator'],
         )
         execute.assert_any_call(
             'INSERT IGNORE INTO admin_access_profiles (user_id,managed_by) VALUES (%s,NULL)',

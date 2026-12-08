@@ -20,7 +20,8 @@ function createRoleDatabase(initialRoles = ['tenant']) {
         return [roleId ? [{ id: roleId }] : [], []];
       }
       if (sql.startsWith('INSERT IGNORE INTO user_roles')) {
-        assignments.add(`${parameters[0]}:${parameters[1]}`);
+        const roleId = roles.get(parameters[2]);
+        if (roleId) assignments.add(`${parameters[0]}:${roleId}`);
         return [{ affectedRows: 1 }, []];
       }
       throw new Error(`Unexpected SQL in role assignment test: ${sql}`);
