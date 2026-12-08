@@ -3,7 +3,10 @@ import { isSupportedRole } from './role-matrix.js';
 export async function ensureRoleCatalogEntry(database, role) {
   if (!isSupportedRole(role)) throw new TypeError('The requested user role is not supported.');
 
-  await database.execute('INSERT IGNORE INTO roles (name) VALUES (?)', [role]);
+  await database.execute(
+    'INSERT INTO roles (name) VALUES (?) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)',
+    [role]
+  );
   const [roleRows] = await database.execute('SELECT id FROM roles WHERE name=?', [role]);
   const roleId = roleRows[0]?.id;
   if (!roleId) throw new Error(`The ${role} role could not be created or loaded.`);

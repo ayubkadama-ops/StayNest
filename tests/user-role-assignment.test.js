@@ -11,7 +11,7 @@ function createRoleDatabase(initialRoles = ['tenant']) {
     roles,
     assignments,
     async execute(sql, parameters) {
-      if (sql.startsWith('INSERT IGNORE INTO roles')) {
+      if (sql.startsWith('INSERT INTO roles')) {
         if (!roles.has(parameters[0])) roles.set(parameters[0], nextRoleId++);
         return [{ affectedRows: 1 }, []];
       }

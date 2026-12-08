@@ -33,6 +33,7 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'property-verification-migration.sql',
   'agent-ecosystem-migration.sql',
   'role-catalog-repair-migration.sql',
+  'role-id-capacity-migration.sql',
   'agent-profile-columns-repair-migration.sql',
   'professional-approval-google-handoff-migration.sql',
   'listing-category-details-migration.sql',
@@ -103,6 +104,10 @@ async function applyLegacyStatement(pool, statement) {
   try {
     await pool.query(statement);
   } catch (error) {
+    if (error.code === 'ER_CANT_DROP_FIELD_OR_KEY') {
+      const [, tableName, constraintName] = statement.match(/^ALTER TABLE (\w+) DROP FOREIGN KEY `?(\w+)`?/i) || [];
+      if (tableName && constraintName && !(await constraintExists(pool, tableName, constraintName))) return;
+    }
     if (/ER_DUP_KEYNAME|duplicate key name/i.test(error.code || error.message || '')
       && /ALTER TABLE business_agent_invitations\s+ADD INDEX idx_business_agent_membership/i.test(statement)
       && await indexExists(pool, 'business_agent_invitations', 'idx_business_agent_membership')) {

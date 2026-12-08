@@ -40,6 +40,11 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('agent-ecosystem-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-likes-repair-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('role-catalog-repair-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('role-id-capacity-migration.sql'));
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('role-catalog-repair-migration.sql')
+      < SCHEMA_MIGRATIONS.indexOf('role-id-capacity-migration.sql')
+  );
   assert.ok(SCHEMA_MIGRATIONS.includes('professional-approval-google-handoff-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('agent-profile-columns-repair-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-category-details-migration.sql'));
@@ -73,6 +78,17 @@ test('property marketplace migrations are part of the startup sequence', () => {
     SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
       > SCHEMA_MIGRATIONS.indexOf('sub-agent-migration.sql')
   );
+});
+
+test('role migration widens the TiDB auto-increment key and its foreign-key column', async () => {
+  const migration = await readFile(
+    new URL('../database/role-id-capacity-migration.sql', import.meta.url),
+    'utf8',
+  );
+
+  assert.match(migration, /ALTER TABLE roles MODIFY COLUMN id INT UNSIGNED NOT NULL AUTO_INCREMENT/i);
+  assert.match(migration, /ALTER TABLE user_roles MODIFY COLUMN role_id INT UNSIGNED NOT NULL/i);
+  assert.match(migration, /INSERT IGNORE INTO roles[\s\S]*'property_owner'/i);
 });
 
 test('owner organization repair restores missing business fields after a recorded migration', async () => {
