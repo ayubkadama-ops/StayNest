@@ -33,10 +33,14 @@ test('approval failures include actionable support details only until approved',
   assert.equal(professionalApprovalFailure('rejected', contact).professionalApprovalStatus, 'rejected');
 });
 
-test('Google mobile redirects only allow app schemes and local Expo Go addresses', () => {
+test('Google mobile redirects allow app schemes and trusted Expo Go addresses only', () => {
   assert.equal(isValidGoogleMobileRedirectUri('makazigo://auth/google'), true);
   assert.equal(isValidGoogleMobileRedirectUri('makazigo-preview://auth/google'), true);
   assert.equal(isValidGoogleMobileRedirectUri('exp://192.168.1.20:8081/--/auth/google'), true);
+  assert.equal(isValidGoogleMobileRedirectUri('exp://0.0.0.0:8082/--/auth/google'), true);
+  assert.equal(isValidGoogleMobileRedirectUri('exp://[::1]:8081/--/auth/google'), true);
+  assert.equal(isValidGoogleMobileRedirectUri('exp://u.expo.dev/project-id/--/auth/google'), true);
+  assert.equal(isValidGoogleMobileRedirectUri('exp://exp.host/@makazigo/app/--/auth/google'), true);
   assert.equal(isValidGoogleMobileRedirectUri('https://attacker.example/callback'), false);
   assert.equal(isValidGoogleMobileRedirectUri('exp://attacker.example/--/auth/google'), false);
   assert.equal(isValidGoogleMobileRedirectUri('makazigo://attacker/google'), false);

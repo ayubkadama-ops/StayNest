@@ -80,7 +80,7 @@ const allowedTransactionOptions: Record<ListingCategory, readonly (readonly [Lis
   apartment: [['rent', 'Long stay'], ['stay', 'Short stay']],
   room: [['rent', 'Long stay'], ['stay', 'Short stay'], ['both', 'Short and long stay']],
   hotel: [['rent', 'Long stay'], ['stay', 'Short stay'], ['both', 'Short and long stay']],
-  venue: [['stay', 'Short stay']],
+  venue: [['stay', 'Date and time booking']],
 };
 
 function formForCategory(category: ListingCategory | null): ListingForm {
@@ -578,13 +578,22 @@ export default function AgentListingScreen() {
           )}
           <Text style={styles.label}>Offer</Text>
           <ChoiceRow values={allowedTransactions} selected={form.transactionType} onSelect={transactionChange} />
+          <Text style={styles.bodyText}>
+            {form.propertyType === 'land' ? 'Land is listed for sale only.'
+              : form.propertyType === 'commercial' ? 'Commercial properties are listed for sale only.'
+                : form.propertyType === 'house' ? 'Homes can be listed for sale or offered for short stays.'
+                  : form.propertyType === 'apartment' ? 'Apartments can be rented long term or offered for short stays.'
+                    : form.propertyType === 'hotel' ? 'Hotels can offer short stays, long stays, or both.'
+                      : form.propertyType === 'venue' ? 'Venues are booked for a selected date and time.'
+                        : 'Choose an offer that matches how this property is used.'}
+          </Text>
           {['stay', 'both'].includes(form.transactionType) ? (
             <>
               <Text style={styles.label}>Booking mode</Text>
               <ChoiceRow values={ [['request', 'Request approval'], ['instant', 'Instant booking']] } selected={form.bookingMode} onSelect={(value) => setField('bookingMode', value)} />
             </>
           ) : null}
-          {!['land', 'commercial'].includes(form.propertyType) ? (
+          {!['land', 'commercial', 'venue'].includes(form.propertyType) ? (
             <>
               <Text style={styles.label}>Space offered</Text>
               <ChoiceRow

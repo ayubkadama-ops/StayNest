@@ -330,6 +330,15 @@ export default function NotificationsScreen() {
               || (safeId(data?.paymentId) && notification.type.startsWith('payment_')));
             const pendingOrganizationInvitation = organizationInvitationId
               && notification.type === 'organization_agent_invitation';
+            const reviewAgentAccess = notification.type === 'listing_agent_access_request'
+              && user.roles.includes('property_owner');
+            const openMessages = notification.type === 'new_message';
+            const verificationUpdate = notification.type === 'professional_registration_pending'
+              || notification.type === 'verification_status_changed'
+              || notification.type === 'identity_verification_pending';
+            const accountSecurityUpdate = notification.type.startsWith('security_')
+              || notification.type === 'password_changed'
+              || notification.type === 'account_email_verification';
             const bookingHref = notification.type === 'booking_request'
               && user.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role))
               ? { pathname: '/agent', params: { bookingId: String(bookingId) } } as Href
@@ -393,6 +402,34 @@ export default function NotificationsScreen() {
                   <Link href={`/owner-organization?businessId=${businessId}` as Href} asChild>
                     <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
                       <Text style={styles.actionText}>View organization</Text>
+                    </AnimatedPressable>
+                  </Link>
+                ) : null}
+                {reviewAgentAccess ? (
+                  <Link href="/owner-workspace" asChild>
+                    <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
+                      <Text style={styles.actionText}>Review agent access request</Text>
+                    </AnimatedPressable>
+                  </Link>
+                ) : null}
+                {verificationUpdate ? (
+                  <Link href={(user.roles.includes('property_owner') ? '/owner-workspace' : '/agent') as Href} asChild>
+                    <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
+                      <Text style={styles.actionText}>View verification status</Text>
+                    </AnimatedPressable>
+                  </Link>
+                ) : null}
+                {accountSecurityUpdate ? (
+                  <Link href="/account-settings" asChild>
+                    <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
+                      <Text style={styles.actionText}>Review account settings</Text>
+                    </AnimatedPressable>
+                  </Link>
+                ) : null}
+                {openMessages ? (
+                  <Link href="/messages" asChild>
+                    <AnimatedPressable accessibilityRole="button" style={styles.actionButton}>
+                      <Text style={styles.actionText}>Open conversation</Text>
                     </AnimatedPressable>
                   </Link>
                 ) : null}

@@ -352,8 +352,13 @@ function liveNotificationMarkup(notification){
     ?`<button class="outline-btn notification-action" data-booking-id="${bookingId}">View booking</button>`
     :['listing_review_received','listing_agent_invitation','listing_agent_revoked'].includes(type)&&listingId?`<button class="outline-btn notification-action" data-listing-id="${listingId}">View property</button>`
       :type==='organization_agent_invitation'&&Number(data.organizationInvitationId)?`<div class="booking-actions"><button class="primary" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="accepted">Accept invitation</button><button class="outline-btn" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="declined">Decline</button></div>`
-        :((type.startsWith('subscription_')||type.startsWith('plan_')||Number(data.subscriptionId)||(type.startsWith('payment_')&&Number(data.paymentId)))?`<button class="outline-btn notification-action" data-plan-link>View plan</button>`
-          :currentUser?.roles?.includes('property_owner')&&Number(data.businessId)?`<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId)}">View organization</button>`:'');
+        :type==='listing_agent_access_request'&&currentUser?.roles?.includes('property_owner')?`<button class="outline-btn notification-action" data-owner-workspace>Review agent access request</button>`
+          :type==='new_message'?`<button class="outline-btn notification-action" data-open-inbox>Open conversation</button>`
+            :['professional_registration_pending','verification_status_changed','identity_verification_pending'].includes(type)?`<button class="outline-btn notification-action" data-open-workspace>Review verification status</button>`
+              :((type.startsWith('subscription_')||type.startsWith('plan_')||Number(data.subscriptionId)||(type.startsWith('payment_')&&Number(data.paymentId)))?`<button class="outline-btn notification-action" data-plan-link>View plan</button>`
+                :currentUser?.roles?.includes('property_owner')&&Number(data.businessId)?`<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId)}">View organization</button>`
+                  :currentUser?.roles?.includes('property_owner')&&(type.startsWith('owner_')||type.startsWith('business_verification_'))?`<button class="outline-btn notification-action" data-owner-workspace>Open owner workspace</button>`
+                    :['password_changed','account_email_verification'].includes(type)||type.startsWith('security_')?`<button class="outline-btn notification-action" data-open-settings>Review account settings</button>`:'');
   return `<article class="notification-item ${notification.readAt?'':'unread'}" data-notification-id="${Number(notification.id)||0}"><span class="notification-category">${escapeHtml(category)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body||'')}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${action}</article>`;
 }
 function wireLiveNotificationActions(root){
@@ -362,6 +367,10 @@ function wireLiveNotificationActions(root){
   root.querySelectorAll('[data-plan-link]').forEach(button=>button.onclick=()=>currentUser?.roles?.includes('tenant')?void openTenantPlans().catch(error=>showToast(`Plans could not be opened: ${error.message}`)):void openAgentPlans().catch(error=>showToast(`Plans could not be opened: ${error.message}`)));
   root.querySelectorAll('[data-owner-business]').forEach(button=>button.onclick=()=>void openOwnerOrganizationManager(Number(button.dataset.ownerBusiness)));
   root.querySelectorAll('[data-organization-invitation]').forEach(button=>button.onclick=()=>void respondToOrganizationInvitation(Number(button.dataset.organizationInvitation),button.dataset.decision));
+  root.querySelectorAll('[data-owner-workspace]').forEach(button=>button.onclick=()=>void openOwnerWorkspace());
+  root.querySelectorAll('[data-open-inbox]').forEach(button=>button.onclick=()=>void openMessages());
+  root.querySelectorAll('[data-open-workspace]').forEach(button=>button.onclick=()=>currentUser?.roles?.includes('property_owner')?void openOwnerWorkspace():void openAgentSettings().catch(error=>showToast(`Workspace could not be opened: ${error.message}`)));
+  root.querySelectorAll('[data-open-settings]').forEach(button=>button.onclick=()=>void openSettings().catch(error=>showToast(`Account settings could not be opened: ${error.message}`)));
 }
 async function refreshLiveDialog(){
   if(!modal.classList.contains('open'))return;
@@ -509,7 +518,9 @@ function openBookingRequest(listing){
   const canStay=['stay','both'].includes(listing.transactionType);
   const initialKind=canStay?'stay':'viewing';
   const nightlyRate=Number(listing.nightlyPrice||0);
-  openModal(`<p class="eyebrow">Booking request</p><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml([listing.neighborhood,listing.city].filter(Boolean).join(', '))} · ${escapeHtml(moneyLabel(listing))}</p><p class="search-note">The exact address remains private until the host confirms your request. Sending a request does not guarantee availability.</p><form id="bookingRequestForm"><label>Request type<select name="bookingKind" ${canStay?'':'disabled'}>${canStay?'<option value="stay">Request a stay</option><option value="viewing">Request a viewing</option>':'<option value="viewing">Request a viewing</option>'}</select></label><div id="stayRequestFields"><label>Check-in<input name="checkIn" type="date" ${canStay?'required':''}></label><label>Check-out<input name="checkOut" type="date" ${canStay?'required':''}></label><label>Guests<input name="guests" type="number" min="1" max="${Math.max(1,Number(listing.maxGuests||20))}" value="1" required></label></div><div id="viewingRequestFields" hidden><label>Preferred viewing time<input name="appointmentAt" type="datetime-local"></label><p class="search-note">The host will confirm a suitable time. Viewings do not reserve overnight dates.</p></div><p id="bookingEstimate" class="search-note"></p><p class="form-error" role="alert"></p><button class="primary" type="submit">Send ${initialKind==='stay'?'stay':'viewing'} request <span>→</span></button></form>`);
+  const today=new Date();
+  const todayValue=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+  openModal(`<p class="eyebrow">Booking request</p><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml([listing.neighborhood,listing.city].filter(Boolean).join(', '))} · ${escapeHtml(moneyLabel(listing))}</p><p class="search-note">The exact address remains private until the host confirms your request. Sending a request does not guarantee availability.</p><form id="bookingRequestForm"><label>Request type<select name="bookingKind" ${canStay?'':'disabled'}>${canStay?'<option value="stay">Request a stay</option><option value="viewing">Request a viewing</option>':'<option value="viewing">Request a viewing</option>'}</select></label><div id="stayRequestFields"><label>Check-in<input name="checkIn" type="date" min="${todayValue}" ${canStay?'required':''}></label><label>Check-out<input name="checkOut" type="date" min="${todayValue}" ${canStay?'required':''}></label><label>Guests<input name="guests" type="number" min="1" max="${Math.max(1,Number(listing.maxGuests||20))}" value="1" required></label></div><div id="viewingRequestFields" hidden><label>Preferred viewing time<input name="appointmentAt" type="datetime-local"></label><p class="search-note">The host will confirm a suitable time. Viewings do not reserve overnight dates.</p></div><p id="bookingEstimate" class="search-note"></p><p class="form-error" role="alert"></p><button class="primary" type="submit">Send ${initialKind==='stay'?'stay':'viewing'} request <span>→</span></button></form>`);
   const form=content.querySelector('#bookingRequestForm');
   const kind=form.elements.bookingKind;
   const stayFields=form.querySelector('#stayRequestFields');
@@ -521,7 +532,13 @@ function openBookingRequest(listing){
     viewingFields.hidden=!viewing;
     form.elements.checkIn.required=!viewing;
     form.elements.checkOut.required=!viewing;
+    form.elements.guests.required=!viewing;
     form.elements.appointmentAt.required=viewing;
+    form.elements.checkIn.min=todayValue;
+    const checkoutBase=form.elements.checkIn.value>todayValue?form.elements.checkIn.value:todayValue;
+    const checkoutDate=new Date(`${checkoutBase}T00:00:00`);
+    checkoutDate.setDate(checkoutDate.getDate()+1);
+    form.elements.checkOut.min=`${checkoutDate.getFullYear()}-${String(checkoutDate.getMonth()+1).padStart(2,'0')}-${String(checkoutDate.getDate()).padStart(2,'0')}`;
     submit.innerHTML=`Send ${viewing?'viewing':'stay'} request <span>→</span>`;
     const start=new Date(`${form.elements.checkIn.value}T00:00:00`);
     const end=new Date(`${form.elements.checkOut.value}T00:00:00`);
@@ -594,6 +611,84 @@ function openVenueBookingRequest(listing){
     }catch(error){errorBox.textContent=error.message;submit.disabled=false}
   });
 }
+function openRentalBookingRequest(listing){
+  if(!currentUser&&!requireAccount('request a rental'))return;
+  if(!currentUser?.roles?.some(role=>['tenant','agent','property_owner','agency','developer'].includes(role))){
+    showToast('Sign in with a tenant or professional account to request a rental.');
+    return;
+  }
+  const rentalOptions=[['monthly',Number(listing.monthlyPrice)],['yearly',Number(listing.yearlyPrice)]]
+    .filter(([,price])=>price>0);
+  if(!rentalOptions.length)throw new Error('This listing has no valid monthly or yearly rental price.');
+  const today=new Date();
+  const todayValue=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+  const options=rentalOptions.map(([period,price])=>`<option value="${period}">${period==='monthly'?'Monthly':'Yearly'} · ${escapeHtml(listing.currency||'TZS')} ${price.toLocaleString()}</option>`).join('');
+  openModal(`<p class="eyebrow">Long-term rental</p><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml([listing.neighborhood,listing.city].filter(Boolean).join(', '))}</p><p class="search-note">Choose a start date and rent period. This is a quote only; no payment is charged when you request the rental.</p><form id="rentalBookingForm"><label>Rental start date<input name="startDate" type="date" min="${todayValue}" required></label><label>Rate period<select name="rentalPeriod">${options}</select></label><label>Number of periods<input name="rentalPeriods" type="number" min="1" max="120" value="1" required></label><p class="search-note" id="rentalEstimate"></p><p class="form-error" role="alert"></p><button class="primary" type="submit">Request this rental <span>→</span></button><button class="outline-btn" type="button" id="rentalViewingAction">Request a viewing instead</button></form>`);
+  const form=content.querySelector('#rentalBookingForm');
+  const submit=form.querySelector('button[type="submit"]');
+  const updateQuote=()=>{
+    const period=form.elements.rentalPeriod.value;
+    const periods=Number(form.elements.rentalPeriods.value);
+    const rate=period==='monthly'?Number(listing.monthlyPrice):Number(listing.yearlyPrice);
+    form.elements.rentalPeriods.max=period==='monthly'?'120':'20';
+    const estimate=document.querySelector('#rentalEstimate');
+    estimate.textContent=Number.isSafeInteger(periods)&&periods>0&&periods<=(period==='monthly'?120:20)
+      ?`Estimated quote: ${listing.currency||'TZS'} ${(periods*rate).toLocaleString()} for ${periods} ${period==='monthly'?'month':'year'}${periods===1?'':'s'}.`
+      :'Enter a valid rental period count to see an estimate.';
+  };
+  form.elements.rentalPeriod.addEventListener('change',updateQuote);
+  form.elements.rentalPeriods.addEventListener('input',updateQuote);
+  updateQuote();
+  content.querySelector('#rentalViewingAction').addEventListener('click',()=>{
+    closeModal();
+    existingOpenBookingRequest(listing);
+  });
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const errorBox=form.querySelector('.form-error');
+    submit.disabled=true;
+    errorBox.textContent='';
+    try{
+      const startDate=form.elements.startDate.value;
+      const rentalPeriod=form.elements.rentalPeriod.value;
+      const rentalPeriods=Number(form.elements.rentalPeriods.value);
+      const maximum=rentalPeriod==='monthly'?120:20;
+      if(!startDate||startDate<todayValue)throw new Error('Choose today or a future rental start date.');
+      if(!Number.isSafeInteger(rentalPeriods)||rentalPeriods<1||rentalPeriods>maximum)throw new Error(`Choose between 1 and ${maximum} ${rentalPeriod} rental periods.`);
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      const requestId=crypto.randomUUID?.();
+      const result=await apiJson('/api/bookings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...(requestId?{'Idempotency-Key':requestId}:{})},body:JSON.stringify({
+        listingId:listing.id,
+        bookingKind:'rental',
+        startDate,
+        rentalPeriod,
+        rentalPeriods,
+      })});
+      closeModal();
+      showToast(`Rental request ${result.bookingCode} sent to the host.`);
+    }catch(error){
+      errorBox.textContent=error.message;
+      submit.disabled=false;
+    }
+  });
+}
+const existingOpenBookingRequest=openBookingRequest;
+openBookingRequest=listing=>{
+  const hasRentalRate=Number(listing.monthlyPrice)>0||Number(listing.yearlyPrice)>0;
+  const canRent=['rent','both'].includes(listing.transactionType)&&hasRentalRate;
+  const canStay=['stay','both'].includes(listing.transactionType)&&Number(listing.nightlyPrice)>0;
+  if(!canRent)return existingOpenBookingRequest(listing);
+  if(!canStay)return openRentalBookingRequest(listing);
+  openModal(`<p class="eyebrow">Choose your booking</p><h2>${escapeHtml(listing.title)}</h2><p class="search-note">Choose a short stay or a long-term rental. You can also request a viewing before deciding.</p><div class="booking-actions"><button class="primary" type="button" id="chooseShortStay">Short stay</button><button class="outline-btn" type="button" id="chooseLongRental">Long-term rental</button></div>`);
+  content.querySelector('#chooseShortStay').addEventListener('click',()=>{
+    closeModal();
+    existingOpenBookingRequest(listing);
+  });
+  content.querySelector('#chooseLongRental').addEventListener('click',()=>{
+    closeModal();
+    openRentalBookingRequest(listing);
+  });
+};
 const legacyOpenListing = openListing;
 openListing = listing => listing?._booking ? openBookingRequest(listing) : legacyOpenListing(listing);
 function moneyLabel(listing){
@@ -668,6 +763,41 @@ async function openOwnTenantProfile(){
   window.scrollTo({top:0,behavior:'smooth'});
 }
 function openTenantProfileEditor(profile){openModal(`<p class="eyebrow">Tenant profile</p><h2>Edit your profile</h2><form id="tenantProfileForm"><label>Profile photo</label><input name="profilePic" type="file" accept="image/jpeg,image/png,image/webp,image/avif"><label>First name</label><input name="firstName" value="${escapeHtml(profile.firstName||'')}" maxlength="80" required><label>Last name</label><input name="lastName" value="${escapeHtml(profile.lastName||'')}" maxlength="80" required><label>Phone number</label><input name="phone" type="tel" value="${escapeHtml(profile.phone||'')}" placeholder="+255 700 000 000"><label>City or location</label><input name="city" value="${escapeHtml(profile.city||'')}" maxlength="100" placeholder="Dar es Salaam"><label>About you</label><textarea name="bio" maxlength="5000">${escapeHtml(profile.bio||'')}</textarea><p class="form-error" role="alert"></p><button class="primary" type="submit">Save profile</button></form>`);content.querySelector('#tenantProfileForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget;try{const csrf=(await apiJson('/api/auth/csrf')).token;const photo=form.elements.profilePic.files[0];if(photo){const data=new FormData();data.append('profilePic',photo);const uploaded=await apiJson('/api/tenant/profile/photo',{method:'POST',headers:{'X-CSRF-Token':csrf},body:data});profile.avatarUrl=uploaded.avatarUrl;updateOwnProfileAvatar(uploaded.avatarUrl,'tenant')}await apiJson('/api/tenant/profile',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({firstName:form.elements.firstName.value,lastName:form.elements.lastName.value,phone:form.elements.phone.value,city:form.elements.city.value,bio:form.elements.bio.value})});closeModal();showToast('Profile updated');await openOwnTenantProfile();await updateAuthControls((await apiJson('/api/auth/me')).user)}catch(error){form.querySelector('.form-error').textContent=error.message}}}
+function openOwnerProfileEditor(profile){
+  openModal(`<p class="eyebrow">Owner profile</p><h2>Edit your profile</h2><form id="ownerProfileForm"><label>Profile photo</label><input name="profilePic" type="file" accept="image/jpeg,image/png,image/webp,image/avif"><label>First name</label><input name="firstName" value="${escapeHtml(profile.firstName||'')}" maxlength="80" required><label>Last name</label><input name="lastName" value="${escapeHtml(profile.lastName||'')}" maxlength="80" required><label>Phone number</label><input name="phone" type="tel" value="${escapeHtml(profile.phone||'')}" placeholder="+255 700 000 000"><label>City or location</label><input name="city" value="${escapeHtml(profile.city||'')}" maxlength="100" placeholder="Dar es Salaam"><label>About you</label><textarea name="bio" maxlength="5000">${escapeHtml(profile.bio||'')}</textarea><p class="form-error" role="alert"></p><button class="primary" type="submit">Save profile</button></form>`);
+  content.querySelector('#ownerProfileForm').onsubmit=async event=>{
+    event.preventDefault();
+    const form=event.currentTarget;
+    const errorBox=form.querySelector('.form-error');
+    const button=form.querySelector('button[type="submit"]');
+    button.disabled=true;
+    errorBox.textContent='';
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      const photo=form.elements.profilePic.files[0];
+      if(photo){
+        const data=new FormData();
+        data.append('profilePic',photo);
+        const uploaded=await apiJson('/api/owner/profile/photo',{method:'POST',headers:{'X-CSRF-Token':csrf},body:data});
+        profile.avatarUrl=uploaded.avatarUrl;
+      }
+      await apiJson('/api/owner/profile',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({
+        firstName:form.elements.firstName.value,
+        lastName:form.elements.lastName.value,
+        phone:form.elements.phone.value,
+        city:form.elements.city.value,
+        bio:form.elements.bio.value
+      })});
+      closeModal();
+      showToast('Owner profile updated');
+      await updateAuthControls((await apiJson('/api/auth/me')).user);
+      await openOwnAgentProfile();
+    }catch(error){
+      errorBox.textContent=error.message;
+      button.disabled=false;
+    }
+  };
+}
 async function openAgentFollowList(id,kind){const result=await apiJson(`/api/agents/${id}/${kind}`);openModal(`<p class="eyebrow">Agent network</p><h2>${kind==='followers'?'Followers':'Following'}</h2>${result.users.length?result.users.map(user=>`<button class="search-result" data-user-id="${user.id}" data-role="${user.role}">${user.role==='agent'?agentAvatar(user.profileImageUrl,user.badgeLabel,`${user.firstName} ${user.lastName}`):''}<span><strong>${user.firstName} ${user.lastName}</strong><small>${user.role==='agent'?'Open agent profile':'Makazi Go tenant'}</small></span></button>`).join(''):'<p>No profiles here yet.</p>'}`);content.querySelectorAll('[data-user-id]').forEach(button=>button.onclick=()=>{if(button.dataset.role!=='agent'){showToast('Tenant profiles are private');return}closeModal();openAgentProfile(button.dataset.userId,false)})}
 function openAgentMessage(id,name){if(!requireAccount('message other members'))return;openModal(`<p class="eyebrow">Private message</p><h2>Message ${escapeHtml(name)}</h2><p>Your message will open a secure conversation with this Makazi Go member.</p><form id="messageForm"><textarea name="body" maxlength="2000" minlength="1" required placeholder="Write a respectful message"></textarea><p class="form-error" role="alert"></p><div class="auth-prompt-actions"><button class="primary" type="submit">Send message <span>→</span></button><button class="outline-btn" type="button" id="openInboxAfterMessage">Open inbox</button></div></form>`);content.querySelector('#openInboxAfterMessage').onclick=openMessages;content.querySelector('#messageForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('button[type="submit"]');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/messages',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({recipientId:Number(id),body:form.elements.body.value.trim()})});closeModal();showToast('Message sent securely. Open your inbox to continue the conversation.');openMessages()}catch(error){form.querySelector('.form-error').textContent=error.message;button.disabled=false}})}
 async function openAgentProfileModal(id,owner=false){if(!requireAccount('view agent profiles'))return;const result=await apiJson(`/api/agents/${id}/profile`);const {profile,posts}=result;const professional=(await apiJson(`/api/agents/${id}/professional-profile`)).profile;const professionalLabels={residential_sales:'Residential sales',long_term_rentals:'Long-term rentals',short_stays:'Short stays',land:'Land',commercial:'Commercial',property_management:'Property management'};const professionalTags=[...(professional.specializations||[]).map(item=>professionalLabels[item]||item),...(professional.serviceAreas||[])];const professionalMarkup=`${professional.identityVerified?'<span class="agent-verification-tag">Identity checked</span>':''}${professional.agencyVerified?`<span class="agent-verification-tag">Verified ${escapeHtml(professional.businessType||'business')}: ${escapeHtml(professional.verifiedBusinessName||'')}</span>`:''}${professionalTags.map(item=>`<span class="agent-professional-tag">${escapeHtml(item)}</span>`).join('')}`;const reviews=Array.isArray(result.reviews)?result.reviews:[];let isFollowing=Boolean(result.following);const avatar=safeMediaUrl(profile.profileImageUrl||profile.avatarUrl);const postMarkup=posts.length?posts.map(post=>`<article class="agent-post ${post.status==='pending_review'?'agent-post-pending':''}" data-post-id="${post.id}" data-liked="${post.liked?'true':'false'}" title="${post.title}">${post.status==='pending_review'?'<span class="agent-post-status">Pending review</span>':''}${post.mediaType==='video'?`<video src="${post.coverUrl||''}" muted preload="metadata"></video>`:`<img src="${post.coverUrl||''}" alt="${post.title}" loading="lazy">`}<div class="agent-post-overlay"><button class="post-like-button" data-post-like="${post.id}" aria-label="Like post">♥</button><span><b data-post-likes>${post.likes||0}</b> likes · <b data-post-views>${post.views||0}</b> views</span></div></article>`).join(''):'<div class="agent-post-empty">No published posts yet. Create a listing and it will appear here after moderation.</div>';const reviewMarkup=reviews.length?reviews.map(review=>`<article class="listing-review"><div><strong>${escapeHtml(`${review.firstName||''} ${review.lastName||''}`.trim()||'Makazi Go guest')}</strong><span>★ ${Number(review.rating).toFixed(1)} / 5</span></div><small>${escapeHtml(review.listingTitle||'Completed stay')} · ${review.createdAt?new Date(review.createdAt).toLocaleDateString():''}</small><p>${escapeHtml(review.comment||'Guest left a rating.')}</p></article>`).join(''):'<p class="empty-copy">No published guest reviews yet.</p>';openModal(`<div class="agent-profile"><p class="eyebrow">Makazi Go agent profile</p><div class="agent-profile-head"><img class="agent-profile-avatar" src="${avatar}" alt="${profile.firstName} ${profile.lastName}"><div><h2>${profile.firstName} ${profile.lastName}${agentBadge(profile.badgeLabel)}</h2><p>${profile.bio||'Makazi Go property professional.'}</p><div class="agent-professional-tags">${professionalMarkup||'<span class="agent-professional-tag">Local property professional</span>'}</div><div class="agent-profile-stats"><span><strong>${posts.length}</strong>posts</span><span><strong>${profile.followers||0}</strong>followers</span><span><strong>${profile.following||0}</strong>following</span><span><strong>${Number(profile.agentRating||0).toFixed(1)}</strong>rating</span><span><strong>${Number(profile.agentReviewCount||0)}</strong>reviews</span></div><small>${profile.phone||'Phone not provided'} · ${profile.email||''}</small></div></div><div class="agent-profile-actions">${owner?'<button class="primary" id="createProfilePost">Create post <span>→</span></button><button class="outline-btn" id="editProfileAction">Edit profile</button>':`<button class="primary" id="messageAgentAction">✉ Message</button><button class="outline-btn" id="followAgentAction">${isFollowing?'Unfollow':'Follow agent'}</button>`}</div><h3>Guest reviews</h3><div class="agent-profile-reviews">${reviewMarkup}</div><h3>Posts</h3><div class="agent-post-grid">${postMarkup}</div></div>`);setupPostEngagement(content);content.querySelector('#followAgentAction')?.addEventListener('click',async()=>{try{const button=content.querySelector('#followAgentAction');button.disabled=true;const csrf=(await apiJson('/api/auth/csrf')).token;const result=await apiJson(`/api/agents/${id}/follow`,{method:isFollowing?'DELETE':'POST',headers:{'X-CSRF-Token':csrf}});updateAgentFollowUI(result);isFollowing=Boolean(result.following);showToast(result.following?'Agent followed':'Agent unfollowed')}catch(error){content.querySelector('#followAgentAction').disabled=false;showToast(error.message)}});content.querySelector('#messageAgentAction')?.addEventListener('click',()=>openAgentMessage(id,`${profile.firstName} ${profile.lastName}`));content.querySelector('#editProfileAction')?.addEventListener('click',()=>openAgentProfileEditor(profile));content.querySelector('#createProfilePost')?.addEventListener('click',openAgentListingForm)}
@@ -720,7 +850,7 @@ async function openAgentProfile(id,owner=false){
       showToast('Review report submitted');
     }catch(error){button.disabled=false;showToast(error.message)}
   }));
-  document.querySelector('#editProfileAction')?.addEventListener('click',()=>openAgentProfileEditor(profile));
+  document.querySelector('#editProfileAction')?.addEventListener('click',()=>profile.isOwner&&owner?openOwnerProfileEditor(profile):openAgentProfileEditor(profile));
   document.querySelector('#createProfilePost')?.addEventListener('click',openAgentListingForm);
   window.scrollTo({top:0,behavior:'smooth'});
 }
@@ -1277,7 +1407,30 @@ async function openTenantNotificationPreferences(){
   }catch(error){showToast(error.message)}
 }
 function openAccountDeletionRequest(){openModal(`<p class="eyebrow">Account access</p><h2>Request account deletion</h2><p>We will close your active session and send this request to the Makazi Go administration team for review.</p><form id="deleteAccountForm"><label>Confirm with your password<input name="password" type="password" autocomplete="current-password" required></label><label>Reason (optional)<textarea name="reason" maxlength="500"></textarea></label><p class="form-error" role="alert"></p><button class="primary danger" type="submit">Submit deletion request</button></form>`);content.querySelector('#deleteAccountForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('[type="submit"]');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/account',{method:'DELETE',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({password:form.elements.password.value,reason:form.elements.reason.value})});currentUser=null;sessionStorage.removeItem('stayNest.tabUser');closeModal();showToast('Deletion request submitted. You have been signed out.');setTimeout(()=>location.assign('/'),500)}catch(error){form.querySelector('.form-error').textContent=error.message;button.disabled=false}}}
-async function openSettings(){const me=(await apiJson('/api/auth/me')).user;if(me?.roles?.includes('agent')){try{return await openAgentSettings()}catch(error){showToast(`Agent settings could not be loaded: ${error.message}`);return}}openModal(`<p class="eyebrow">Account settings</p><h2>Your Makazi Go settings</h2><p>Manage your tenant profile, notifications, and account access.</p><div class="settings-list"><button class="outline-btn" id="languageSetting">Language: English</button>${me?.roles?.includes('agent')?'':''}<button class="outline-btn" id="tenantProfileSetting">Edit profile and photo</button><button class="outline-btn" id="tenantNotificationsSetting">Notification center</button><button class="outline-btn" id="tenantNotificationPreferences">Notification preferences</button><button class="outline-btn" id="tenantBookingsSetting">Booking history and status</button><button class="outline-btn" id="tenantSearchesSetting">Saved searches</button><button class="outline-btn" id="tenantSecuritySetting">Change password</button><button class="outline-btn danger" id="tenantDeleteSetting">Delete account</button></div>`);content.querySelector('#languageSetting').onclick=null;content.querySelector('#switchAgentRole')?.addEventListener('click',async()=>{try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/auth/active-role',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({role:'agent'})});closeModal();await updateAuthControls((await apiJson('/api/auth/me')).user);await openOwnAgentProfile()}catch(error){showToast(error.message)}});content.querySelector('#tenantProfileSetting').onclick=async()=>{try{const result=await apiJson('/api/tenant/profile');openTenantProfileEditor(result.profile)}catch(error){showToast(`Profile editor could not be loaded: ${error.message}`)}};content.querySelector('#tenantNotificationsSetting').onclick=openNotifications;content.querySelector('#tenantNotificationPreferences').onclick=openTenantNotificationPreferences;content.querySelector('#tenantBookingsSetting').onclick=loadTenantBookings;content.querySelector('#tenantSearchesSetting').onclick=openTenantSavedSearches;content.querySelector('#tenantSecuritySetting').onclick=openTenantSecurity;content.querySelector('#tenantDeleteSetting').onclick=openTenantDeleteAccount}
+async function openSettings(){
+  const me=(await apiJson('/api/auth/me')).user;
+  if(me?.roles?.includes('agent')){
+    try{return await openAgentSettings()}
+    catch(error){showToast(`Agent settings could not be loaded: ${error.message}`);return}
+  }
+  const isOwner=me?.roles?.includes('property_owner');
+  openModal(`<p class="eyebrow">Account settings</p><h2>Your Makazi Go settings</h2><p>Manage your ${isOwner?'owner':'tenant'} profile, notifications, and account access.</p><div class="settings-list"><button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="tenantProfileSetting">Edit profile and photo</button>${isOwner?'<button class="outline-btn" id="ownerWorkspaceSetting">Owner workspace</button>':''}<button class="outline-btn" id="tenantNotificationsSetting">Notification center</button><button class="outline-btn" id="tenantNotificationPreferences">Notification preferences</button><button class="outline-btn" id="tenantBookingsSetting">Booking history and status</button><button class="outline-btn" id="tenantSearchesSetting">Saved searches</button><button class="outline-btn" id="tenantSecuritySetting">Change password</button><button class="outline-btn danger" id="tenantDeleteSetting">Delete account</button></div>`);
+  content.querySelector('#languageSetting').onclick=null;
+  content.querySelector('#tenantProfileSetting').onclick=async()=>{
+    try{
+      const result=await apiJson(isOwner?'/api/owner/profile':'/api/tenant/profile');
+      if(isOwner)openOwnerProfileEditor(result.profile);
+      else openTenantProfileEditor(result.profile);
+    }catch(error){showToast(`Profile editor could not be loaded: ${error.message}`)}
+  };
+  content.querySelector('#ownerWorkspaceSetting')?.addEventListener('click',()=>void openOwnerWorkspace());
+  content.querySelector('#tenantNotificationsSetting').onclick=openNotifications;
+  content.querySelector('#tenantNotificationPreferences').onclick=openTenantNotificationPreferences;
+  content.querySelector('#tenantBookingsSetting').onclick=loadTenantBookings;
+  content.querySelector('#tenantSearchesSetting').onclick=openTenantSavedSearches;
+  content.querySelector('#tenantSecuritySetting').onclick=openTenantSecurity;
+  content.querySelector('#tenantDeleteSetting').onclick=openTenantDeleteAccount;
+}
 async function openAgentSettings(){
   const result=await apiJson('/api/agent/settings');
   const isMain=!result.currentUser.isSubAgent;
@@ -2132,7 +2285,18 @@ openAgentProfile=async function(id,owner=false){
   const propertyOwner=owner&&currentUser?.roles?.includes('property_owner');
   if(owner)document.body.classList.add('role-view');
   history.replaceState({},'',`/index.html?view=${propertyOwner?'owner':'agent'}&${propertyOwner?'owner':'agent'}=${encodeURIComponent(id)}`);
-  const result=await apiJson(`/api/agents/${id}/profile`),profile=result.profile,listings=result.listings||result.posts||[];
+  let result;
+  try{
+    result=await apiJson(`/api/agents/${id}/profile`);
+  }catch(error){
+    if(!owner&&/This owner profile is not public/.test(error.message)){
+      pageMain.innerHTML='<section class="agent-page"><div class="agent-page-top"><button class="outline-btn" id="backHome">← Explore Makazi Go</button></div><div class="agent-page-hero"><div class="agent-page-copy"><p class="eyebrow">Private owner profile</p><h1>This owner profile is not public</h1><p class="agent-page-bio">The owner has chosen not to share this profile with other members.</p></div></div></section>';
+      pageMain.querySelector('#backHome').onclick=()=>{location.href='/index.html#top'};
+      return;
+    }
+    throw error;
+  }
+  const profile=result.profile,listings=result.listings||result.posts||[];
   const reviews=Array.isArray(result.reviews)?result.reviews:[];
   let isFollowing=Boolean(result.following);
   const avatar=cacheBustUrl(safeMediaUrl(profile.profileImageUrl||profile.avatarUrl));
@@ -2179,6 +2343,12 @@ openAgentProfile=async function(id,owner=false){
     const labels=pageMain.querySelectorAll('.agent-page-top .eyebrow,.agent-page-copy .eyebrow');
     if(labels[0])labels[0].textContent='Property owner profile';
     if(labels[1])labels[1].textContent='Property owner';
+    if(propertyOwner&&!profile.ownerProfileEnabled){
+      const notice=document.createElement('p');
+      notice.className='search-note';
+      notice.textContent='Your profile is private. Other members cannot view it; change this in your owner workspace when you are ready.';
+      pageMain.querySelector('.agent-page-hero')?.after(notice);
+    }
     const bio=pageMain.querySelector('.agent-page-bio');
     if(bio&&!profile.bio)bio.textContent='Properties and spaces managed by this owner.';
     const listingStat=[...pageMain.querySelectorAll('.agent-page-stats span')].find(item=>item.querySelector('strong')?.textContent===String(listings.length));
@@ -2207,7 +2377,7 @@ openAgentProfile=async function(id,owner=false){
   }));
   document.querySelector('#createProfileListing')?.addEventListener('click',openAgentListingForm);
   document.querySelector('#ownerWorkspaceAction')?.addEventListener('click',()=>openOwnerWorkspace());
-  document.querySelector('#editProfileAction')?.addEventListener('click',()=>openAgentProfileEditor(profile));
+  document.querySelector('#editProfileAction')?.addEventListener('click',()=>propertyOwner?openOwnerProfileEditor(profile):openAgentProfileEditor(profile));
   document.querySelector('#followAgentAction')?.addEventListener('click',async()=>{if(!requireAccount('follow agents'))return;const button=document.querySelector('#followAgentAction');try{button.disabled=true;const csrf=(await apiJson('/api/auth/csrf')).token;const follow=await apiJson(`/api/agents/${id}/follow`,{method:isFollowing?'DELETE':'POST',headers:{'X-CSRF-Token':csrf}});isFollowing=Boolean(follow.following);button.textContent=isFollowing?'Unfollow':'Follow agent';button.disabled=false;showToast(isFollowing?'Agent followed':'Agent unfollowed')}catch(error){button.disabled=false;showToast(error.message)}});
   document.querySelectorAll('[data-agent-listing-id]').forEach(card=>card.addEventListener('click',()=>{if(card.classList.contains('agent-listing-pending'))return;location.href=`/listings.html?listing=${encodeURIComponent(card.dataset.agentListingId)}`}));
   window.scrollTo({top:0,behavior:'smooth'});
@@ -2316,19 +2486,22 @@ function openAgentListingWizard(groupOptions={}){
     const category=({land_plot:'land',guesthouse:'hotel',serviced_apartment:'apartment'})[currentStructure]||currentStructure;
     const allowedTransactions=({
       land:['sale'],commercial:['sale'],house:['sale','stay'],apartment:['rent','stay'],
-      room:['rent','stay'],hotel:['rent','stay'],venue:['stay']
+      room:['rent','stay','both'],hotel:['rent','stay','both'],venue:['stay']
     })[category]||['sale','rent','stay'];
     [...form.elements.transactionType.options].forEach(option=>{option.disabled=!allowedTransactions.includes(option.value)});
     if(!allowedTransactions.includes(transaction))form.elements.transactionType.value=allowedTransactions[0];
     const selectedTransaction=form.elements.transactionType.value;
-    form.elements.rentalMode.closest('label').hidden=selectedTransaction==='sale';
-    form.elements.rentalMode.value=selectedTransaction==='stay'?'short_term':'long_term';
+    form.elements.rentalMode.closest('label').hidden=true;
+    form.elements.rentalMode.value=selectedTransaction==='stay'?'short_term':selectedTransaction==='both'?'both':'long_term';
     form.elements.salePrice.closest('label').hidden=selectedTransaction!=='sale';
-    form.elements.nightlyPrice.closest('label').hidden=selectedTransaction!=='stay';
-    form.elements.monthlyPrice.closest('label').hidden=selectedTransaction!=='rent';
-    form.elements.yearlyPrice.closest('label').hidden=selectedTransaction!=='rent';
-    if(selectedTransaction==='sale'){form.elements.nightlyPrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}else if(selectedTransaction==='rent'){form.elements.salePrice.value='';form.elements.nightlyPrice.value=''}else{form.elements.salePrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}
-    if(selectedTransaction!=='stay')form.elements.bookingMode.value='request';
+    form.elements.nightlyPrice.closest('label').hidden=!['stay','both'].includes(selectedTransaction);
+    form.elements.monthlyPrice.closest('label').hidden=!['rent','both'].includes(selectedTransaction);
+    form.elements.yearlyPrice.closest('label').hidden=!['rent','both'].includes(selectedTransaction);
+    if(selectedTransaction==='sale'){form.elements.nightlyPrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}
+    else if(selectedTransaction==='rent'){form.elements.salePrice.value='';form.elements.nightlyPrice.value=''}
+    else if(selectedTransaction==='stay'){form.elements.salePrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}
+    else form.elements.salePrice.value='';
+    if(!['stay','both'].includes(selectedTransaction))form.elements.bookingMode.value='request';
   };
   const updateCategoryFlow=()=>{
     const structure=form.querySelector('[name="structureType"]:checked')?.value||'house';
@@ -2356,10 +2529,10 @@ function openAgentListingWizard(groupOptions={}){
     updateJourneyFlow();
     renderCategoryQuestions(structure);renderCategoryAmenities(structure);saveDraft();
   };
-  const visibleSteps=()=>{const sequence=[0,1,2,3,4,5,6,7,8,9];if(['land_plot','commercial'].includes(currentStructure)||form.elements.transactionType.value!=='stay'){sequence.splice(sequence.indexOf(2),1);sequence.splice(sequence.indexOf(8),1)}return sequence};
+  const visibleSteps=()=>{const sequence=[0,1,2,3,4,5,6,7,8,9];if(['land_plot','commercial'].includes(currentStructure)||!['stay','both'].includes(form.elements.transactionType.value)){sequence.splice(sequence.indexOf(2),1);sequence.splice(sequence.indexOf(8),1)}return sequence};
   const saveDraft=()=>{const values={};['addressLine1','city','latitude','longitude','structureType','transactionType','privacyType','maxGuests','bedrooms','beds','bathrooms','amenities','title','description','rentalMode','salePrice','nightlyPrice','monthlyPrice','yearlyPrice','bookingMode','advertisingAuthorization','authorizationNotes','authorizationAttested'].forEach(name=>{const field=form.elements[name];if(field)values[name]=field.type==='checkbox'?field.checked:field.value});if(currentStructure){categoryDetailsDraft[currentStructure]=readCategoryAnswers();categoryAmenitiesDraft[currentStructure]=[...categoryAmenitiesHost.querySelectorAll('[data-amenity]:checked')].map(input=>input.value)}values.categoryDetails=categoryDetailsDraft;values.categoryAmenities=categoryAmenitiesDraft;localStorage.setItem(draftKey,JSON.stringify(values))};
   const restoreDraft=()=>{Object.entries(draft).forEach(([name,value])=>{if(['amenities','categoryDetails','categoryAmenities'].includes(name))return;const field=form.elements[name];if(!field)return;if(field.type==='checkbox'){field.checked=Boolean(value);return}if(field instanceof RadioNodeList){const radio=[...field].find(input=>input.value===value);if(radio)radio.checked=true}else field.value=value});updateCategoryFlow();const amenities=Array.isArray(draft.amenities)?draft.amenities:String(draft.amenities||'').split(',').filter(Boolean);if(!draft.categoryAmenities)categoryAmenitiesDraft[currentStructure]=amenities;renderCategoryAmenities(currentStructure);form.elements.amenities.value=(categoryAmenitiesDraft[currentStructure]||[]).join(',');};
-  form.addEventListener('change',event=>{if(event.target.name==='structureType')updateCategoryFlow();if(event.target.name==='transactionType'){const transaction=form.elements.transactionType.value;if(transaction==='sale'){form.elements.nightlyPrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}else if(transaction==='rent'){form.elements.salePrice.value='';form.elements.nightlyPrice.value=''}else form.elements.salePrice.value='';updateJourneyFlow();saveDraft()}});
+  form.addEventListener('change',event=>{if(event.target.name==='structureType')updateCategoryFlow();if(event.target.name==='transactionType'){const transaction=form.elements.transactionType.value;if(transaction==='sale'){form.elements.nightlyPrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}else if(transaction==='rent'){form.elements.salePrice.value='';form.elements.nightlyPrice.value=''}else if(transaction==='stay'){form.elements.salePrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}else form.elements.salePrice.value='';updateJourneyFlow();saveDraft()}});
   const setLocation=(latitude,longitude,label='Exact estate location selected')=>{form.elements.latitude.value=latitude;form.elements.longitude.value=longitude;if(marker)marker.setLatLng([latitude,longitude]);else{marker=L.marker([latitude,longitude],{draggable:true}).addTo(map);marker.on('dragend',()=>{const point=marker.getLatLng();setLocation(point.lat,point.lng)})}const status=form.querySelector('#listingMapStatus');status.textContent=`${label} (${Number(latitude).toFixed(6)}, ${Number(longitude).toFixed(6)})`;status.classList.add('map-status-success');saveDraft()};
   const map=L.map(form.querySelector('#listingMap')).setView([-6.8,39.25],12);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap contributors',maxZoom:19}).addTo(map);map.on('click',event=>setLocation(event.latlng.lat,event.latlng.lng));setTimeout(()=>map.invalidateSize(),0);
   const updateAmenities=()=>{form.elements.amenities.value=[...form.querySelectorAll('[data-amenity]:checked')].map(input=>input.value).join(',');saveDraft()};
@@ -2385,7 +2558,7 @@ function openAgentListingWizard(groupOptions={}){
     }
     if(currentStep===5&&mediaFiles.length<5)return 'Add at least five photos';
     if(currentStep===6&&(!values.title||!values.description))return 'Add a title and description';
-    if(currentStep===7){const transaction=form.elements.transactionType.value;if(transaction==='sale'&&Number(form.elements.salePrice.value)<=0)return 'Enter a valid sale price';if(transaction==='rent'&&!['monthlyPrice','yearlyPrice'].some(name=>Number(form.elements[name].value)>0))return 'Enter a monthly or yearly rent price';if(transaction==='stay'&&Number(form.elements.nightlyPrice.value)<=0)return 'Enter a valid nightly price'}
+    if(currentStep===7){const transaction=form.elements.transactionType.value;if(transaction==='sale'&&Number(form.elements.salePrice.value)<=0)return 'Enter a valid sale price';if(transaction==='rent'&&!['monthlyPrice','yearlyPrice'].some(name=>Number(form.elements[name].value)>0))return 'Enter a monthly or yearly rent price';if(transaction==='stay'&&Number(form.elements.nightlyPrice.value)<=0)return 'Enter a valid nightly price';if(transaction==='both'&&(Number(form.elements.nightlyPrice.value)<=0||!['monthlyPrice','yearlyPrice'].some(name=>Number(form.elements[name].value)>0)))return 'Enter a nightly price and a monthly or yearly rent price'}
     if(currentStep===8&&!form.querySelector('[name="bookingMode"]:checked'))return 'Choose a booking mode';
     if(currentStep===9&&!form.elements.advertisingAuthorization.value)return 'Choose your ownership or advertising authority';
     if(currentStep===9&&!form.elements.authorizationAttested.checked)return 'Confirm that you own or are authorized to advertise this property';
@@ -2441,14 +2614,15 @@ function openAgentListingWizard(groupOptions={}){
       }
       errorBox.textContent=`Uploading ${mediaFiles.length} photos and submitting your listing…`;
       submission.set('transactionType',form.elements.transactionType.value);
-      submission.set('rentalMode',form.elements.transactionType.value==='stay'?'short_term':'long_term');
+      submission.set('rentalMode',form.elements.transactionType.value==='stay'?'short_term':form.elements.transactionType.value==='both'?'both':'long_term');
       submission.set('categoryDetails',JSON.stringify(answers));
       if(currentStructure==='commercial'&&answers.businessUse)submission.set('commercialUse',answers.businessUse);
       if(currentStructure==='land_plot'){submission.set('landUse',answers.landUse||'');submission.set('titleStatus',answers.titleStatus||'');submission.set('plotSizeUnit',answers.plotSizeUnit||'')}
       if(form.elements.transactionType.value==='sale'){submission.set('nightlyPrice','');submission.set('monthlyPrice','');submission.set('yearlyPrice','')}
       else if(form.elements.transactionType.value==='rent'){submission.set('salePrice','');submission.set('nightlyPrice','')}
-      else{submission.set('salePrice','');submission.set('monthlyPrice','');submission.set('yearlyPrice','')}
-      submission.set('bookingMode',form.elements.transactionType.value==='stay'?form.elements.bookingMode.value:'request');
+      else if(form.elements.transactionType.value==='stay'){submission.set('salePrice','');submission.set('monthlyPrice','');submission.set('yearlyPrice','')}
+      else submission.set('salePrice','');
+      submission.set('bookingMode',['stay','both'].includes(form.elements.transactionType.value)?form.elements.bookingMode.value:'request');
       errorBox.textContent='Connecting to the listing service…';
       await apiJson('/api/ready');
       const csrf=await apiJson('/api/auth/csrf');

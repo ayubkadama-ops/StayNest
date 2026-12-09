@@ -27,10 +27,16 @@ export function isValidGoogleMobileRedirectUri(value) {
     if (/^makazigo(?:-[a-z0-9-]+)?:$/.test(url.protocol)) {
       return url.hostname === 'auth' && url.pathname === '/google';
     }
-    if (url.protocol !== 'exp:' || url.pathname !== '/--/auth/google') return false;
-    const host = url.hostname.toLowerCase();
+    if (url.protocol !== 'exp:') return false;
+    const path = url.pathname.replace(/\/+$/, '');
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const expoGoPath = /^(?:\/[^/]+)*\/--\/auth\/google$/.test(path);
+    if (!expoGoPath) return false;
+    if (host === 'u.expo.dev' || host === 'exp.host') return true;
+    if (path !== '/--/auth/google') return false;
     return host === 'localhost'
       || host === '::1'
+      || host === '0.0.0.0'
       || /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
       || /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)
       || /^172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host)

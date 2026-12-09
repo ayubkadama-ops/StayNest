@@ -16,7 +16,7 @@
   const formMessage = form.querySelector('[data-form-message]');
   const category = field('structureType');
   const journeyLabel = document.createElement('label');
-  journeyLabel.innerHTML = 'What are you offering?<select name="transactionType" required><option value="stay">Stay · short-term booking</option><option value="rent">Rent · long-term lease</option><option value="sale">Buy · property for sale</option></select>';
+  journeyLabel.innerHTML = 'What are you offering?<select name="transactionType" required></select>';
   fieldLabels.set('transactionType', journeyLabel);
   let map;
   let locationMarker;
@@ -217,22 +217,49 @@
   const updatePriceFields = () => {
     const transactionType = field('transactionType').value;
     salePriceLabel.hidden = transactionType !== 'sale';
-    label('nightlyPrice').hidden = transactionType !== 'stay';
+    label('nightlyPrice').hidden = transactionType !== 'stay' && transactionType !== 'both';
     label('monthlyPrice').hidden = transactionType !== 'rent' && transactionType !== 'both';
     label('yearlyPrice').hidden = transactionType !== 'rent' && transactionType !== 'both';
+    if (salePriceLabel.hidden) field('salePrice').value = '';
+    if (label('nightlyPrice').hidden) field('nightlyPrice').value = '';
+    if (label('monthlyPrice').hidden) field('monthlyPrice').value = '';
+    if (label('yearlyPrice').hidden) field('yearlyPrice').value = '';
     label('monthlyPrice').firstChild.textContent = 'Monthly rent (TZS)';
     label('yearlyPrice').firstChild.textContent = 'Yearly rent (TZS)';
   };
   const updateCategory = () => {
-    const transaction = field('transactionType').value;
+    const allowedTransactions = {
+      land_plot: ['sale'],
+      commercial: ['sale'],
+      house: ['sale', 'stay'],
+      apartment: ['rent', 'stay'],
+      serviced_apartment: ['rent', 'stay'],
+      room: ['rent', 'stay', 'both'],
+      hotel: ['rent', 'stay', 'both'],
+      guesthouse: ['rent', 'stay', 'both'],
+      venue: ['stay']
+    };
+    const labels = {
+      sale: 'Buy · property for sale',
+      rent: 'Long stay · monthly or yearly lease',
+      stay: 'Short stay · book by night',
+      both: 'Short and long stay'
+    };
+    const choices = allowedTransactions[category.value] || ['sale', 'stay'];
+    const currentTransaction = field('transactionType').value;
+    const transaction = choices.includes(currentTransaction) ? currentTransaction : choices[0];
+    field('transactionType').replaceChildren(...choices.map(value => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = labels[value];
+      return option;
+    }));
+    field('transactionType').value = transaction;
     const isLand = category.value === 'land_plot';
     const isCommercial = category.value === 'commercial';
     const isVenue = category.value === 'venue';
     const isApartment = category.value === 'apartment' || category.value === 'serviced_apartment';
     const isLeaseCategory = isLand || isCommercial;
-    const stayOption = [...field('transactionType').options].find(option => option.value === 'stay');
-    stayOption.disabled = isLeaseCategory;
-    if (isLeaseCategory && transaction === 'stay') field('transactionType').value = 'sale';
     stayFields.hidden = isLeaseCategory || isVenue;
     label('rentalMode').hidden = true;
     apartmentBedsLabel.hidden = !isApartment;
@@ -249,13 +276,18 @@
     field('privacyType').value = isLeaseCategory ? '' : field('privacyType').value || 'entire_place';
     updatePriceFields();
     categoryHelp.textContent = isVenue
-      ? 'Venues are rented by time slot. Add capacity, pricing, rules, availability, and at least five photos.'
+      ? 'Venues are booked for a date and time. Add capacity, event pricing, rules, availability, and at least five photos.'
       : isLand
-      ? 'Add plot size, land use, and the title information reported by the advertiser. Land is available to buy or rent.'
+      ? 'Land is for sale. Add the plot size, land use, and title information reported by the advertiser.'
       : isCommercial
-        ? 'Add floor area and intended business use. Commercial properties are available to buy or rent.'
-        : 'Choose Buy, Rent, or Stay, then add the details and matching price for that journey.';
-    if (isLeaseCategory && transaction === 'stay') categoryHelp.textContent = 'Land and commercial properties cannot be listed as short stays. Choose Buy or Rent.';
+        ? 'Commercial properties are for sale. Add the floor area and intended business use.'
+        : category.value === 'house'
+          ? 'Homes can be listed for sale or offered as short stays.'
+          : isApartment
+            ? 'Apartments can be offered as a long-term rental or a short stay.'
+            : ['hotel', 'guesthouse'].includes(category.value)
+              ? 'Hotels and guesthouses can offer short stays, long stays, or both.'
+              : 'Choose an offer available for this property type.';
   };
   const addItem = (name, value) => {
     const row = document.createElement('div');
@@ -282,7 +314,9 @@
       addItem('Floor area', field('floorArea').value);
       addItem('Commercial use', field('commercialUse').selectedOptions[0]?.textContent || 'Not selected');
     } else {
-      addItem('Rental term', field('rentalMode').selectedOptions[0]?.textContent || 'Not selected');
+      if (field('transactionType').value !== 'sale') {
+        addItem('Rental term', field('rentalMode').selectedOptions[0]?.textContent || 'Not selected');
+      }
       addItem('Capacity', `${field('bedrooms').value} bedrooms · ${field('bathrooms').value} bathrooms · ${field('maxGuests').value} guests`);
       if (category.value === 'apartment' || category.value === 'serviced_apartment') addItem('Beds', field('beds').value);
       addItem('Privacy', field('privacyType').selectedOptions[0]?.textContent);
@@ -343,16 +377,20 @@
       if (category.value === 'land_plot' && !requirePositive('plotSize')) return false;
       if (category.value === 'commercial' && !requirePositive('floorArea')) return false;
       const transactionType = field('transactionType').value;
-      const priceFields = transactionType === 'sale'
-        ? ['salePrice']
+      const hasPrice = transactionType === 'sale'
+        ? Number(field('salePrice').value) > 0
         : transactionType === 'stay'
-          ? ['nightlyPrice']
-          : ['monthlyPrice', 'yearlyPrice'];
-      const hasPrice = transactionType === 'rent'
-        ? priceFields.some(name => Number(field(name).value) > 0)
-        : Number(field(priceFields[0]).value) > 0;
+          ? Number(field('nightlyPrice').value) > 0
+          : transactionType === 'rent'
+            ? ['monthlyPrice', 'yearlyPrice'].some(name => Number(field(name).value) > 0)
+            : Number(field('nightlyPrice').value) > 0
+              && ['monthlyPrice', 'yearlyPrice'].some(name => Number(field(name).value) > 0);
       if (!hasPrice) {
-        const control = field(priceFields[0]);
+        const control = field(transactionType === 'sale'
+          ? 'salePrice'
+          : transactionType === 'stay' || transactionType === 'both'
+            ? 'nightlyPrice'
+            : 'monthlyPrice');
         control.setCustomValidity('Enter a price greater than zero.');
         control.reportValidity();
         control.addEventListener('input', () => control.setCustomValidity(''), { once: true });
@@ -360,7 +398,9 @@
           ? 'Enter a sale price to continue.'
           : transactionType === 'stay'
             ? 'Enter a nightly stay price to continue.'
-            : 'Enter a monthly or yearly rent price to continue.';
+            : transactionType === 'both'
+              ? 'Enter a nightly price and a monthly or yearly rent price to continue.'
+              : 'Enter a monthly or yearly rent price to continue.';
         return false;
       }
     }

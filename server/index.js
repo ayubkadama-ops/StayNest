@@ -2151,7 +2151,9 @@ app.get('/api/agents/:id/profile', async (req, res, next) => {
       [req.params.id]
     );
     if (!profile) return res.status(404).json({ error: 'Agent profile not found' });
-    if (profile.isOwner && !profile.ownerProfileEnabled) {
+    profile.ownerProfileEnabled = Number(profile.ownerProfileEnabled) === 1;
+    const viewingOwnProfile = Number(req.session.user?.id) === Number(req.params.id);
+    if (profile.isOwner && !profile.ownerProfileEnabled && !viewingOwnProfile) {
       return res.status(404).json({ error: 'This owner profile is not public.' });
     }
     if (profile.isOwner) {
@@ -3108,23 +3110,104 @@ app.get('/api/owner/dashboard', requireAuth, requireRole('property_owner'), asyn
   } catch (error) { next(error); }
 });
 
+app.get('/api/owner/profile', requireAuth, requireRole('property_owner'), async (req, res, next) => {
+  try {
+    const [[profile]] = await pool.execute(
+      `SELECT u.id, u.email, u.phone, p.first_name firstName, p.last_name lastName,
+         p.avatar_url avatarUrl, p.bio, p.city, p.owner_profile_enabled publicProfileEnabled
+       FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+       WHERE u.id=? AND u.status='active'`,
+      [req.session.user.id],
+    );
+    if (!profile) return res.status(404).json({ error: 'Your owner profile could not be found.' });
+    profile.publicProfileEnabled = Number(profile.publicProfileEnabled) === 1;
+    res.json({ profile });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/owner/profile/photo', requireAuth, requireRole('property_owner'), upload.single('profilePic'), async (req, res, next) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Choose a JPG, PNG, WebP, or AVIF profile image' });
+    const stored = await storeUserProfileImage(req.file, req.session.user.id);
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await persistProfileImageUrl(connection, req.session.user.id, stored.url);
+      await audit(req, 'owner_profile_photo_updated', 'user_profile', req.session.user.id, {}, connection);
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally { connection.release(); }
+    req.session.user.avatarUrl = stored.url;
+    req.session.user.profileImageUrl = stored.url;
+    res.json({ avatarUrl: stored.url });
+  } catch (error) { next(error); }
+});
+
 app.patch('/api/owner/profile', requireAuth, requireRole('property_owner'), async (req, res, next) => {
   const enabled = req.body?.publicProfileEnabled;
-  if (typeof enabled !== 'boolean') {
-    return res.status(400).json({ error: 'Choose whether your owner profile should be public.' });
+  const hasProfileFields = ['firstName', 'lastName', 'phone', 'city', 'bio']
+    .some(field => Object.prototype.hasOwnProperty.call(req.body || {}, field));
+  if (typeof enabled !== 'boolean' && !hasProfileFields) {
+    return res.status(400).json({ error: 'Choose profile details or a public profile setting to update.' });
   }
+  const profileInput = hasProfileFields ? {
+    firstName: normalizeProfileName(req.body.firstName),
+    lastName: normalizeProfileName(req.body.lastName),
+    phone: String(req.body.phone || '').trim().slice(0, 32),
+    city: normalizeProfileName(String(req.body.city || '').trim()).slice(0, 100),
+    bio: normalizeProfileBio(req.body.bio),
+  } : null;
+  if (profileInput && (!profileInput.firstName || !profileInput.lastName)) {
+    return res.status(400).json({ error: 'First name and last name are required.' });
+  }
+  if (profileInput?.phone && !/^\+?[0-9][0-9\s().-]{6,24}$/.test(profileInput.phone)) {
+    return res.status(400).json({ error: 'Enter a valid phone number.' });
+  }
+  const connection = await pool.getConnection();
   try {
-    const [result] = await pool.execute(
-      'UPDATE user_profiles SET owner_profile_enabled=? WHERE user_id=?',
-      [enabled, req.session.user.id],
-    );
-    if (!result.affectedRows) {
-      const [[profile]] = await pool.execute('SELECT user_id FROM user_profiles WHERE user_id=?', [req.session.user.id]);
-      if (!profile) return res.status(404).json({ error: 'Your owner profile could not be found.' });
+    await connection.beginTransaction();
+    let profile = null;
+    if (hasProfileFields) {
+      await connection.execute(
+        `INSERT INTO user_profiles (user_id,first_name,last_name,display_name,bio,city)
+         VALUES (?,?,?,?,?,?)
+         ON DUPLICATE KEY UPDATE first_name=VALUES(first_name),last_name=VALUES(last_name),
+           display_name=VALUES(display_name),bio=VALUES(bio),city=VALUES(city)`,
+        [req.session.user.id, profileInput.firstName, profileInput.lastName, `${profileInput.firstName} ${profileInput.lastName}`.slice(0, 160), profileInput.bio, profileInput.city || null],
+      );
+      await connection.execute('UPDATE users SET phone=? WHERE id=?', [profileInput.phone || null, req.session.user.id]);
+      profile = profileInput;
+      req.session.user.firstName = profileInput.firstName;
+      req.session.user.lastName = profileInput.lastName;
+      await audit(req, 'owner_profile_updated', 'user_profile', req.session.user.id, {}, connection);
     }
-    await audit(req, 'owner_public_profile_updated', 'user_profile', req.session.user.id, { enabled });
-    res.json({ ok: true, publicProfileEnabled: enabled });
-  } catch (error) { next(error); }
+    if (typeof enabled === 'boolean') {
+      await connection.execute(
+        'UPDATE user_profiles SET owner_profile_enabled=? WHERE user_id=?',
+        [enabled, req.session.user.id],
+      );
+      await audit(req, 'owner_public_profile_updated', 'user_profile', req.session.user.id, { enabled }, connection);
+    }
+    if (!hasProfileFields) {
+      const [[existing]] = await connection.execute('SELECT user_id FROM user_profiles WHERE user_id=?', [req.session.user.id]);
+      if (!existing) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Your owner profile could not be found.' });
+      }
+    }
+    await connection.commit();
+    res.json({
+      ok: true,
+      ...(typeof enabled === 'boolean' ? { publicProfileEnabled: enabled } : {}),
+      ...(profile ? { profile } : {}),
+    });
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'That phone number is already in use.' });
+    next(error);
+  } finally { connection.release(); }
 });
 
 app.get('/api/owner/organizations', requireAuth, requireRole('property_owner'), async (req, res, next) => {

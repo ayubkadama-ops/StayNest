@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 const source = await readFile(new URL('../app.js', import.meta.url), 'utf8');
+const serverSource = await readFile(new URL('../server/index.js', import.meta.url), 'utf8');
 
 test('property-owner avatar opens an owner profile page with a workspace action', () => {
   const ownerNavigation = source.slice(
@@ -18,6 +19,7 @@ test('property-owner avatar opens an owner profile page with a workspace action'
   assert.match(profileRenderer, /view=\$\{propertyOwner\?'owner':'agent'\}/);
   assert.match(profileRenderer, /Property owner profile/);
   assert.match(profileRenderer, /ownerWorkspaceAction/);
+  assert.match(profileRenderer, /This owner profile is not public/);
 });
 
 test('owner workspace opens a wide loading dialog before fetching data', () => {
@@ -31,4 +33,26 @@ test('owner workspace opens a wide loading dialog before fetching data', () => {
   assert.notEqual(loadingDialog, -1);
   assert.ok(loadingDialog < firstRequest);
   assert.match(workspace, /classList\.add\('professional-workspace-modal'\)/);
+});
+
+test('private owners can open their own profile while public visitors remain blocked', () => {
+  const profileRoute = serverSource.slice(
+    serverSource.indexOf("app.get('/api/agents/:id/profile'"),
+    serverSource.indexOf("app.get('/api/agents/:id/followers'"),
+  );
+
+  assert.match(profileRoute, /viewingOwnProfile/);
+  assert.match(profileRoute, /!profile\.ownerProfileEnabled && !viewingOwnProfile/);
+});
+
+test('owner settings use owner profile endpoints and expose a profile editor', () => {
+  const settings = source.slice(
+    source.indexOf('async function openSettings(){'),
+    source.indexOf('async function openAgentSettings'),
+  );
+
+  assert.match(settings, /isOwner\?'\s*\/api\/owner\/profile/);
+  assert.match(settings, /openOwnerProfileEditor\(result\.profile\)/);
+  assert.match(serverSource, /app\.get\('\/api\/owner\/profile'/);
+  assert.match(serverSource, /app\.post\('\/api\/owner\/profile\/photo'/);
 });
