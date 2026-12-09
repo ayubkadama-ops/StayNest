@@ -73,6 +73,15 @@ const initialForm: ListingForm = {
 };
 
 const categoryChoices = listingCategories.map(({ value, label }) => [value, label] as const);
+const allowedTransactionOptions: Record<ListingCategory, readonly (readonly [ListingForm['transactionType'], string])[]> = {
+  land: [['sale', 'Buy']],
+  commercial: [['sale', 'Buy']],
+  house: [['stay', 'Short stay'], ['sale', 'Buy']],
+  apartment: [['stay', 'Short stay'], ['rent', 'Long stay']],
+  room: [['stay', 'Short stay'], ['rent', 'Long stay'], ['both', 'Short and long stay']],
+  hotel: [['stay', 'Short stay'], ['rent', 'Long stay'], ['both', 'Short and long stay']],
+  venue: [['stay', 'Short stay']],
+};
 
 function formForCategory(category: ListingCategory | null): ListingForm {
   const propertyType = category ?? 'house';
@@ -158,11 +167,12 @@ export default function AgentListingScreen() {
     user && hasHostRole && (!user.isSubAgent || user.permissions.includes('listings.create')),
   );
   const canUseForm = isEditing ? canManageListings : canCreateListings;
-  const allowedTransactions = useMemo(() => (
-    form.propertyType === 'land' || form.propertyType === 'commercial'
-      ? [['sale', 'Buy'], ['rent', 'Rent']] as const
-      : [['stay', 'Stay'], ['rent', 'Rent'], ['sale', 'Buy'], ['both', 'Both']] as const
-  ), [form.propertyType]);
+  const allowedTransactions: readonly (readonly [ListingForm['transactionType'], string])[] = useMemo(
+    () => isListingCategory(form.propertyType)
+      ? allowedTransactionOptions[form.propertyType]
+      : allowedTransactionOptions.house,
+    [form.propertyType],
+  );
 
   useEffect(() => {
     if (!listingId) setForm({
@@ -247,10 +257,10 @@ export default function AgentListingScreen() {
   };
   const selectCategory = (nextType: ListingCategory) => {
     setForm((current) => {
-      const nextTransaction = ['land', 'commercial'].includes(nextType)
-        && ['stay', 'both'].includes(current.transactionType)
-        ? 'rent'
-        : current.transactionType;
+      const nextTransactions = allowedTransactionOptions[nextType].map(([value]) => value);
+      const nextTransaction = nextTransactions.includes(current.transactionType)
+        ? current.transactionType
+        : nextTransactions[0];
       const next = {
         ...current,
         propertyType: nextType,

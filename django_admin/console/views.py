@@ -91,6 +91,8 @@ ADMIN_ACTION_FEATURES = {
     'user-role': 'access',
     'agent-status': 'agents',
     'business-status': 'businesses',
+    'business-publishing': 'businesses',
+    'business-document': 'businesses',
     'badge': 'badges',
     'report-status': 'reports',
     'review-status': 'reviews',
@@ -1369,6 +1371,7 @@ def user_detail(request, user_id):
         'user_badges': [],
         'user_listings': [],
         'user_bookings': [],
+        'owner_organizations': [],
         'user_verifications': [],
         'user_audit': [],
         'saved_homes': 0,
@@ -1409,6 +1412,20 @@ def user_detail(request, user_id):
         )
     if is_tenant:
         context['saved_homes'] = scalar('SELECT COUNT(*) FROM saved_listings WHERE user_id=%s', [user_id])
+    if 'property_owner' in roles:
+        context['owner_organizations'] = rows(
+            """SELECT b.id,b.legal_name,b.business_type,b.status,b.direct_publish_enabled,
+                      b.public_profile_enabled,b.created_at,
+                      (SELECT COUNT(*) FROM business_documents d
+                       WHERE d.business_id=b.id AND d.is_current=TRUE) document_count,
+                      (SELECT COUNT(*) FROM business_agent_invitations bai
+                       WHERE bai.business_id=b.id AND bai.status='accepted') agent_count,
+                      (SELECT COUNT(*) FROM listings l WHERE l.business_id=b.id
+                       AND l.deleted_at IS NULL) listing_count
+               FROM businesses b WHERE b.owner_user_id=%s AND b.business_type='owner'
+               ORDER BY b.created_at DESC,b.id DESC""",
+            [user_id],
+        )
     context['user_verifications'] = rows(
         'SELECT id,document_type,status,created_at,reviewed_at,expires_at,rejection_reason FROM identity_verifications WHERE user_id=%s ORDER BY created_at DESC LIMIT 20',
         [user_id],
@@ -1418,6 +1435,80 @@ def user_detail(request, user_id):
         [user_id],
     )
     return render(request, 'user_detail.html', context)
+
+
+@admin_required
+@feature_required('businesses')
+@never_cache
+def business_detail(request, business_id):
+    marketplace_url = os.getenv('MARKETPLACE_URL', 'http://127.0.0.1:8000').rstrip('/')
+    business_rows = rows(
+        """SELECT b.id,b.business_type,b.legal_name,b.registration_number,b.license_number,
+                  b.tax_identifier,b.country_code,b.status,b.direct_publish_enabled,
+                  b.public_profile_enabled,b.public_description,b.profile_image_url,
+                  b.created_at,b.updated_at,u.id owner_user_id,u.email owner_email,
+                  u.status owner_status,
+                  COALESCE(p.display_name,CONCAT(p.first_name,' ',p.last_name),u.email) owner_name,
+                  p.city owner_city,p.country_code owner_country,
+                  (SELECT CASE WHEN iv.status='approved' AND iv.expires_at IS NOT NULL
+                                      AND iv.expires_at<UTC_DATE()
+                               THEN 'expired' ELSE iv.status END
+                   FROM identity_verifications iv WHERE iv.user_id=u.id
+                   ORDER BY iv.created_at DESC,iv.id DESC LIMIT 1) identity_status,
+                  (SELECT iv.expires_at FROM identity_verifications iv WHERE iv.user_id=u.id
+                   ORDER BY iv.created_at DESC,iv.id DESC LIMIT 1) identity_expires_at
+           FROM businesses b JOIN users u ON u.id=b.owner_user_id
+           LEFT JOIN user_profiles p ON p.user_id=u.id WHERE b.id=%s""",
+        [business_id],
+    )
+    if not business_rows:
+        raise Http404('Organization not found')
+    business = business_rows[0]
+    business['profile_image_url'] = _admin_profile_image_url(business.get('profile_image_url'), marketplace_url)
+    business_documents = rows(
+        """SELECT id,document_type,original_filename,created_at FROM business_documents
+           WHERE business_id=%s AND is_current=TRUE ORDER BY document_type,created_at DESC""",
+        [business_id],
+    )
+    document_types = {document['document_type'] for document in business_documents}
+    business_agents = rows(
+        """SELECT bai.agent_user_id,bai.status,bai.organization_role,
+                  bai.can_manage_organization,bai.can_manage_properties,
+                  COALESCE(p.display_name,CONCAT(p.first_name,' ',p.last_name),u.email) name,
+                  u.email,ap.profile_image_url,p.avatar_url,p.city,p.country_code
+           FROM business_agent_invitations bai
+           JOIN users u ON u.id=bai.agent_user_id
+           LEFT JOIN user_profiles p ON p.user_id=u.id
+           LEFT JOIN agent_profiles ap ON ap.user_id=u.id
+           WHERE bai.business_id=%s ORDER BY bai.status,bai.invited_at DESC""",
+        [business_id],
+    )
+    for agent in business_agents:
+        agent['avatar_url'] = _admin_profile_image_url(
+            agent.get('avatar_url') or agent.get('profile_image_url'),
+            marketplace_url,
+        )
+    context = {
+        'section': 'businesses',
+        'sections': [(key, label) for key, label in CONSOLE_SECTIONS if key in admin_feature_permissions(request)],
+        'is_founder': is_founder_session(request),
+        'can_manage_listings': admin_has_feature_access(request, 'listings'),
+        'business': business,
+        'business_documents': business_documents,
+        'business_agents': business_agents,
+        'business_listings': rows(
+            """SELECT id,title,city,status,transaction_type,updated_at FROM listings
+               WHERE business_id=%s AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 50""",
+            [business_id],
+        ),
+        'required_documents': [
+            {'type': 'registration_certificate', 'label': 'Registration certificate', 'submitted': 'registration_certificate' in document_types},
+            {'type': 'tax_certificate', 'label': 'Tax certificate', 'submitted': 'tax_certificate' in document_types},
+            {'type': 'business_license', 'label': 'Business license', 'submitted': 'business_license' in document_types},
+        ],
+        'marketplace_url': marketplace_url,
+    }
+    return render(request, 'business_detail.html', context)
 
 
 def _admin_profile_image_url(value, marketplace_url):
@@ -1433,6 +1524,15 @@ def _admin_profile_image_url(value, marketplace_url):
     if any(segment in {'.', '..'} for segment in unquote(decoded_path).split('/')):
         return ''
     return f'{marketplace_url}{decoded_path}'
+
+
+def _owner_identity_is_current(user_id):
+    return bool(scalar(
+        """SELECT (status='approved' AND (expires_at IS NULL OR expires_at>=UTC_DATE()))
+           FROM identity_verifications WHERE user_id=%s
+           ORDER BY created_at DESC,id DESC LIMIT 1""",
+        [user_id],
+    ))
 
 
 @admin_required
@@ -1860,16 +1960,135 @@ def action(request, action):
                     raise ValueError('Choose a valid organization review decision')
                 if status == 'rejected' and not reason:
                     raise ValueError('Enter a reason when rejecting an organization')
-                if not rows(
-                    "SELECT id FROM businesses WHERE id=%s AND business_type IN ('agency','developer') FOR UPDATE",
+                business_rows = rows(
+                    """SELECT id,business_type,owner_user_id FROM businesses
+                       WHERE id=%s AND business_type IN ('owner','agency','developer') FOR UPDATE""",
                     [business_id],
-                ):
-                    raise ValueError('Organization application not found')
-                execute(
-                    "UPDATE businesses SET status=%s WHERE id=%s AND business_type IN ('agency','developer')",
-                    [status, business_id],
                 )
-                audit(f'business_verification_{status}', 'business', business_id, {'reason': reason or None})
+                if not business_rows:
+                    raise ValueError('Organization application not found')
+                business = business_rows[0]
+                if business['business_type'] == 'owner' and status == 'verified':
+                    required_docs = {'registration_certificate', 'tax_certificate', 'business_license'}
+                    submitted_docs = {
+                        row['document_type'] for row in rows(
+                            """SELECT DISTINCT document_type FROM business_documents
+                               WHERE business_id=%s AND is_current=TRUE""",
+                            [business_id],
+                        )
+                    }
+                    if not required_docs.issubset(submitted_docs) or not _owner_identity_is_current(business['owner_user_id']):
+                        raise ValueError('Approve the owner identity and review all required organization documents before verifying this organization')
+                execute(
+                    """UPDATE businesses SET status=%s,
+                         direct_publish_enabled=IF(%s='rejected' AND business_type='owner',FALSE,direct_publish_enabled)
+                       WHERE id=%s AND business_type IN ('owner','agency','developer')""",
+                    [status, status, business_id],
+                )
+                audit(f'business_verification_{status}', 'business', business_id, {
+                    'reason': reason or None,
+                    'ownerId': int(business['owner_user_id']),
+                    'businessType': business['business_type'],
+                })
+                if business['business_type'] == 'owner':
+                    notice_type = f'owner_business_{status}'
+                    notice_title = 'Organization verified' if status == 'verified' else 'Organization review update'
+                    notice_body = (
+                        'Your organization documents are verified. An administrator can now enable direct publishing after confirming your identity.'
+                        if status == 'verified'
+                        else f'Your organization was not approved. {reason}'
+                    )
+                    execute(
+                        """INSERT INTO notifications (user_id,type,title,body,data)
+                           VALUES (%s,%s,%s,%s,%s)""",
+                        [business['owner_user_id'], notice_type, notice_title, notice_body,
+                         json.dumps({'businessId': business_id, 'status': status})],
+                    )
+                    execute(
+                        """INSERT INTO notification_deliveries (user_id,type,status,delivered_at)
+                           VALUES (%s,%s,'in_app',UTC_TIMESTAMP())""",
+                        [business['owner_user_id'], notice_type],
+                    )
+            elif action == 'business-publishing':
+                business_id = int(request.POST.get('id', '0'))
+                enabled = request.POST.get('enabled') == '1'
+                business_rows = rows(
+                    """SELECT id,owner_user_id,status FROM businesses
+                       WHERE id=%s AND business_type='owner' FOR UPDATE""",
+                    [business_id],
+                ) if business_id > 0 else []
+                if not business_rows:
+                    raise ValueError('Owner organization not found')
+                business = business_rows[0]
+                if enabled:
+                    required_docs = {'registration_certificate', 'tax_certificate', 'business_license'}
+                    submitted_docs = {
+                        row['document_type'] for row in rows(
+                            """SELECT DISTINCT document_type FROM business_documents
+                               WHERE business_id=%s AND is_current=TRUE""",
+                            [business_id],
+                        )
+                    }
+                    if (
+                        business['status'] != 'verified'
+                        or not required_docs.issubset(submitted_docs)
+                        or not _owner_identity_is_current(business['owner_user_id'])
+                    ):
+                        raise ValueError('Direct publishing requires a verified organization, all current organization documents, and a current approved owner identity')
+                execute('UPDATE businesses SET direct_publish_enabled=%s WHERE id=%s', [enabled, business_id])
+                audit(
+                    'owner_direct_publishing_enabled' if enabled else 'owner_direct_publishing_disabled',
+                    'business',
+                    business_id,
+                    {'ownerId': int(business['owner_user_id'])},
+                )
+                notice_type = 'owner_direct_publishing_enabled' if enabled else 'owner_direct_publishing_disabled'
+                execute(
+                    """INSERT INTO notifications (user_id,type,title,body,data)
+                       VALUES (%s,%s,%s,%s,%s)""",
+                    [
+                        business['owner_user_id'],
+                        notice_type,
+                        'Direct publishing enabled' if enabled else 'Direct publishing disabled',
+                        'Your verified owner account can now publish eligible property listings without per-listing admin review.'
+                        if enabled else 'An administrator disabled direct publishing for your organization.',
+                        json.dumps({'businessId': business_id, 'enabled': enabled}),
+                    ],
+                )
+                execute(
+                    """INSERT INTO notification_deliveries (user_id,type,status,delivered_at)
+                       VALUES (%s,%s,'in_app',UTC_TIMESTAMP())""",
+                    [business['owner_user_id'], notice_type],
+                )
+            elif action == 'business-document':
+                document_id = int(request.POST.get('id', '0'))
+                document_rows = rows(
+                    """SELECT id,business_id FROM business_documents
+                       WHERE id=%s AND is_current=TRUE""",
+                    [document_id],
+                ) if document_id > 0 else []
+                if not document_rows:
+                    raise ValueError('Current organization document not found')
+                marketplace_url = os.getenv('MARKETPLACE_URL', 'http://127.0.0.1:8000').rstrip('/')
+                marketplace_origin = urlparse(marketplace_url)
+                if (
+                    not marketplace_origin.netloc
+                    or marketplace_origin.scheme not in {'http', 'https'}
+                    or (os.getenv('NODE_ENV') == 'production' and marketplace_origin.scheme != 'https')
+                ):
+                    raise ValueError('A secure marketplace URL is required to review organization documents')
+                token = secrets.token_urlsafe(32)
+                execute(
+                    """INSERT INTO business_document_download_tokens
+                       (token_hash,document_id,expires_at) VALUES (%s,%s,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 5 MINUTE))""",
+                    [hashlib.sha256(token.encode('ascii')).digest(), document_id],
+                )
+                audit('business_document_access_granted', 'business_document', document_id, {
+                    'businessId': int(document_rows[0]['business_id']),
+                })
+                return redirect(
+                    f'{marketplace_url}/api/admin/business-documents/{document_id}/document?{urlencode({"token": token})}'
+                )
             elif action == 'badge':
                 user_id = int(request.POST['id']); duration = request.POST.get('duration', '30'); label = request.POST.get('label', 'Featured agent').strip()[:80] or 'Featured agent'
                 if user_id < 1 or duration not in {'7', '30', '90', '365', 'forever', 'remove'}: raise ValueError('Choose a valid badge duration')
@@ -2475,6 +2694,8 @@ def action(request, action):
             'account-unlock': 'Account lockout cleared',
             'recovery-request': 'Password recovery request updated',
             'agent-status': f"Agent application {action_status}",
+            'business-status': f"Organization {action_status}",
+            'business-publishing': 'Owner direct publishing enabled' if request.POST.get('enabled') == '1' else 'Owner direct publishing disabled',
             'badge': 'Agent badge removed' if request.POST.get('duration') == 'remove' else 'Agent badge updated',
             'report-status': f"Safety report marked {action_status}",
             'review-status': f"Review marked {action_status}",
@@ -2566,7 +2787,11 @@ def action(request, action):
         and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()}, require_https=request.is_secure())
     ):
         return redirect(return_to)
-    if return_to.startswith('/admin/users/') and return_to.endswith('/') and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+    if (
+        (return_to.startswith('/admin/users/') or return_to.startswith('/admin/organizations/'))
+        and return_to.endswith('/')
+        and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()}, require_https=request.is_secure())
+    ):
         return redirect(return_to)
     if re.fullmatch(r'/admin/admins/\d+/', return_to) and url_has_allowed_host_and_scheme(return_to, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
         return redirect(return_to)

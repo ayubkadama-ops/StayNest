@@ -149,6 +149,19 @@ export default function OwnerOrganizationAgentsScreen() {
                     <Text style={styles.meta}>{agent.email} · {agent.status.replace(/_/g, ' ')}</Text>
                     <Text style={styles.meta}>{agent.source === 'owner_created' ? 'Owner-created account' : `Independent agent · ${agent.organizationRole}`}</Text>
                   </View>
+                  <Link
+                    href={{
+                      pathname: '/compose-message',
+                      params: {
+                        id: String(agent.userId),
+                        name: [agent.firstName, agent.lastName].filter(Boolean).join(' ') || agent.label,
+                      },
+                    }}
+                    asChild>
+                    <Pressable accessibilityRole="link" style={styles.secondaryButton}>
+                      <Text style={styles.secondaryText}>Message</Text>
+                    </Pressable>
+                  </Link>
                   {agent.source === 'independent' && agent.status !== 'revoked' ? (
                     <View style={styles.actions}>
                       {agent.status === 'accepted' ? (

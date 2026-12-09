@@ -1177,6 +1177,9 @@ const requireAuth = async (req, res, next) => {
   if (req.session.user.id) {
     const [[account]] = await pool.query(
       `SELECT u.status, ap.approval_status professionalApprovalStatus,
+              EXISTS(SELECT 1 FROM identity_verifications iv
+                WHERE iv.user_id=u.id AND iv.status='approved'
+                  AND (iv.expires_at IS NULL OR iv.expires_at>=CURRENT_DATE())) ownerIdentityApproved,
               GROUP_CONCAT(DISTINCT r.name ORDER BY r.name SEPARATOR ',') roles
        FROM users u
        LEFT JOIN user_roles ur ON ur.user_id=u.id
@@ -1199,6 +1202,7 @@ const requireAuth = async (req, res, next) => {
     req.session.user.professionalApprovalStatus = roles.some(role => professionalRoles.includes(role))
       ? account.professionalApprovalStatus || 'approved'
       : null;
+    req.session.user.ownerIdentityApproved = Boolean(account.ownerIdentityApproved);
     req.session.user.professionalApprovalContact = roles.some(role => professionalRoles.includes(role))
       && req.session.user.professionalApprovalStatus !== 'approved'
       ? approvalContact
@@ -1282,7 +1286,9 @@ const requireAgentAccess = (permission) => (req, res, next) => {
     }
     return res.status(403).json({ error: `Your sub-agent account is not allowed to perform: ${permission}` });
   }
-  if (requiresProfessionalApproval(permission, req.method)) {
+  const verifiedOwner = req.session.user?.roles?.includes('property_owner')
+    && req.session.user.ownerIdentityApproved === true;
+  if (requiresProfessionalApproval(permission, req.method) && !verifiedOwner) {
     const approvalError = professionalApprovalFailure(
       req.session.user.professionalApprovalStatus || 'pending',
       approvalContact
@@ -1296,10 +1302,28 @@ const requireOrganizationListingAccess = async (req, res, next) => {
   if (!listingId || !req.session.user?.id) return next();
   try {
     const [[listing]] = await pool.execute(
-      'SELECT id,owner_user_id ownerId,business_id businessId,agent_user_id agentId FROM listings WHERE id=? AND deleted_at IS NULL',
+      'SELECT id,owner_user_id ownerId,business_id businessId,agent_user_id agentId,managing_agent_id managingAgentId FROM listings WHERE id=? AND deleted_at IS NULL',
       [listingId],
     );
-    if (!listing?.businessId || Number(listing.ownerId) === Number(req.session.user.id)) return next();
+    const userId = Number(agentOwnerId(req));
+    if (!listing || Number(listing.ownerId) === userId || Number(listing.agentId) === userId) return next();
+    if (Number(listing.managingAgentId) === userId) {
+      const [[assignment]] = await pool.execute(
+        `SELECT status,permissions_json permissions FROM listing_agent_invitations
+         WHERE listing_id=? AND owner_user_id=? AND agent_user_id=?`,
+        [listingId, listing.ownerId, userId],
+      );
+      let permissions = assignment?.permissions;
+      if (typeof permissions === 'string') {
+        try { permissions = JSON.parse(permissions); } catch { permissions = []; }
+      }
+      const requiredPermission = req.path.includes('/media') ? 'media.manage' : 'listings.manage';
+      if (assignment?.status === 'accepted'
+        && (permissions === null || permissions === undefined
+          || Array.isArray(permissions) && permissions.includes(requiredPermission))) return next();
+      return res.status(403).json({ error: `Your property access does not include ${requiredPermission}.` });
+    }
+    if (!listing.businessId) return next();
     const [[membership]] = await pool.execute(
       `SELECT status,organization_role role
        FROM business_agent_invitations
@@ -1346,12 +1370,29 @@ const requireOrganizationBookingAccess = async (req, res, next) => {
   if (!bookingId || !userId) return next();
   try {
     const [[listing]] = await pool.execute(
-      `SELECT l.id,l.owner_user_id ownerId,l.business_id businessId,l.agent_user_id agentId
+      `SELECT l.id,l.owner_user_id ownerId,l.business_id businessId,l.agent_user_id agentId,
+         l.managing_agent_id managingAgentId
        FROM bookings b JOIN listings l ON l.id=b.listing_id
        WHERE b.id=? AND l.deleted_at IS NULL`,
       [bookingId],
     );
-    if (!listing?.businessId || Number(listing.ownerId) === Number(agentOwnerId(req))) return next();
+    const assignedAgentId = Number(agentOwnerId(req));
+    if (!listing || Number(listing.ownerId) === assignedAgentId) return next();
+    if (Number(listing.managingAgentId) === assignedAgentId) {
+      const [[assignment]] = await pool.execute(
+        'SELECT status,permissions_json permissions FROM listing_agent_invitations WHERE listing_id=? AND owner_user_id=? AND agent_user_id=?',
+        [listing.id, listing.ownerId, assignedAgentId],
+      );
+      let permissions = assignment?.permissions;
+      if (typeof permissions === 'string') {
+        try { permissions = JSON.parse(permissions); } catch { permissions = []; }
+      }
+      if (assignment?.status === 'accepted'
+        && (permissions == null || Array.isArray(permissions)
+          && (permissions.includes('bookings.view') || permissions.includes('bookings.manage')))) return next();
+      return res.status(403).json({ error: 'Your property access does not include booking management.' });
+    }
+    if (!listing.businessId) return next();
     const [[membership]] = await pool.execute(
       `SELECT status,organization_role role FROM business_agent_invitations
        WHERE business_id=? AND agent_user_id=?`,
@@ -2090,6 +2131,7 @@ app.get('/api/agents/:id/profile', async (req, res, next) => {
   try {
     const [[profile]] = await pool.query(
       `SELECT u.id, u.email, p.first_name firstName, p.last_name lastName, p.avatar_url avatarUrl, p.city,
+        p.owner_profile_enabled ownerProfileEnabled,
         EXISTS(SELECT 1 FROM user_roles ownerRole JOIN roles ownerRoleName ON ownerRoleName.id=ownerRole.role_id
           WHERE ownerRole.user_id=u.id AND ownerRoleName.name='property_owner') isOwner,
         COALESCE(NULLIF(ap.phone,''),NULLIF(u.phone,'')) phone,
@@ -2109,6 +2151,13 @@ app.get('/api/agents/:id/profile', async (req, res, next) => {
       [req.params.id]
     );
     if (!profile) return res.status(404).json({ error: 'Agent profile not found' });
+    if (profile.isOwner && !profile.ownerProfileEnabled) {
+      return res.status(404).json({ error: 'This owner profile is not public.' });
+    }
+    if (profile.isOwner) {
+      profile.email = null;
+      profile.phone = null;
+    }
     const [posts] = await pool.query(
       `SELECT l.id, l.title, l.description, l.city, l.currency, l.nightly_price nightlyPrice, l.monthly_price monthlyPrice, l.yearly_price yearlyPrice, l.status,
         EXISTS(SELECT 1 FROM listing_featured_promotions featured
@@ -2125,11 +2174,21 @@ app.get('/api/agents/:id/profile', async (req, res, next) => {
           GREATEST(0, 2 - TIMESTAMPDIFF(DAY, COALESCE(l.published_at, l.created_at), UTC_TIMESTAMP()) / 30), 3) rankScore
        FROM listings l
        WHERE (l.agent_user_id=? OR l.owner_user_id=?)
+         AND (?=0 OR l.status='published')
          AND (l.status="published" OR (l.status="pending_review" AND ?=?))
          AND (l.status<>"published" OR ${listingPlanVisibilitySql('l')})
        ORDER BY isFeatured DESC, rankScore DESC, l.created_at DESC`,
-      [req.session.user?.id || 0, req.params.id, req.params.id, req.session.user?.id || 0, req.params.id]
+      [req.session.user?.id || 0, req.params.id, req.params.id, Number(Boolean(profile.isOwner)), req.session.user?.id || 0, req.params.id]
     );
+    const [organizations] = profile.isOwner
+      ? await pool.query(
+        `SELECT id,legal_name legalName,profile_image_url profileImageUrl,public_description publicDescription
+         FROM businesses WHERE owner_user_id=? AND business_type='owner'
+           AND status='verified' AND public_profile_enabled=TRUE
+         ORDER BY legal_name`,
+        [req.params.id],
+      )
+      : [[]];
     let following = false;
     if (req.session.user) {
       const [[follow]] = await pool.query('SELECT 1 AS followed FROM agent_follows WHERE follower_user_id=? AND agent_user_id=?', [req.session.user.id, req.params.id]);
@@ -2147,7 +2206,7 @@ app.get('/api/agents/:id/profile', async (req, res, next) => {
        ORDER BY r.created_at DESC LIMIT 10`,
       [req.params.id]
     );
-    res.json({ profile, listings: posts, posts, reviews, following });
+    res.json({ profile, listings: posts, posts, reviews, following, organizations });
   } catch (error) { next(error); }
 });
 
@@ -3002,6 +3061,10 @@ app.get('/api/owner/dashboard', requireAuth, requireRole('property_owner'), asyn
   try {
     const ownerId = req.session.user.id;
     const organization = await getOwnerOrganizationData(pool, ownerId);
+    const [[ownerProfile]] = await pool.execute(
+      'SELECT owner_profile_enabled publicProfileEnabled FROM user_profiles WHERE user_id=?',
+      [ownerId],
+    );
     const [[summary]] = await pool.execute(
       `SELECT
         COUNT(*) totalListings,
@@ -3034,14 +3097,33 @@ app.get('/api/owner/dashboard', requireAuth, requireRole('property_owner'), asyn
     res.json({
       identity: organization.identity,
       organization: organization.business,
-      canPublishDirectly: req.session.user.professionalApprovalStatus === 'approved'
-        && canOwnerPublishDirectly({
+      publicProfileEnabled: ownerProfile?.publicProfileEnabled === true || ownerProfile?.publicProfileEnabled === 1,
+      canPublishDirectly: canOwnerPublishDirectly({
           role: 'property_owner',
           ...organization.publication
         }),
       summary: Object.fromEntries(Object.entries(summary).map(([key, value]) => [key, Number(value || 0)])),
       listings
     });
+  } catch (error) { next(error); }
+});
+
+app.patch('/api/owner/profile', requireAuth, requireRole('property_owner'), async (req, res, next) => {
+  const enabled = req.body?.publicProfileEnabled;
+  if (typeof enabled !== 'boolean') {
+    return res.status(400).json({ error: 'Choose whether your owner profile should be public.' });
+  }
+  try {
+    const [result] = await pool.execute(
+      'UPDATE user_profiles SET owner_profile_enabled=? WHERE user_id=?',
+      [enabled, req.session.user.id],
+    );
+    if (!result.affectedRows) {
+      const [[profile]] = await pool.execute('SELECT user_id FROM user_profiles WHERE user_id=?', [req.session.user.id]);
+      if (!profile) return res.status(404).json({ error: 'Your owner profile could not be found.' });
+    }
+    await audit(req, 'owner_public_profile_updated', 'user_profile', req.session.user.id, { enabled });
+    res.json({ ok: true, publicProfileEnabled: enabled });
   } catch (error) { next(error); }
 });
 
@@ -3869,19 +3951,19 @@ app.get('/api/host/listings', requireAuth, requireAgentAccess('listings.manage')
        FROM listings l
        JOIN property_types pt ON pt.id=l.property_type_id
        LEFT JOIN listing_verifications v ON v.listing_id=l.id
-       WHERE (l.owner_user_id=? OR l.agent_user_id=?
+       WHERE (l.owner_user_id=? OR l.agent_user_id=? OR l.managing_agent_id=?
          OR EXISTS (SELECT 1 FROM business_agent_invitations team
            WHERE team.business_id=l.business_id AND team.agent_user_id=?
              AND team.status='accepted' AND team.organization_role='manager'))
          AND l.deleted_at IS NULL
-         AND (l.business_id IS NULL OR l.owner_user_id=?
+         AND (l.business_id IS NULL OR l.owner_user_id=? OR l.managing_agent_id=?
            OR EXISTS (SELECT 1 FROM business_agent_invitations active_team
              WHERE active_team.business_id=l.business_id AND active_team.agent_user_id=?
                AND active_team.status='accepted'
                AND (active_team.organization_role='manager' OR l.agent_user_id=?)))
        ORDER BY l.updated_at DESC`,
-      [agentOwnerId(req), agentOwnerId(req), req.session.user.id,
-        agentOwnerId(req), req.session.user.id, req.session.user.id]
+      [agentOwnerId(req), agentOwnerId(req), agentOwnerId(req), req.session.user.id,
+        agentOwnerId(req), agentOwnerId(req), req.session.user.id, req.session.user.id]
     );
     res.json({ listings: rows });
   } catch (error) { next(error); }
@@ -3901,12 +3983,12 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
        JOIN property_types pt ON pt.id=l.property_type_id
        LEFT JOIN property_groups pg ON pg.id=l.property_group_id
        LEFT JOIN property_types groupType ON groupType.id=pg.property_type_id
-       WHERE l.id=? AND (l.owner_user_id=? OR l.agent_user_id=?
+       WHERE l.id=? AND (l.owner_user_id=? OR l.agent_user_id=? OR l.managing_agent_id=?
          OR EXISTS (SELECT 1 FROM business_agent_invitations manager
            WHERE manager.business_id=l.business_id AND manager.agent_user_id=?
              AND manager.status='accepted' AND manager.organization_role='manager'))
        FOR UPDATE`,
-      [listingId, agentOwnerId(req), agentOwnerId(req), req.session.user.id]
+      [listingId, agentOwnerId(req), agentOwnerId(req), agentOwnerId(req), req.session.user.id]
     );
     if (!listing) {
       await connection.rollback();
@@ -4205,12 +4287,12 @@ app.delete('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.
     if (!listingId) return res.status(400).json({ error: 'Choose a valid listing' });
     const [result] = await pool.execute(
       `UPDATE listings SET status='archived', deleted_at=UTC_TIMESTAMP()
-       WHERE id=? AND (owner_user_id=? OR agent_user_id=?
+       WHERE id=? AND (owner_user_id=? OR agent_user_id=? OR managing_agent_id=?
          OR EXISTS (SELECT 1 FROM business_agent_invitations manager
            WHERE manager.business_id=listings.business_id AND manager.agent_user_id=?
              AND manager.status='accepted' AND manager.organization_role='manager'))
          AND status!='archived' AND deleted_at IS NULL`,
-      [listingId, agentOwnerId(req), agentOwnerId(req), req.session.user.id]
+      [listingId, agentOwnerId(req), agentOwnerId(req), agentOwnerId(req), req.session.user.id]
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Listing not found or already archived' });
     await audit(req, 'agent_listing_archived', 'listing', listingId);
@@ -4592,7 +4674,6 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
       return res.status(403).json({ error: 'You cannot link this property to that organization.' });
     }
     const directPublishing = ownerAuthorized
-      && req.session.user.professionalApprovalStatus === 'approved'
       && canOwnerPublishDirectly({
       role: 'property_owner',
       ...ownerPublicationData.publication
@@ -4793,15 +4874,23 @@ app.get('/api/host/bookings', requireAuth, requireAgentAccess('bookings.view'), 
        WHERE (b.host_user_id=? OR EXISTS (
            SELECT 1 FROM business_agent_invitations manager
            WHERE manager.business_id=l.business_id AND manager.agent_user_id=?
-             AND manager.status='accepted' AND manager.organization_role='manager'))
-         AND (l.business_id IS NULL OR l.owner_user_id=?
+             AND manager.status='accepted' AND manager.organization_role='manager')
+         OR (l.managing_agent_id=? AND EXISTS (
+           SELECT 1 FROM listing_agent_invitations access
+           WHERE access.listing_id=l.id AND access.agent_user_id=?
+             AND access.status='accepted'
+             AND (access.permissions_json IS NULL
+               OR JSON_CONTAINS(access.permissions_json, JSON_QUOTE('bookings.view'))
+               OR JSON_CONTAINS(access.permissions_json, JSON_QUOTE('bookings.manage'))))))
+         AND (l.business_id IS NULL OR l.owner_user_id=? OR l.managing_agent_id=?
            OR EXISTS (SELECT 1 FROM business_agent_invitations team
              WHERE team.business_id=l.business_id AND team.agent_user_id=?
                AND team.status='accepted'
                AND (team.organization_role='manager' OR l.agent_user_id=?)))
        ORDER BY b.created_at DESC, b.id DESC
        LIMIT ${visibility.limit} OFFSET ${visibility.offset}`,
-      [agentOwnerId(req), req.session.user.id, agentOwnerId(req), req.session.user.id, req.session.user.id],
+      [agentOwnerId(req), req.session.user.id, agentOwnerId(req), agentOwnerId(req),
+        agentOwnerId(req), agentOwnerId(req), req.session.user.id, req.session.user.id],
     );
     res.json({
       bookings: rows,
@@ -4834,8 +4923,14 @@ app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'),
          SELECT 1 FROM business_agent_invitations manager
          WHERE manager.business_id=l.business_id AND manager.agent_user_id=?
            AND manager.status='accepted' AND manager.organization_role='manager'
-       ))
-         AND (l.business_id IS NULL OR l.owner_user_id=?
+       ) OR (l.managing_agent_id=? AND EXISTS (
+         SELECT 1 FROM listing_agent_invitations access
+         WHERE access.listing_id=l.id AND access.agent_user_id=?
+           AND access.status='accepted'
+           AND (access.permissions_json IS NULL
+             OR JSON_CONTAINS(access.permissions_json, JSON_QUOTE('bookings.view'))
+             OR JSON_CONTAINS(access.permissions_json, JSON_QUOTE('bookings.manage'))))))
+         AND (l.business_id IS NULL OR l.owner_user_id=? OR l.managing_agent_id=?
            OR EXISTS (SELECT 1 FROM business_agent_invitations team
              WHERE team.business_id=l.business_id AND team.agent_user_id=?
                AND team.status='accepted'
@@ -4843,8 +4938,9 @@ app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'),
          AND (? IS NULL OR b.id=?)
        ORDER BY b.created_at DESC, b.id DESC
        LIMIT ${visibility.limit} OFFSET ${visibility.offset}`,
-      [agentOwnerId(req), req.session.user.id, agentOwnerId(req),
-        req.session.user.id, req.session.user.id, requestedBookingId, requestedBookingId],
+      [agentOwnerId(req), req.session.user.id, agentOwnerId(req), agentOwnerId(req),
+        agentOwnerId(req), agentOwnerId(req), req.session.user.id, req.session.user.id,
+        req.session.user.id, requestedBookingId, requestedBookingId],
     );
     res.json({
       bookings,
@@ -5022,9 +5118,11 @@ app.post('/api/owner/listings/:id/invite-agent', requireAuth, requireAgentAccess
     );
     if (!agent) return res.status(400).json({ error: 'Choose an active agent account' });
     await pool.execute(
-      `INSERT INTO listing_agent_invitations (listing_id,owner_user_id,agent_user_id,status)
-       VALUES (?, ?, ?, 'pending')
-       ON DUPLICATE KEY UPDATE status='pending',invited_at=UTC_TIMESTAMP(),responded_at=NULL`,
+      `INSERT INTO listing_agent_invitations
+       (listing_id,owner_user_id,agent_user_id,status,request_direction,permissions_json)
+       VALUES (?, ?, ?, 'pending','owner_invited',JSON_ARRAY('listings.manage','media.manage','bookings.view','bookings.manage','messages.send'))
+       ON DUPLICATE KEY UPDATE status='pending',request_direction='owner_invited',
+         permissions_json=VALUES(permissions_json),invited_at=UTC_TIMESTAMP(),responded_at=NULL`,
       [listingId, agentOwnerId(req), agentId]
     );
     await notifyUser(agentId, {
@@ -5034,8 +5132,131 @@ app.post('/api/owner/listings/:id/invite-agent', requireAuth, requireAgentAccess
       data: { listingId, ownerId: agentOwnerId(req) }
     });
     await audit(req, 'listing_agent_invitation_sent', 'listing', listingId, { agentId });
-    res.status(201).json({ ok: true });
+    res.status(201).json({ ok: true, status: 'pending' });
   } catch (error) { next(error); }
+});
+
+app.post('/api/agent/listings/:id/request-management', requireAuth, requireAgentAccess('listings.manage'), async (req, res, next) => {
+  try {
+    if (!req.session.user.roles.includes('agent')) {
+      return res.status(403).json({ error: 'An agent account is required to request property access.' });
+    }
+    const listingId = positiveId(req.params.id);
+    if (!listingId) return res.status(400).json({ error: 'Choose a valid property.' });
+    const [[listing]] = await pool.execute(
+      `SELECT id,owner_user_id ownerId,title,status FROM listings
+       WHERE id=? AND status='published' AND deleted_at IS NULL`,
+      [listingId],
+    );
+    if (!listing || Number(listing.ownerId) === Number(agentOwnerId(req))) {
+      return res.status(404).json({ error: 'This property is not available for an access request.' });
+    }
+    const [[existing]] = await pool.execute(
+      'SELECT id,status,request_direction FROM listing_agent_invitations WHERE listing_id=? AND agent_user_id=?',
+      [listingId, agentOwnerId(req)],
+    );
+    if (existing?.status === 'accepted') {
+      return res.status(409).json({ error: 'You already have access to manage this property.' });
+    }
+    if (existing?.status === 'pending') {
+      return res.status(409).json({ error: 'An invitation or access request is already pending for this property.' });
+    }
+    await pool.execute(
+      `INSERT INTO listing_agent_invitations
+       (listing_id,owner_user_id,agent_user_id,status,request_direction,permissions_json)
+       VALUES (?, ?, ?, 'pending','agent_requested',JSON_ARRAY('listings.manage','media.manage','bookings.view','messages.send'))
+       ON DUPLICATE KEY UPDATE owner_user_id=VALUES(owner_user_id),status='pending',
+         request_direction='agent_requested',permissions_json=VALUES(permissions_json),
+         invited_at=UTC_TIMESTAMP(),responded_at=NULL`,
+      [listingId, listing.ownerId, agentOwnerId(req)],
+    );
+    await notifyUser(listing.ownerId, {
+      type: 'listing_agent_access_request',
+      title: 'Agent requested property access',
+      body: `${req.session.user.firstName || 'An agent'} requested access to "${listing.title}".`,
+      data: { listingId, agentId: agentOwnerId(req) },
+    });
+    await audit(req, 'listing_agent_access_requested', 'listing', listingId);
+    res.status(201).json({ ok: true, status: 'pending' });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/owner/access-requests', requireAuth, requireAgentAccess('listings.manage'), async (req, res, next) => {
+  try {
+    const [requests] = await pool.execute(
+      `SELECT lai.id,lai.listing_id listingId,lai.agent_user_id agentId,lai.invited_at requestedAt,
+         l.title,l.city,p.first_name firstName,p.last_name lastName,p.avatar_url profileImageUrl,
+         u.email,ap.profile_image_url agentProfileImageUrl
+       FROM listing_agent_invitations lai
+       JOIN listings l ON l.id=lai.listing_id
+       JOIN users u ON u.id=lai.agent_user_id
+       LEFT JOIN user_profiles p ON p.user_id=u.id
+       LEFT JOIN agent_profiles ap ON ap.user_id=u.id
+       WHERE lai.owner_user_id=? AND lai.request_direction='agent_requested' AND lai.status='pending'
+         AND l.deleted_at IS NULL
+       ORDER BY lai.invited_at DESC`,
+      [agentOwnerId(req)],
+    );
+    res.json({ requests: requests.map(request => ({
+      ...request,
+      listingId: Number(request.listingId),
+      agentId: Number(request.agentId),
+      profileImageUrl: request.agentProfileImageUrl || request.profileImageUrl || null,
+    })) });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/owner/access-requests/:id/decision', requireAuth, requireAgentAccess('listings.manage'), async (req, res, next) => {
+  const requestId = positiveId(req.params.id);
+  const status = req.body.status === 'accepted' ? 'accepted' : req.body.status === 'declined' ? 'declined' : null;
+  const availablePermissions = new Set(['listings.manage','media.manage','bookings.view','bookings.manage','messages.send']);
+  const permissions = Array.isArray(req.body.permissions)
+    ? [...new Set(req.body.permissions.filter(permission => availablePermissions.has(permission)))]
+    : [];
+  if (!requestId || !status) return res.status(400).json({ error: 'Choose a valid access request decision.' });
+  if (status === 'accepted' && !permissions.includes('listings.manage')) {
+    return res.status(400).json({ error: 'Approved access must include property management.' });
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [[request]] = await connection.execute(
+      `SELECT lai.id,lai.listing_id listingId,lai.agent_user_id agentId,lai.owner_user_id ownerId,
+         l.title FROM listing_agent_invitations lai JOIN listings l ON l.id=lai.listing_id
+       WHERE lai.id=? AND lai.owner_user_id=? AND lai.request_direction='agent_requested'
+         AND lai.status='pending' AND l.deleted_at IS NULL FOR UPDATE`,
+      [requestId, agentOwnerId(req)],
+    );
+    if (!request) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Pending access request not found.' });
+    }
+    await connection.execute(
+      `UPDATE listing_agent_invitations SET status=?,permissions_json=?,responded_at=UTC_TIMESTAMP()
+       WHERE id=?`,
+      [status, JSON.stringify(status === 'accepted' ? permissions : []), requestId],
+    );
+    if (status === 'accepted') {
+      await connection.execute(
+        'UPDATE listings SET managing_agent_id=? WHERE id=? AND owner_user_id=?',
+        [request.agentId, request.listingId, request.ownerId],
+      );
+    }
+    await connection.commit();
+    await audit(req, `listing_agent_access_${status}`, 'listing', request.listingId, { requestId });
+    void notifyUser(request.agentId, {
+      type: `listing_agent_access_${status}`,
+      title: status === 'accepted' ? 'Property access approved' : 'Property access declined',
+      body: status === 'accepted'
+        ? `The owner approved your access to "${request.title}".`
+        : `The owner declined your access request for "${request.title}".`,
+      data: { listingId: Number(request.listingId), permissions: status === 'accepted' ? permissions : [] },
+    }).catch(error => console.error('Agent access decision notification failed:', error.message));
+    res.json({ ok: true, status, permissions: status === 'accepted' ? permissions : [] });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally { connection.release(); }
 });
 
 app.post('/api/owner/listings/:id/revoke-agent', requireAuth, requireAgentAccess('listings.manage'), async (req, res, next) => {
@@ -5075,7 +5296,8 @@ app.get('/api/agent/invitations', requireAuth, requireAgentAccess('listings.mana
               l.title,COALESCE(p.first_name,'') ownerFirstName,COALESCE(p.last_name,'') ownerLastName
        FROM listing_agent_invitations lai JOIN listings l ON l.id=lai.listing_id
        LEFT JOIN user_profiles p ON p.user_id=lai.owner_user_id
-       WHERE lai.agent_user_id=? ORDER BY lai.invited_at DESC`,
+       WHERE lai.agent_user_id=? AND lai.request_direction='owner_invited'
+       ORDER BY lai.invited_at DESC`,
       [agentOwnerId(req)]
     );
     res.json({ invitations });
@@ -5090,7 +5312,8 @@ app.post('/api/agent/invitations/:id/decision', requireAuth, requireAgentAccess(
     const [[invitation]] = await pool.execute(
       `SELECT lai.id,lai.listing_id,lai.owner_user_id,l.title
        FROM listing_agent_invitations lai JOIN listings l ON l.id=lai.listing_id
-       WHERE lai.id=? AND lai.agent_user_id=? AND lai.status="pending"`,
+       WHERE lai.id=? AND lai.agent_user_id=? AND lai.status='pending'
+         AND lai.request_direction='owner_invited'`,
       [invitationId, agentOwnerId(req)]
     );
     if (!invitation) return res.status(404).json({ error: 'Invitation not found' });
@@ -6722,10 +6945,15 @@ app.get('/api/admin/users/:id', requireAuth, requireAdminAccess('users'), async 
       })
       .slice(0, 30)
       .map(({ action, entityType, entityId, createdAt }) => ({ action, entityType, entityId, createdAt }));
+    const roles = String(account.roles || '').split(',').map(role => role.trim()).filter(Boolean);
+    const ownerOrganizations = roles.includes('property_owner')
+      ? await getOwnerOrganizationsData(pool, userId)
+      : { organizations: [] };
     res.json({
       user: {
         ...account,
-        roles: String(account.roles || '').split(',').map((role) => role.trim()).filter(Boolean),
+        roles,
+        ownerOrganizations: ownerOrganizations.organizations,
       },
       activity,
     });

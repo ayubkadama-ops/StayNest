@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -19,6 +20,8 @@ import AdminImagePreview from '@/components/AdminImagePreview';
 import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   assignAdminUserRole,
+  decideAdminBusiness,
+  getAdminBusinessDocumentUrl,
   getAdminUserDetail,
   permanentlyDeleteAdminUser,
   removeAdminUserRole,
@@ -289,6 +292,46 @@ export default function AdminUserDetailScreen() {
       ],
     );
   };
+  const reviewOrganization = async (businessId: number, status: 'verified' | 'rejected') => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await decideAdminBusiness(
+        businessId,
+        status,
+        status === 'rejected' ? 'Rejected by administrator after reviewing the organization documents.' : '',
+      );
+      setRefreshKey((key) => key + 1);
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The organization decision could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirmOrganizationDecision = (businessId: number, status: 'verified' | 'rejected') => {
+    Alert.alert(
+      `${status === 'verified' ? 'Approve' : 'Reject'} organization?`,
+      status === 'verified'
+        ? 'This verifies the organization and allows eligible owner features.'
+        : 'This rejects the organization. The owner can submit corrected documents later.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: status === 'verified' ? 'Approve' : 'Reject',
+          style: status === 'rejected' ? 'destructive' : 'default',
+          onPress: () => { void reviewOrganization(businessId, status); },
+        },
+      ],
+    );
+  };
+  const openOrganizationDocument = async (documentId: number) => {
+    try {
+      await Linking.openURL(await getAdminBusinessDocumentUrl(documentId));
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The organization document could not be opened.');
+    }
+  };
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -414,6 +457,65 @@ export default function AdminUserDetailScreen() {
           <Text style={styles.note}>Document images and full identification numbers are intentionally not shown on this screen.</Text>
         </DetailSection>
 
+        {account.roles.includes('property_owner') ? (
+          <DetailSection title="Owner organizations">
+            {account.ownerOrganizations.length ? account.ownerOrganizations.map((organization) => (
+              <View key={organization.id} style={styles.organizationCard}>
+                <View style={styles.organizationHeading}>
+                  {organization.profileImageUrl ? (
+                    <AdminImagePreview title={`${organization.legalName} profile photo`} imageUrl={resolveMediaUrl(organization.profileImageUrl, 120)}>
+                      <Image source={{ uri: resolveMediaUrl(organization.profileImageUrl, 120) || undefined }} style={styles.organizationAvatar} />
+                    </AdminImagePreview>
+                  ) : null}
+                  <View style={styles.organizationCopy}>
+                    <Text style={styles.detailValue}>{organization.legalName}</Text>
+                    <Text style={styles.meta}>{`#${organization.id} · ${organization.status.toUpperCase()} · ${organization.publicProfileEnabled ? 'Public profile' : 'Private profile'}`}</Text>
+                    <Text style={styles.meta}>{`Registration: ${organization.registrationNumber || 'Not provided'}`}</Text>
+                  </View>
+                </View>
+                {organization.documents.length ? organization.documents.map((document) => (
+                  <View key={document.id} style={styles.organizationRow}>
+                    <View style={styles.organizationCopy}>
+                      <Text style={styles.detailValue}>{document.documentType.replaceAll('_', ' ')}</Text>
+                      <Text style={styles.meta}>{document.filename || formatValue(document.createdAt)}</Text>
+                    </View>
+                    <Pressable accessibilityRole="button" disabled={busy} onPress={() => { void openOrganizationDocument(document.id); }} style={styles.roleButton}>
+                      <Text style={styles.roleButtonText}>View</Text>
+                    </Pressable>
+                  </View>
+                )) : <Text style={styles.note}>No current organization documents.</Text>}
+                <Text style={styles.meta}>{`${organization.properties.length} properties · ${organization.agents.length} agents`}</Text>
+                {organization.properties.map((property) => (
+                  <View key={property.id} style={styles.activityRow}>
+                    <Text style={styles.activityTitle}>{property.title}</Text>
+                    <Text style={styles.meta}>{[property.propertyType, property.city, property.status.replaceAll('_', ' ')].filter(Boolean).join(' · ')}</Text>
+                  </View>
+                ))}
+                {organization.agents.length ? organization.agents.map((agent) => (
+                  <View key={`${organization.id}-${agent.userId}`} style={styles.agentRow}>
+                    {agent.profileImageUrl ? <Image source={{ uri: resolveMediaUrl(agent.profileImageUrl, 80) || undefined }} style={styles.agentAvatar} /> : null}
+                    <View style={styles.organizationCopy}>
+                      <Text style={styles.detailValue}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ') || agent.email || `Agent #${agent.userId}`}</Text>
+                      <Text style={styles.meta}>{[agent.city, agent.organizationRole, agent.status].filter(Boolean).join(' · ')}</Text>
+                      <Text style={styles.meta}>{`Organization access: ${agent.canManageOrganization ? 'manage' : 'no'} · Property access: ${agent.canManageProperties ? 'manage' : 'no'}`}</Text>
+                    </View>
+                  </View>
+                )) : null}
+                {organization.status !== 'verified' ? (
+                  <View style={styles.organizationActions}>
+                    <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmOrganizationDecision(organization.id, 'verified')} style={styles.roleButton}>
+                      <Text style={styles.roleButtonText}>Approve organization</Text>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" disabled={busy} onPress={() => confirmOrganizationDecision(organization.id, 'rejected')} style={[styles.roleButton, styles.roleRemoveButton]}>
+                      <Text style={[styles.roleButtonText, styles.roleRemoveText]}>Reject</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </View>
+            )) : <Text style={styles.bodyText}>This owner has not registered an organization.</Text>}
+          </DetailSection>
+        ) : null}
+
         <DetailSection title="Recent account history">
           {account.activity.length ? account.activity.map((item, index) => (
             <View key={`${item.action}-${item.entityId ?? 'none'}-${item.createdAt ?? index}`} style={styles.activityRow}>
@@ -469,6 +571,14 @@ const styles = StyleSheet.create({
   dangerButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 999, backgroundColor: '#a12622' },
   dangerText: { color: '#fff', fontSize: 12, fontWeight: '800' },
   section: { padding: 15, borderRadius: 16, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 10 },
+  organizationCard: { padding: 12, borderRadius: 14, borderWidth: 1, borderColor: '#e5eee8', gap: 10 },
+  organizationHeading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  organizationAvatar: { width: 44, height: 44, borderRadius: 12, backgroundColor: '#e5eee8' },
+  organizationCopy: { flex: 1, gap: 2 },
+  organizationRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  organizationActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  agentRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 6, borderTopWidth: 1, borderTopColor: '#edf2ee' },
+  agentAvatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#e5eee8' },
   sectionTitle: { color: '#173222', fontSize: 15, fontWeight: '800' },
   roleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#edf2ee' },
   roleButton: { minWidth: 70, alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: '#087f5b' },

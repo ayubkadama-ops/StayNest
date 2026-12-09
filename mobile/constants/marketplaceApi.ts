@@ -196,6 +196,7 @@ export type PublicAgentProfile = {
   specializations: string[];
   serviceAreas: string[];
   listings: PublicAgentListing[];
+  organizations: { id: number; legalName: string; profileImageUrl: string | null; publicDescription: string | null }[];
 };
 
 export type AgentTeamSettings = {
@@ -288,6 +289,7 @@ export type OwnerOrganizations = {
 export type OwnerDashboard = {
   identity: { status: string; expiresAt: string | null; documentType: string | null };
   organization: OwnerOrganization | null;
+  publicProfileEnabled: boolean;
   canPublishDirectly: boolean;
   summary: {
     totalListings: number;
@@ -323,6 +325,19 @@ export type OwnerPropertyGroup = {
   unitCount: number;
   publishedUnitCount: number;
   coverUrl: string | null;
+};
+
+export type OwnerListingAccessRequest = {
+  id: number;
+  listingId: number;
+  agentId: number;
+  title: string;
+  city: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
+  profileImageUrl: string | null;
+  requestedAt: string | null;
 };
 
 export type PropertyGroupDetails = {
@@ -1051,6 +1066,29 @@ export type AdminUserActivity = {
   createdAt: string | null;
 };
 
+export type AdminOwnerOrganization = {
+  id: number;
+  legalName: string;
+  status: string;
+  registrationNumber: string | null;
+  profileImageUrl: string | null;
+  publicProfileEnabled: boolean;
+  properties: { id: number; title: string; status: string; propertyType: string; city: string | null }[];
+  agents: {
+    userId: number;
+    firstName: string | null;
+    lastName: string | null;
+    email: string | null;
+    profileImageUrl: string | null;
+    city: string | null;
+    status: string;
+    organizationRole: string;
+    canManageOrganization: boolean;
+    canManageProperties: boolean;
+  }[];
+  documents: { id: number; documentType: string; filename: string; createdAt: string | null }[];
+};
+
 export type AdminUserDetail = AdminUser & {
   username: string | null;
   displayName: string | null;
@@ -1073,6 +1111,7 @@ export type AdminUserDetail = AdminUser & {
   identityVerificationStatus: string | null;
   identityDocumentType: string | null;
   identityDocumentLast4: string | null;
+  ownerOrganizations: AdminOwnerOrganization[];
   activity: AdminUserActivity[];
 };
 
@@ -2718,6 +2757,7 @@ export async function getOwnerDashboard(): Promise<OwnerDashboard> {
       documentType: nullableString(identity.documentType, 'identity document type'),
     },
     organization,
+    publicProfileEnabled: nullableBoolean(payload.publicProfileEnabled, 'public profile visibility') ?? false,
     canPublishDirectly: payload.canPublishDirectly === true,
     summary: {
       totalListings: Number(summary.totalListings) || 0,
@@ -3201,6 +3241,55 @@ export async function revokeAgentFromOwnerListing(listingId: number): Promise<vo
   if (!Number.isSafeInteger(listingId) || listingId < 1) throw new Error('Choose a valid property.');
   const payload = await postJson(`/api/owner/listings/${listingId}/revoke-agent`, {}, true);
   if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the agent access removal.');
+}
+
+export async function getOwnerListingAccessRequests(): Promise<OwnerListingAccessRequest[]> {
+  const payload = await getJson('/api/owner/access-requests');
+  if (!isRecord(payload) || !Array.isArray(payload.requests)) {
+    throw new Error('The server returned an invalid property access-request list.');
+  }
+  return payload.requests.map((value): OwnerListingAccessRequest => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid property access request.');
+    return {
+      id: requiredId(value.id),
+      listingId: requiredId(value.listingId),
+      agentId: requiredId(value.agentId),
+      title: nullableString(value.title, 'requested property title') || 'Untitled property',
+      city: nullableString(value.city, 'requested property city'),
+      firstName: nullableString(value.firstName, 'requesting agent first name'),
+      lastName: nullableString(value.lastName, 'requesting agent last name'),
+      email: nullableString(value.email, 'requesting agent email'),
+      profileImageUrl: nullableString(value.profileImageUrl, 'requesting agent photo'),
+      requestedAt: nullableString(value.requestedAt, 'access request date'),
+    };
+  });
+}
+
+export async function decideOwnerListingAccessRequest(
+  requestId: number,
+  status: 'accepted' | 'declined',
+  permissions: string[] = [],
+): Promise<void> {
+  if (!Number.isSafeInteger(requestId) || requestId < 1) throw new Error('Choose a valid property access request.');
+  const payload = await postJson(`/api/owner/access-requests/${requestId}/decision`, { status, permissions }, true);
+  if (!isRecord(payload) || payload.ok !== true || payload.status !== status) {
+    throw new Error('The server did not confirm the property access decision.');
+  }
+}
+
+export async function setOwnerPublicProfileEnabled(enabled: boolean): Promise<void> {
+  const payload = await patchJson('/api/owner/profile', { publicProfileEnabled: enabled });
+  if (!isRecord(payload) || payload.ok !== true || payload.publicProfileEnabled !== enabled) {
+    throw new Error('The server did not confirm the owner profile visibility update.');
+  }
+}
+
+export async function requestAgentListingAccess(listingId: number): Promise<void> {
+  if (!Number.isSafeInteger(listingId) || listingId < 1) throw new Error('Choose a valid property.');
+  const payload = await postJson(`/api/agent/listings/${listingId}/request-management`, {}, true);
+  if (!isRecord(payload) || payload.ok !== true || payload.status !== 'pending') {
+    throw new Error('The server did not confirm your access request.');
+  }
 }
 
 export async function createAgentSubagent(input: {
@@ -4176,6 +4265,56 @@ export async function getAdminUserDetail(userId: number): Promise<AdminUserDetai
       createdAt: nullableString(item.createdAt, 'activity time'),
     };
   });
+  if (!Array.isArray(value.ownerOrganizations)) {
+    throw new Error('The server returned an invalid owner organizations list.');
+  }
+  const ownerOrganizations = value.ownerOrganizations.map((item): AdminOwnerOrganization => {
+    if (!isRecord(item) || !Array.isArray(item.properties) || !Array.isArray(item.agents) || !Array.isArray(item.documents)) {
+      throw new Error('The server returned an invalid owner organization.');
+    }
+    return {
+      id: requiredId(item.id),
+      legalName: nullableString(item.legalName, 'organization name') || 'Unnamed organization',
+      status: nullableString(item.status, 'organization status') || 'unknown',
+      registrationNumber: nullableString(item.registrationNumber, 'registration number'),
+      profileImageUrl: nullableString(item.profileImageUrl, 'organization profile photo'),
+      publicProfileEnabled: nullableBoolean(item.publicProfileEnabled, 'public profile visibility') ?? false,
+      properties: item.properties.map((property) => {
+        if (!isRecord(property)) throw new Error('The server returned an invalid organization property.');
+        return {
+          id: requiredId(property.id),
+          title: nullableString(property.title, 'property title') || 'Untitled property',
+          status: nullableString(property.status, 'property status') || 'unknown',
+          propertyType: nullableString(property.propertyType, 'property type') || 'unknown',
+          city: nullableString(property.city, 'property city'),
+        };
+      }),
+      agents: item.agents.map((agent) => {
+        if (!isRecord(agent)) throw new Error('The server returned an invalid organization agent.');
+        return {
+          userId: requiredId(agent.userId),
+          firstName: nullableString(agent.firstName, 'agent first name'),
+          lastName: nullableString(agent.lastName, 'agent last name'),
+          email: nullableString(agent.email, 'agent email'),
+          profileImageUrl: nullableString(agent.profileImageUrl, 'agent profile photo'),
+          city: nullableString(agent.city, 'agent city'),
+          status: nullableString(agent.status, 'agent status') || 'unknown',
+          organizationRole: nullableString(agent.organizationRole, 'agent organization role') || 'agent',
+          canManageOrganization: nullableBoolean(agent.canManageOrganization, 'organization management permission') ?? false,
+          canManageProperties: nullableBoolean(agent.canManageProperties, 'property management permission') ?? false,
+        };
+      }),
+      documents: item.documents.map((document) => {
+        if (!isRecord(document)) throw new Error('The server returned an invalid organization document.');
+        return {
+          id: requiredId(document.id),
+          documentType: nullableString(document.documentType, 'organization document type') || 'unknown',
+          filename: nullableString(document.filename, 'organization document filename') || '',
+          createdAt: nullableString(document.createdAt, 'organization document date'),
+        };
+      }),
+    };
+  });
   return {
     id: requiredId(value.id),
     username: nullableString(value.username, 'username'),
@@ -4213,6 +4352,7 @@ export async function getAdminUserDetail(userId: number): Promise<AdminUserDetai
     identityVerificationStatus: nullableString(value.identityVerificationStatus, 'identity verification status'),
     identityDocumentType: nullableString(value.identityDocumentType, 'identity document type'),
     identityDocumentLast4: nullableString(value.identityDocumentLast4, 'identity document suffix'),
+    ownerOrganizations,
     activity,
   };
 }
@@ -5609,6 +5749,7 @@ export async function getPublicAgentProfile(id: string): Promise<PublicAgentProf
   const rawListings = Array.isArray(payload.listings)
     ? payload.listings
     : Array.isArray(payload.posts) ? payload.posts : [];
+  const rawOrganizations = Array.isArray(payload.organizations) ? payload.organizations : [];
   const parseStringArray = (value: unknown, field: string): string[] => {
     let entries = value;
     if (typeof entries === 'string') {
@@ -5643,6 +5784,15 @@ export async function getPublicAgentProfile(id: string): Promise<PublicAgentProf
     followingCount: nullableNumber(profile.following, 'agent following count') ?? 0,
     specializations: parseStringArray(profile.specializations, 'agent specializations'),
     serviceAreas: parseStringArray(profile.serviceAreas, 'agent service areas'),
+    organizations: rawOrganizations.map((value) => {
+      if (!isRecord(value)) throw new Error('The server returned an invalid public organization.');
+      return {
+        id: requiredId(value.id),
+        legalName: nullableString(value.legalName, 'public organization name') || 'Organization',
+        profileImageUrl: nullableString(value.profileImageUrl, 'public organization profile photo'),
+        publicDescription: nullableString(value.publicDescription, 'public organization description'),
+      };
+    }),
     listings: rawListings.map((value): PublicAgentListing => {
       if (!isRecord(value)) throw new Error('The server returned an invalid agent listing.');
       const title = nullableString(value.title, 'agent listing title');

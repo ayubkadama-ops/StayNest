@@ -1,0 +1,86 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="/assets/makazi-go-icon.png" type="image/png">
+  <link rel="stylesheet" href="{% static 'form-validation.css' %}">
+  <script type="module" src="{% static 'console/admin-actions.js' %}"></script>
+  <title>{{ business.legal_name }} · Organization review</title>
+  <style>
+    :root{--green:#2d5a3d;--ink:#173222;--muted:#6d7d72;--line:#dfe7df;--bg:#f5f7f5;--danger:#8d2626}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px system-ui,-apple-system,Segoe UI,sans-serif}
+    .shell{display:grid;grid-template-columns:245px minmax(0,1fr);min-height:100vh}.side{padding:24px 16px;background:#fff;border-right:1px solid var(--line);position:sticky;top:0;height:100vh}
+    .brand{font-size:20px;font-weight:800;margin:0 10px 28px;color:var(--green)}.nav{display:grid;gap:4px}.nav a{padding:11px 12px;color:var(--muted);text-decoration:none;border-radius:8px}.nav a:hover{color:var(--green);background:#eef5ef}
+    .side form{margin-top:30px}.main{padding:28px;min-width:0}.head{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:18px}.head h1{margin:0 0 5px;font-size:26px}.head p,.muted{margin:0;color:var(--muted)}.panel{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px;min-width:0;overflow:auto}.panel h2{font-size:17px;margin:0 0 14px}
+    .button{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:8px 11px;border:1px solid #bdd0c0;background:#fff;color:var(--green);border-radius:7px;font:inherit;font-weight:700;cursor:pointer;text-decoration:none}.button.primary{background:var(--green);color:#fff}.button.danger{color:var(--danger);border-color:#e3bcbc}
+    .actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.actions form{margin:0}.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.fact{padding:12px;background:#f5f7f5;border-radius:8px;overflow-wrap:anywhere}.fact span,.fact strong{display:block}.fact span{font-size:12px;color:var(--muted)}.fact strong{margin-top:3px}
+    .notice{padding:12px;border-radius:8px;background:#fff4df;margin-bottom:14px}.notice.success{background:#eaf7ed}.notice.error{background:#fdecec;color:var(--danger)}.status{display:inline-block;padding:4px 9px;border-radius:999px;background:#eef5ef;color:var(--green);font-weight:700}
+    .table{width:100%;border-collapse:collapse;min-width:600px}.table th,.table td{text-align:left;padding:9px;border-bottom:1px solid var(--line);vertical-align:top}.table th{color:var(--muted);font-size:11px;text-transform:uppercase}.user-link{color:var(--green);font-weight:700}.agent{display:flex;align-items:center;gap:9px}.avatar{width:38px;height:38px;border-radius:50%;object-fit:cover;background:#edf3ef;border:1px solid var(--line)}textarea{display:block;width:100%;max-width:560px;min-height:72px;margin:8px 0;padding:9px;border:1px solid #cbd7cd;border-radius:7px;font:inherit}
+    @media(max-width:760px){.shell{display:flex;flex-direction:column}.side{position:static;height:auto;padding:14px;border-right:0;border-bottom:1px solid var(--line)}.brand{margin:0 0 12px}.nav{display:flex;overflow-x:auto}.nav a{white-space:nowrap}.main{padding:16px}.head{align-items:flex-start;flex-direction:column}}
+  </style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <div class="brand">Makazi Go</div>
+    <nav class="nav" aria-label="Admin sections">{% for key,label in sections %}<a href="/admin/?section={{ key }}">{{ label }}</a>{% endfor %}{% if is_founder %}<a href="/admin/profile/">Founder profile</a>{% endif %}</nav>
+    <form method="post" action="/admin/logout/">{% csrf_token %}<button class="button" type="submit">Sign out</button></form>
+  </aside>
+  <main class="main">
+    <header class="head"><div><h1>{{ business.legal_name }}</h1><p>Organization #{{ business.id }} · <span class="status">{{ business.status }}</span></p></div><div class="actions"><a class="button" href="/admin/users/{{ business.owner_user_id }}/">Owner account</a><a class="button" href="/admin/?section=businesses">Organizations</a><a class="button" href="{{ marketplace_url }}/">Open marketplace</a></div></header>
+    {% for message in messages %}<div class="notice {% if message.tags == 'error' %}error{% else %}success{% endif %}" role="status">{{ message }}</div>{% endfor %}
+    <section class="panel">
+      <h2>Organization and owner</h2>
+      <div class="facts">
+        <div class="fact"><span>Organization type</span><strong>{{ business.business_type }}</strong></div>
+        <div class="fact"><span>Owner</span><strong><a class="user-link" href="/admin/users/{{ business.owner_user_id }}/">{{ business.owner_name }}</a></strong></div>
+        <div class="fact"><span>Owner email</span><strong>{{ business.owner_email }}</strong></div>
+        <div class="fact"><span>Owner status</span><strong>{{ business.owner_status }}</strong></div>
+        <div class="fact"><span>Owner location</span><strong>{{ business.owner_city|default:'Not provided' }}{% if business.owner_country %}, {{ business.owner_country }}{% endif %}</strong></div>
+        <div class="fact"><span>Identity verification</span><strong>{{ business.identity_status|default:'Not submitted' }}{% if business.identity_expires_at %} · expires {{ business.identity_expires_at }}{% endif %}</strong></div>
+        <div class="fact"><span>Registration number</span><strong>{{ business.registration_number|default:'Not provided' }}</strong></div>
+        <div class="fact"><span>License number</span><strong>{{ business.license_number|default:'Not provided' }}</strong></div>
+        <div class="fact"><span>Tax identifier</span><strong>{{ business.tax_identifier|default:'Not provided' }}</strong></div>
+        <div class="fact"><span>Country</span><strong>{{ business.country_code|default:'Not provided' }}</strong></div>
+        <div class="fact"><span>Public profile</span><strong>{% if business.public_profile_enabled %}Public{% else %}Private{% endif %}</strong></div>
+        <div class="fact"><span>Created</span><strong>{{ business.created_at }}</strong></div>
+      </div>
+      {% if business.public_description %}<p>{{ business.public_description }}</p>{% endif %}
+    </section>
+    <section class="panel">
+      <h2>Required organization documents</h2>
+      <div class="facts">{% for document in required_documents %}<div class="fact"><span>{{ document.label }}</span><strong>{% if document.submitted %}Submitted{% else %}Missing{% endif %}</strong></div>{% endfor %}</div>
+      <div class="panel"><table class="table"><tr><th>Document</th><th>Filename</th><th>Submitted</th><th>Secure preview</th></tr>
+        {% for document in business_documents %}<tr><td>{{ document.document_type }}</td><td>{{ document.original_filename }}</td><td>{{ document.created_at }}</td><td><form method="post" action="/admin/action/business-document/">{% csrf_token %}<input type="hidden" name="section" value="businesses"><input type="hidden" name="id" value="{{ document.id }}"><input type="hidden" name="return_to" value="/admin/organizations/{{ business.id }}/"><button class="button">View document</button></form></td></tr>
+        {% empty %}<tr><td colspan="4" class="muted">No current organization documents.</td></tr>{% endfor %}
+      </table></div>
+      <p class="muted">Document links are single-use and expire after five minutes.</p>
+    </section>
+    <section class="panel">
+      <h2>Organization review</h2>
+      {% if business.status == 'pending' %}
+      <div class="actions">
+        <form method="post" action="/admin/action/business-status/">{% csrf_token %}<input type="hidden" name="section" value="businesses"><input type="hidden" name="id" value="{{ business.id }}"><input type="hidden" name="status" value="verified"><input type="hidden" name="return_to" value="/admin/organizations/{{ business.id }}/"><button class="button primary">Approve organization</button></form>
+      </div>
+      <form method="post" action="/admin/action/business-status/">{% csrf_token %}<input type="hidden" name="section" value="businesses"><input type="hidden" name="id" value="{{ business.id }}"><input type="hidden" name="status" value="rejected"><input type="hidden" name="return_to" value="/admin/organizations/{{ business.id }}/"><label for="reason">Reason for rejection</label><textarea id="reason" name="reason" maxlength="500" required></textarea><button class="button danger">Reject organization</button></form>
+      {% else %}<p>Current decision: <strong>{{ business.status }}</strong></p>{% endif %}
+    </section>
+    {% if business.business_type == 'owner' %}<section class="panel">
+      <h2>Direct publishing</h2>
+      <p class="muted">Requires a verified organization, all required current documents, and a current approved owner identity.</p>
+      <form method="post" action="/admin/action/business-publishing/">{% csrf_token %}<input type="hidden" name="section" value="businesses"><input type="hidden" name="id" value="{{ business.id }}"><input type="hidden" name="return_to" value="/admin/organizations/{{ business.id }}/"><input type="hidden" name="enabled" value="{% if business.direct_publish_enabled %}0{% else %}1{% endif %}"><button class="button {% if not business.direct_publish_enabled %}primary{% endif %}">{% if business.direct_publish_enabled %}Disable direct publishing{% else %}Enable direct publishing{% endif %}</button></form>
+    </section>{% endif %}
+    <section class="panel"><h2>Organization agents</h2><div class="panel"><table class="table"><tr><th>Agent</th><th>Location</th><th>Status</th><th>Role</th><th>Organization access</th><th>Property access</th></tr>
+      {% for agent in business_agents %}<tr><td><div class="agent">{% if agent.avatar_url %}<img class="avatar" src="{{ agent.avatar_url }}" alt="">{% endif %}<span><a class="user-link" href="/admin/users/{{ agent.agent_user_id }}/">{{ agent.name }}</a><br>{{ agent.email }}</span></div></td><td>{{ agent.city|default:'Not provided' }}{% if agent.country_code %}, {{ agent.country_code }}{% endif %}</td><td>{{ agent.status }}</td><td>{{ agent.organization_role }}</td><td>{% if agent.can_manage_organization %}Yes{% else %}No{% endif %}</td><td>{% if agent.can_manage_properties %}Yes{% else %}No{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="6" class="muted">No agents are assigned to this organization.</td></tr>{% endfor %}
+    </table></div></section>
+    <section class="panel"><h2>Organization properties</h2><div class="panel"><table class="table"><tr><th>Property</th><th>City</th><th>Transaction</th><th>Status</th><th>Updated</th></tr>
+      {% for listing in business_listings %}<tr><td>{% if can_manage_listings %}<a class="user-link" href="/admin/listings/{{ listing.id }}/">{{ listing.title }}</a>{% else %}{{ listing.title }}{% endif %}</td><td>{{ listing.city }}</td><td>{{ listing.transaction_type }}</td><td>{{ listing.status }}</td><td>{{ listing.updated_at }}</td></tr>
+      {% empty %}<tr><td colspan="5" class="muted">No properties are linked to this organization.</td></tr>{% endfor %}
+    </table></div></section>
+  </main>
+</div>
+</body>
+</html>

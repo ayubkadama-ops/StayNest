@@ -20,6 +20,7 @@ import {
   setAgentFollowed,
   replyToAgentReview,
   reportAgentReview,
+  requestAgentListingAccess,
   resolveMediaUrl,
   type PublicAgentProfile,
 } from '@/constants/marketplaceApi';
@@ -36,6 +37,7 @@ export default function AgentProfileScreen() {
   const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
   const [replyingTo, setReplyingTo] = useState<number | null>(null);
   const [updatingFollow, setUpdatingFollow] = useState(false);
+  const [requestingListingId, setRequestingListingId] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -105,6 +107,22 @@ export default function AgentProfileScreen() {
       );
     } finally {
       setUpdatingFollow(false);
+    }
+  };
+
+  const requestListingAccess = async (listingId: number) => {
+    if (!user || !profile || !user.roles.includes('agent')) {
+      Alert.alert('Agent account required', 'Sign in with an agent account to request property access.');
+      return;
+    }
+    setRequestingListingId(listingId);
+    try {
+      await requestAgentListingAccess(listingId);
+      Alert.alert('Request sent', 'The owner will be notified and can approve or decline your requested access.');
+    } catch (requestError: unknown) {
+      Alert.alert('Request not sent', requestError instanceof Error ? requestError.message : 'Please try again later.');
+    } finally {
+      setRequestingListingId(null);
     }
   };
 
@@ -245,16 +263,34 @@ export default function AgentProfileScreen() {
                   }}
                   asChild>
                   <Pressable accessibilityRole="button" style={styles.messageButton}>
-                    <Text style={styles.messageButtonText}>Message agent</Text>
+                    <Text style={styles.messageButtonText}>{profile.isOwner ? 'Message owner' : 'Message agent'}</Text>
                   </Pressable>
                 </Link>
               </View>
             ) : null}
           </View>
 
+          {profile.organizations.length ? (
+            <View style={styles.organizationSection}>
+              <Text style={styles.sectionTitle}>Public organizations</Text>
+              {profile.organizations.map((organization) => (
+                <View key={organization.id} style={styles.organizationCard}>
+                  {organization.profileImageUrl ? (
+                    <Image source={{ uri: resolveMediaUrl(organization.profileImageUrl, 120) ?? undefined }} style={styles.organizationImage} />
+                  ) : null}
+                  <View style={styles.organizationCopy}>
+                    <Text style={styles.listingTitle}>{organization.legalName}</Text>
+                    {organization.publicDescription ? <Text style={styles.bodyText}>{organization.publicDescription}</Text> : null}
+                  </View>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
           <Text style={styles.sectionTitle}>Properties</Text>
           {profile.listings.length ? profile.listings.map((listing) => (
-            <Link href={{ pathname: '/listing', params: { id: String(listing.id) } }} key={listing.id} asChild>
+            <View key={listing.id} style={styles.listingWrap}>
+            <Link href={{ pathname: '/listing', params: { id: String(listing.id) } }} asChild>
               <Pressable accessibilityRole="link" style={styles.listingCard}>
                 {listing.coverUrl ? (
                   <Image source={{ uri: resolveMediaUrl(listing.coverUrl, 480) ?? undefined }} style={styles.listingImage} />
@@ -275,6 +311,16 @@ export default function AgentProfileScreen() {
                 </View>
               </Pressable>
             </Link>
+            {profile.isOwner && user?.id !== profile.id && user?.roles.includes('agent') ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={requestingListingId === listing.id}
+                onPress={() => { void requestListingAccess(listing.id); }}
+                style={styles.requestButton}>
+                <Text style={styles.requestButtonText}>{requestingListingId === listing.id ? 'Sending request…' : 'Request to manage this property'}</Text>
+              </Pressable>
+            ) : null}
+            </View>
           )) : (
             <View style={styles.reviewCard}>
               <Text style={styles.bodyText}>No published properties are available yet.</Text>
@@ -360,7 +406,14 @@ const styles = StyleSheet.create({
   verifiedBadgeText: { color: '#087f5b', fontSize: 12, fontWeight: '800' },
   sectionTitle: { marginTop: 6, color: '#173222', fontSize: 20, fontWeight: '800' },
   reviewCard: { padding: 16, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df', gap: 8 },
+  organizationSection: { gap: 10 },
+  organizationCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df' },
+  organizationImage: { width: 52, height: 52, borderRadius: 12, backgroundColor: '#e8f3ec' },
+  organizationCopy: { flex: 1, gap: 2 },
+  listingWrap: { gap: 7 },
   listingCard: { flexDirection: 'row', overflow: 'hidden', borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df' },
+  requestButton: { minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#e8f3ec' },
+  requestButtonText: { color: '#087f5b', fontSize: 12, fontWeight: '800' },
   listingImage: { width: 112, minHeight: 116, backgroundColor: '#e8f3ec' },
   listingImageFallback: { width: 112, minHeight: 116, alignItems: 'center', justifyContent: 'center', backgroundColor: '#e8f3ec' },
   listingImageFallbackText: { color: '#087f5b', fontSize: 12, fontWeight: '800' },

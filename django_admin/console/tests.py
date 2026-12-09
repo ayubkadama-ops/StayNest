@@ -220,6 +220,118 @@ class AdminConsoleAccessTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 404)
 
+    @patch('console.views.rows')
+    def test_owner_user_detail_links_their_organization_review_pages(self, rows):
+        self.authenticate_admin()
+        rows.side_effect = [
+            [{'id': 42, 'email': 'owner@example.test', 'phone': None, 'status': 'active',
+              'email_verified_at': None, 'phone_verified_at': None, 'mfa_enabled': False,
+              'last_login_at': None, 'created_at': '2026-10-01', 'updated_at': '2026-10-02',
+              'deleted_at': None, 'deletion_requested_at': None, 'deletion_reason': None,
+              'first_name': 'Asha', 'last_name': 'Mrema', 'name': 'Asha Mrema',
+              'city': 'Dar es Salaam', 'country_code': 'TZ', 'bio': None, 'avatar_url': None}],
+            [{'name': 'property_owner'}],
+            [{'id': 17, 'legal_name': 'Asha Homes', 'business_type': 'owner', 'status': 'pending',
+              'direct_publish_enabled': 0, 'public_profile_enabled': 0, 'document_count': 2,
+              'agent_count': 1, 'listing_count': 3}],
+            [],
+            [],
+        ]
+
+        response = self.client.get('/admin/users/42/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Owner organizations')
+        self.assertContains(response, 'Asha Homes')
+        self.assertContains(response, '/admin/organizations/17/')
+
+    @patch('console.views.rows', side_effect=[
+        [{'id': 17, 'business_type': 'owner', 'legal_name': 'Asha Homes',
+          'registration_number': 'REG-1', 'license_number': 'LIC-1', 'tax_identifier': 'TAX-1',
+          'country_code': 'TZ', 'status': 'pending', 'direct_publish_enabled': 0,
+          'public_profile_enabled': 0, 'public_description': None, 'profile_image_url': None,
+          'created_at': '2026-10-01', 'updated_at': '2026-10-02', 'owner_user_id': 42,
+          'owner_email': 'owner@example.test', 'owner_status': 'active', 'owner_name': 'Asha Mrema',
+          'owner_city': 'Dar es Salaam', 'owner_country': 'TZ', 'identity_status': 'approved',
+          'identity_expires_at': None}],
+        [{'id': 51, 'document_type': 'registration_certificate',
+          'original_filename': 'registration.pdf', 'created_at': '2026-10-01'}],
+        [{'agent_user_id': 8, 'status': 'accepted', 'organization_role': 'manager',
+          'can_manage_organization': 1, 'can_manage_properties': 1, 'name': 'Agent A',
+          'email': 'agent@example.test', 'city': 'Arusha', 'country_code': 'TZ',
+          'avatar_url': None, 'profile_image_url': None}],
+        [{'id': 77, 'title': 'Garden house', 'city': 'Dar es Salaam',
+          'status': 'published', 'transaction_type': 'sale', 'updated_at': '2026-10-02'}],
+    ])
+    def test_owner_organization_detail_shows_documents_agents_and_properties(self, rows):
+        self.authenticate_admin()
+
+        response = self.client.get('/admin/organizations/17/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Required organization documents')
+        self.assertContains(response, 'registration.pdf')
+        self.assertContains(response, 'Agent A')
+        self.assertContains(response, 'Garden house')
+        self.assertContains(response, '/admin/action/business-document/')
+        self.assertContains(response, 'Approve organization')
+
+    @patch.dict(os.environ, {'MARKETPLACE_URL': 'https://makazigo.example'})
+    @patch('console.views.audit')
+    @patch('console.views.execute')
+    @patch('console.views.rows', return_value=[{'id': 51, 'business_id': 17}])
+    @patch('console.views.transaction.atomic', return_value=nullcontext())
+    def test_owner_document_review_uses_a_short_lived_hashed_token(
+        self, atomic, rows, execute, audit
+    ):
+        self.authenticate_admin()
+
+        response = self.client.post('/admin/action/business-document/', {
+            'id': '51',
+            'section': 'businesses',
+            'return_to': '/admin/organizations/17/',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        location = urlparse(response['Location'])
+        token = parse_qs(location.query)['token'][0]
+        self.assertEqual(location.netloc, 'makazigo.example')
+        self.assertEqual(location.path, '/api/admin/business-documents/51/document')
+        self.assertEqual(len(token), 43)
+        self.assertEqual(execute.call_args.args[1][0], hashlib.sha256(token.encode('ascii')).digest())
+        audit.assert_called_once_with(
+            'business_document_access_granted',
+            'business_document',
+            51,
+            {'businessId': 17},
+        )
+
+    @patch('console.views.audit')
+    @patch('console.views.execute')
+    @patch('console.views.rows', side_effect=[
+        [{'id': 17, 'business_type': 'owner', 'owner_user_id': 42}],
+        [{'document_type': 'registration_certificate'},
+         {'document_type': 'tax_certificate'},
+         {'document_type': 'business_license'}],
+    ])
+    @patch('console.views._owner_identity_is_current', return_value=False)
+    @patch('console.views.transaction.atomic', return_value=nullcontext())
+    def test_owner_organization_cannot_be_approved_without_current_identity(
+        self, atomic, identity_current, rows, execute, audit
+    ):
+        self.authenticate_admin()
+
+        response = self.client.post('/admin/action/business-status/', {
+            'id': '17',
+            'status': 'verified',
+            'section': 'businesses',
+            'return_to': '/admin/organizations/17/',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(any('UPDATE businesses SET status' in call.args[0] for call in execute.call_args_list))
+        audit.assert_not_called()
+
     @patch('console.views.rows', side_effect=[
         [],
         [{

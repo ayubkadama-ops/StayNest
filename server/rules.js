@@ -97,8 +97,18 @@ export function validateListingJourney({
   if (requestedTransaction === 'both' && mode !== 'both') {
     return { error: 'Choose both rental terms for a combined listing' };
   }
-  if (['land', 'commercial'].includes(resolvedType) && ['stay', 'both'].includes(requestedTransaction)) {
-    return { error: 'Land and commercial properties can only be listed for sale or long-term rent' };
+  const allowedTransactions = {
+    land: ['sale'],
+    commercial: ['sale'],
+    house: ['sale', 'stay'],
+    apartment: ['rent', 'stay'],
+    room: ['rent', 'stay', 'both'],
+    hotel: ['rent', 'stay', 'both'],
+    short_stay: ['stay'],
+    venue: ['stay']
+  }[resolvedType];
+  if (!allowedTransactions.includes(requestedTransaction)) {
+    return { error: 'This property category does not support the selected listing type' };
   }
 
   const amount = value => value === undefined || value === null || value === '' ? null : Number(value);

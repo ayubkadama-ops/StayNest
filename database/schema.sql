@@ -113,6 +113,7 @@ CREATE TABLE user_profiles (
   display_name VARCHAR(160) NULL,
   avatar_url VARCHAR(2048) NULL,
   bio TEXT NULL,
+  owner_profile_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   preferred_language VARCHAR(10) NOT NULL DEFAULT 'en',
   preferred_currency CHAR(3) NOT NULL DEFAULT 'TZS',
   timezone VARCHAR(64) NOT NULL DEFAULT 'UTC',

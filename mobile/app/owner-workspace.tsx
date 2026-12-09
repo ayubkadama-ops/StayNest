@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,14 +18,18 @@ import {
   getAgentDirectory,
   getMyEntitlements,
   getOwnerDashboard,
+  getOwnerListingAccessRequests,
   getOwnerOrganizations,
   getOwnerPropertyGroups,
   inviteAgentToOwnerListing,
   revokeAgentFromOwnerListing,
+  decideOwnerListingAccessRequest,
+  setOwnerPublicProfileEnabled,
   type AgentDirectoryItem,
   type OwnerDashboard,
   type OwnerManagedOrganization,
   type OwnerPropertyGroup,
+  type OwnerListingAccessRequest,
   type AudienceEntitlements,
 } from '@/constants/marketplaceApi';
 
@@ -37,6 +42,7 @@ export default function OwnerWorkspaceScreen() {
   const [dashboard, setDashboard] = useState<OwnerDashboard | null>(null);
   const [organizations, setOrganizations] = useState<OwnerManagedOrganization[]>([]);
   const [propertyGroups, setPropertyGroups] = useState<OwnerPropertyGroup[]>([]);
+  const [accessRequests, setAccessRequests] = useState<OwnerListingAccessRequest[]>([]);
   const [organizationLimit, setOrganizationLimit] = useState(1);
   const [entitlements, setEntitlements] = useState<AudienceEntitlements | null>(null);
   const [agents, setAgents] = useState<AgentDirectoryItem[]>([]);
@@ -58,12 +64,13 @@ export default function OwnerWorkspaceScreen() {
     let active = true;
     setLoading(true);
     setError(null);
-    void Promise.all([getOwnerDashboard(), getOwnerOrganizations(), getOwnerPropertyGroups(), getMyEntitlements()])
-      .then(([result, catalog, groups, entitlementData]) => {
+    void Promise.all([getOwnerDashboard(), getOwnerOrganizations(), getOwnerPropertyGroups(), getMyEntitlements(), getOwnerListingAccessRequests()])
+      .then(([result, catalog, groups, entitlementData, requests]) => {
         if (!active) return;
         setDashboard(result);
         setOrganizations(catalog.organizations);
         setPropertyGroups(groups);
+        setAccessRequests(requests);
         setOrganizationLimit(catalog.organizationLimit);
         setEntitlements(entitlementData.audiences.owners || null);
       })
@@ -128,6 +135,47 @@ export default function OwnerWorkspaceScreen() {
       },
     ]);
   };
+  const updateOwnerProfileVisibility = async () => {
+    if (!dashboard) return;
+    const enabled = !dashboard.publicProfileEnabled;
+    setError(null);
+    try {
+      await setOwnerPublicProfileEnabled(enabled);
+      setDashboard((current) => current ? { ...current, publicProfileEnabled: enabled } : current);
+      setMessage(enabled ? 'Your public owner profile is now visible.' : 'Your public owner profile is private.');
+    } catch (requestError: unknown) {
+      setError(messageOf(requestError, 'Owner profile visibility could not be updated.'));
+    }
+  };
+  const decideAccessRequest = async (request: OwnerListingAccessRequest, status: 'accepted' | 'declined', permissions: string[] = []) => {
+    setBusyListingId(request.listingId);
+    setError(null);
+    try {
+      await decideOwnerListingAccessRequest(request.id, status, permissions);
+      setMessage(status === 'accepted' ? `Access approved for ${[request.firstName, request.lastName].filter(Boolean).join(' ') || 'the agent'}.` : 'The access request was declined.');
+      setRefreshKey((key) => key + 1);
+    } catch (requestError: unknown) {
+      setError(messageOf(requestError, 'The agent access request could not be updated.'));
+    } finally {
+      setBusyListingId(null);
+    }
+  };
+  const chooseAccessLevel = (request: OwnerListingAccessRequest) => {
+    const agentName = [request.firstName, request.lastName].filter(Boolean).join(' ') || 'This agent';
+    Alert.alert('Choose access level', `For ${agentName} · ${request.title}`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Property and media', onPress: () => { void decideAccessRequest(request, 'accepted', ['listings.manage', 'media.manage']); } },
+      { text: 'Full access', onPress: () => { void decideAccessRequest(request, 'accepted', ['listings.manage', 'media.manage', 'bookings.view', 'bookings.manage', 'messages.send']); } },
+    ]);
+  };
+  const reviewAccessRequest = (request: OwnerListingAccessRequest) => {
+    const agentName = [request.firstName, request.lastName].filter(Boolean).join(' ') || 'This agent';
+    Alert.alert(`Review ${agentName}'s request`, `Property: ${request.title}${request.city ? ` · ${request.city}` : ''}`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Decline', style: 'destructive', onPress: () => { void decideAccessRequest(request, 'declined'); } },
+      { text: 'Approve', onPress: () => chooseAccessLevel(request) },
+    ]);
+  };
 
   if (sessionLoading || loading) {
     return (
@@ -177,6 +225,39 @@ export default function OwnerWorkspaceScreen() {
             </Link>
           </View>
         ) : null}
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Public owner profile</Text>
+            <Text style={styles.bodyText}>Choose whether other members can view your owner profile and published properties. Only verified organizations you mark public appear on the profile.</Text>
+            <View style={styles.organizationActions}>
+              <Text style={styles.statusLine}>Profile: <Text style={styles.statusValue}>{dashboard?.publicProfileEnabled ? 'public' : 'private'}</Text></Text>
+              <Pressable accessibilityRole="button" disabled={busyListingId !== null} onPress={() => void updateOwnerProfileVisibility()} style={styles.secondaryButton}>
+                <Text style={styles.secondaryText}>{dashboard?.publicProfileEnabled ? 'Make private' : 'Make public'}</Text>
+              </Pressable>
+              {dashboard?.publicProfileEnabled ? (
+                <Link href={`/agent-profile?id=${user.id}` as Href} asChild>
+                  <Pressable accessibilityRole="link" style={styles.secondaryButton}><Text style={styles.secondaryText}>View public profile</Text></Pressable>
+                </Link>
+              ) : null}
+            </View>
+          </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Agent access requests</Text>
+            {accessRequests.length ? accessRequests.map((request) => (
+              <View key={request.id} style={styles.card}>
+                <View style={styles.agentRequestRow}>
+                  {request.profileImageUrl ? <Image source={{ uri: request.profileImageUrl }} style={styles.agentAvatar} /> : null}
+                  <View style={styles.agentRequestCopy}>
+                    <Text style={styles.listingTitle}>{[request.firstName, request.lastName].filter(Boolean).join(' ') || request.email || 'Agent'}</Text>
+                    <Text style={styles.bodyText}>{request.email || 'Agent account'} · {request.title}{request.city ? ` · ${request.city}` : ''}</Text>
+                  </View>
+                </View>
+                <Pressable accessibilityRole="button" disabled={busyListingId === request.listingId} onPress={() => reviewAccessRequest(request)} style={styles.primaryButton}>
+                  <Text style={styles.primaryText}>{busyListingId === request.listingId ? 'Saving…' : 'Review permissions'}</Text>
+                </Pressable>
+              </View>
+            )) : <View style={styles.card}><Text style={styles.bodyText}>No agent access requests are waiting for your decision.</Text></View>}
+          </View>
 
         <View style={styles.statusCard}>
           <StatusLine label="Identity check" value={dashboard?.identity.status || 'not submitted'} />
@@ -290,8 +371,13 @@ export default function OwnerWorkspaceScreen() {
                 <View style={styles.agentChoices}>
                   {agents.map((agent) => (
                     <Pressable accessibilityRole="button" key={agent.id} onPress={() => void inviteAgent(listing.id, agent)} style={styles.agentChoice}>
-                      <Text style={styles.agentChoiceName}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ')}</Text>
-                      <Text style={styles.note}>{agent.city || agent.agencyName || 'Active Makazi Go agent'}</Text>
+                      <View style={styles.agentRequestRow}>
+                        {agent.profileImageUrl ? <Image source={{ uri: agent.profileImageUrl }} style={styles.agentAvatar} /> : null}
+                        <View style={styles.agentRequestCopy}>
+                          <Text style={styles.agentChoiceName}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ')}</Text>
+                          <Text style={styles.note}>{agent.city || agent.agencyName || 'Active Makazi Go agent'}</Text>
+                        </View>
+                      </View>
                     </Pressable>
                   ))}
                   <Pressable accessibilityRole="button" onPress={() => setAgentPickerListing(null)}><Text style={styles.cancelText}>Close agent list</Text></Pressable>
@@ -371,6 +457,9 @@ const styles = StyleSheet.create({
   listingTitle: { color: '#102d23', fontSize: 16, fontWeight: '800' },
   agentChoices: { borderTopWidth: 1, borderTopColor: '#e3eae6', paddingTop: 10, gap: 8 },
   agentChoice: { backgroundColor: '#f5f8f6', borderRadius: 10, padding: 11 },
+  agentRequestRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  agentRequestCopy: { flex: 1, gap: 2 },
+  agentAvatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#e5eee8' },
   agentChoiceName: { color: '#174b38', fontWeight: '800' },
   cancelText: { color: '#087f5b', fontWeight: '700', paddingVertical: 7 },
   error: { color: '#b42318', backgroundColor: '#fff2f0', borderRadius: 10, padding: 12 },

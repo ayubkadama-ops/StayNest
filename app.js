@@ -2150,6 +2150,32 @@ openAgentProfile=async function(id,owner=false){
   const listingMarkup=listings.length?listings.map(listing=>`<article class="agent-listing-card ${listing.status==='pending_review'?'agent-listing-pending':''}" data-agent-listing-id="${escapeHtml(listing.id)}"><button type="button" class="agent-listing-cover"><img src="${escapeHtml(safeMediaUrl(listing.coverUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(listing.title)}" loading="lazy"><span>${listing.status==='pending_review'?'Pending review':'View listing'}</span></button><div><h3>${escapeHtml(listing.title)}</h3><p>${escapeHtml(listing.city||'Tanzania')} · ${escapeHtml(listing.currency||'TZS')} ${Number(listing.nightlyPrice||listing.monthlyPrice||listing.yearlyPrice||0).toLocaleString()}</p></div></article>`).join(''):'<div class="agent-post-empty">No listings available yet.</div>';
   pageMain.innerHTML=`<section class="agent-page"><div class="agent-page-top"><button class="outline-btn" id="backHome">← Explore Makazi Go</button><span class="eyebrow">Makazi Go agent</span></div><div class="agent-page-hero"><img class="agent-page-avatar" src="${avatar}" alt="${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`)}"><div class="agent-page-copy"><p class="eyebrow">Verified property professional</p><h1>${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`)}${profile.badgeLabel?` ${agentBadge(profile.badgeLabel)}`:''}</h1><p class="agent-page-bio">${profile.agencyName?`${escapeHtml(profile.agencyName)} · `:''}${escapeHtml(profile.bio||'Curating places that feel like home.')}</p><div class="agent-page-stats">${ratingMarkup}<span><strong>${listings.length}</strong>listings</span><button class="profile-stat-link" id="followersStat"><strong>${profile.followers||0}</strong>followers</button><button class="profile-stat-link" id="followingStat"><strong>${profile.following||0}</strong>following</button></div><p class="agent-page-contact">${escapeHtml(profile.phone||'Phone not provided')} ${profile.email?`· ${escapeHtml(profile.email)}`:''}</p><div class="agent-profile-actions">${owner?'<button class="primary" id="createProfileListing">Create listing <span>→</span></button><button class="outline-btn" id="editProfileAction">Edit profile</button>':`<button class="primary" id="messageAgentAction">Message agent</button><button class="outline-btn" id="followAgentAction">${isFollowing?'Unfollow':'Follow agent'}</button>`}</div></div></div><section class="agent-page-reviews" aria-label="Verified guest reviews"><div class="agent-page-toolbar"><h2>Guest reviews</h2><span>${Number(profile.agentReviewCount||0)} published</span></div>${reviewMarkup}</section><div class="agent-page-toolbar"><h2>Listings</h2><span>${listings.length} ${listings.length===1?'home':'homes'}</span></div><div class="agent-listing-grid">${listingMarkup}</div></section>`;
   if(propertyOwnerProfile){
+    const publicOrganizations=Array.isArray(result.organizations)?result.organizations:[];
+    if(publicOrganizations.length){
+      const section=document.createElement('section');
+      section.className='agent-page-reviews';
+      section.innerHTML=`<div class="agent-page-toolbar"><h2>Public organizations</h2><span>${publicOrganizations.length}</span></div><div class="owner-organization-list">${publicOrganizations.map(item=>`<article class="owner-organization-card"><div class="professional-section-heading"><img class="owner-agent-avatar" src="${escapeHtml(safeMediaUrl(item.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(item.legalName)} profile photo"><h3>${escapeHtml(item.legalName)}</h3></div>${item.publicDescription?`<p>${escapeHtml(item.publicDescription)}</p>`:''}</article>`).join('')}</div>`;
+      pageMain.querySelector('.agent-page-reviews')?.before(section);
+    }
+    if(currentUser?.roles?.includes('agent')&&Number(currentUser.id)!==Number(id)){
+      pageMain.querySelectorAll('[data-agent-listing-id]').forEach(card=>{
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='outline-btn';
+        button.textContent='Request to manage this property';
+        button.addEventListener('click',async event=>{
+          event.stopPropagation();
+          button.disabled=true;
+          try{
+            const csrf=(await apiJson('/api/auth/csrf')).token;
+            await apiJson(`/api/agent/listings/${encodeURIComponent(card.dataset.agentListingId)}/request-management`,{method:'POST',headers:{'X-CSRF-Token':csrf}});
+            button.textContent='Request sent';
+            showToast('Access request sent to the property owner.');
+          }catch(error){showToast(error.message,'error');button.disabled=false}
+        });
+        card.append(button);
+      });
+    }
     const labels=pageMain.querySelectorAll('.agent-page-top .eyebrow,.agent-page-copy .eyebrow');
     if(labels[0])labels[0].textContent='Property owner profile';
     if(labels[1])labels[1].textContent='Property owner';
@@ -2162,6 +2188,8 @@ openAgentProfile=async function(id,owner=false){
     if(listingsHeading)listingsHeading.textContent='Properties';
     const createButton=pageMain.querySelector('#createProfileListing');
     if(createButton){createButton.id='ownerWorkspaceAction';createButton.textContent='Owner workspace →'}
+    const messageButton=pageMain.querySelector('#messageAgentAction');
+    if(messageButton)messageButton.textContent='Message owner';
   }
   document.querySelector('#backHome').onclick=()=>{location.href='/index.html#top'};
   document.querySelector('#followersStat')?.addEventListener('click',()=>openAgentFollowList(id,'followers'));
@@ -2226,7 +2254,7 @@ function openAgentListingWizard(groupOptions={}){
   const stepper=(name,label,min,max,step,value)=>`<div class="wizard-stepper"><span>${label}</span><button type="button" data-stepper="${name}" data-direction="down" aria-label="Decrease ${label}">−</button><input name="${name}" type="number" min="${min}" max="${max}" step="${step}" value="${value}" aria-label="${label}"><button type="button" data-stepper="${name}" data-direction="up" aria-label="Increase ${label}">+</button></div>`;
   const optionCards=(name,options)=>`<div class="wizard-option-grid">${options.map(([value,label])=>`<label class="wizard-option"><input type="radio" name="${name}" value="${value}"><span>${label}</span></label>`).join('')}</div>`;
   const amenityMarkup=amenityGroups.map(([group,items])=>`<fieldset class="wizard-amenity-group"><legend>${group}</legend><div class="wizard-amenity-grid">${items.map(([value,label])=>`<label class="wizard-amenity"><input type="checkbox" value="${value}" data-amenity><span class="wizard-amenity-icon" aria-hidden="true">✦</span><span>${label}</span></label>`).join('')}</div></fieldset>`).join('');
-  openModal(`<div class="listing-wizard"><div class="wizard-heading"><div><p class="eyebrow">Agent workspace</p><h2>${propertyGroupId?'Add a property unit':'Create a listing'}</h2></div><span class="wizard-step-label" id="wizardStepLabel"></span></div><div class="wizard-progress" role="progressbar" aria-valuemin="1" aria-valuemax="${steps.length}" aria-valuenow="1"><span id="wizardProgress"></span></div><form id="agentListingWizard" enctype="multipart/form-data"><section class="wizard-panel" data-step="0"><h3>Where is the place?</h3><p class="search-note">Your exact address stays private until booking. Search and confirm the pin so guests can find the area accurately.</p><label>Street address<input name="addressLine1" id="listingAddress" required placeholder="Street address"></label><label>City<input name="city" required></label><div class="location-search-row"><button class="outline-btn" type="button" id="findListingLocation">Find on map</button></div><input type="hidden" name="latitude"><input type="hidden" name="longitude"><div class="listing-map-wrap"><div id="listingMap" aria-label="OpenStreetMap listing location"></div><p id="listingMapStatus" class="map-status">Search for the exact property address to place it on the map.</p></div></section><section class="wizard-panel" data-step="1" hidden><h3>${propertyGroupId?'Add a unit to '+escapeHtml(propertyName):'What kind of place is it?'}</h3><p class="search-note">${propertyGroupId?'The category is fixed to match this named property.':'Choose the structure that best describes the listing.'}</p><label>Property journey<select name="transactionType" required><option value="stay">Stay - short-term booking</option><option value="rent">Rent - long-term lease</option><option value="sale">Buy - property for sale</option></select></label>${optionCards('structureType',availableStructureOptions)}</section><section class="wizard-panel" data-step="2" hidden><h3>How will guests use it?</h3><p class="search-note">This describes the privacy arrangement for a stay.</p>${optionCards('privacyType',privacyOptions)}</section><section class="wizard-panel" data-step="3" hidden><h3>Make room for the right stay</h3><p class="search-note">Use the steppers to set the capacity and layout.</p>${stepper('maxGuests','Maximum guests',1,999,1,2)}${stepper('bedrooms','Bedrooms',0,99,1,1)}${stepper('bathrooms','Bathrooms',0.5,99,0.5,1)}</section><section class="wizard-panel" data-step="4" hidden><h3>What makes it special?</h3><p class="search-note">Select the amenities guests will find at the place.</p>${amenityMarkup}<input type="hidden" name="amenities"></section><section class="wizard-panel" data-step="5" hidden><h3>Show the place</h3><p class="search-note">Add at least five photos. Drag cards to reorder them; the first one becomes the cover.</p><label class="wizard-file-drop" id="mediaDrop"><input name="media" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple required><strong>Drop photos here or browse</strong><small>Minimum 5 photos</small></label><div class="wizard-media-grid" id="mediaGrid"></div><div id="mediaCaptions"></div></section><section class="wizard-panel" data-step="6" hidden><h3>Give it a name</h3><label>Title<input name="title" maxlength="180" required placeholder="A memorable name for this place"></label><label>Description / caption<textarea name="description" maxlength="5000" required placeholder="Tell guests what makes the place feel like home."></textarea></label></section><section class="wizard-panel" data-step="7" hidden><h3>Set your pricing</h3><label>Sale price (TZS)<input name="salePrice" type="number" min="1" step="0.01"></label><label>Rental duration<select name="rentalMode"><option value="short_term">Short-term — nightly</option><option value="long_term">Long-term — monthly/yearly</option><option value="both">Both short-term and long-term</option></select></label><div class="wizard-price-grid"><label>Nightly price<input name="nightlyPrice" type="number" min="1" step="0.01"></label><label>Monthly price<input name="monthlyPrice" type="number" min="1" step="0.01"></label><label>Yearly price<input name="yearlyPrice" type="number" min="1" step="0.01"></label></div></section><section class="wizard-panel" data-step="8" hidden><h3>Choose a booking mode</h3><p class="search-note">Decide whether guests can confirm instantly or need your approval.</p>${optionCards('bookingMode',[['request','Request to book'],['instant','Instant book']])}</section><section class="wizard-panel" data-step="9" hidden><h3>Review and submit</h3><div class="wizard-summary" id="wizardSummary"></div><label>Ownership or advertising authority<select name="advertisingAuthorization" required><option value="">Choose your authority</option><option value="owner">I am the property owner</option><option value="authorized_agent">I am authorized by the owner</option><option value="agency">I am advertising for an agency</option><option value="other">Other documented authority</option></select></label><label>Authorization notes (optional)<textarea name="authorizationNotes" maxlength="500" placeholder="Briefly describe your authority to advertise this property"></textarea></label><label class="check-row"><input type="checkbox" name="authorizationAttested" value="true" required> I confirm I own or am authorized to advertise this property.</label><label>Registration document<input name="document" type="file" accept=".pdf,image/jpeg,image/png" required></label><p class="search-note">Your registration document is required for review and stays private.</p></section><p class="form-error" role="alert"></p><div class="wizard-actions"><button class="outline-btn" type="button" id="wizardBack">Back</button><button class="primary" type="button" id="wizardNext">Continue <span>→</span></button></div></form></div>`);
+  openModal(`<div class="listing-wizard"><div class="wizard-heading"><div><p class="eyebrow">Agent workspace</p><h2>${propertyGroupId?'Add a property unit':'Create a listing'}</h2></div><span class="wizard-step-label" id="wizardStepLabel"></span></div><div class="wizard-progress" role="progressbar" aria-valuemin="1" aria-valuemax="${steps.length}" aria-valuenow="1"><span id="wizardProgress"></span></div><form id="agentListingWizard" enctype="multipart/form-data"><section class="wizard-panel" data-step="0"><h3>Where is the place?</h3><p class="search-note">Your exact address stays private until booking. Adding a map pin is optional and helps guests understand the area.</p><label>Street address<input name="addressLine1" id="listingAddress" required placeholder="Street address"></label><label>City<input name="city" required></label><div class="location-search-row"><button class="outline-btn" type="button" id="findListingLocation">Find on map</button></div><input type="hidden" name="latitude"><input type="hidden" name="longitude"><div class="listing-map-wrap"><div id="listingMap" aria-label="Optional OpenStreetMap listing location"></div><p id="listingMapStatus" class="map-status">Optional: add a map pin to show the approximate location.</p></div></section><section class="wizard-panel" data-step="1" hidden><h3>${propertyGroupId?'Add a unit to '+escapeHtml(propertyName):'What kind of place is it?'}</h3><p class="search-note">${propertyGroupId?'The category is fixed to match this named property.':'Choose the structure that best describes the listing.'}</p><label>Property journey<select name="transactionType" required><option value="stay">Stay - short-term booking</option><option value="rent">Rent - long-term lease</option><option value="sale">Buy - property for sale</option></select></label>${optionCards('structureType',availableStructureOptions)}</section><section class="wizard-panel" data-step="2" hidden><h3>How will guests use it?</h3><p class="search-note">This describes the privacy arrangement for a stay.</p>${optionCards('privacyType',privacyOptions)}</section><section class="wizard-panel" data-step="3" hidden><h3>Make room for the right stay</h3><p class="search-note">Use the steppers to set the capacity and layout.</p>${stepper('maxGuests','Maximum guests',1,999,1,2)}${stepper('bedrooms','Bedrooms',0,99,1,1)}${stepper('bathrooms','Bathrooms',0.5,99,0.5,1)}</section><section class="wizard-panel" data-step="4" hidden><h3>What makes it special?</h3><p class="search-note">Select the amenities guests will find at the place.</p>${amenityMarkup}<input type="hidden" name="amenities"></section><section class="wizard-panel" data-step="5" hidden><h3>Show the place</h3><p class="search-note">Add at least five photos. Drag cards to reorder them; the first one becomes the cover.</p><label class="wizard-file-drop" id="mediaDrop"><input name="media" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple required><strong>Drop photos here or browse</strong><small>Minimum 5 photos</small></label><div class="wizard-media-grid" id="mediaGrid"></div><div id="mediaCaptions"></div></section><section class="wizard-panel" data-step="6" hidden><h3>Give it a name</h3><label>Title<input name="title" maxlength="180" required placeholder="A memorable name for this place"></label><label>Description / caption<textarea name="description" maxlength="5000" required placeholder="Tell guests what makes the place feel like home."></textarea></label></section><section class="wizard-panel" data-step="7" hidden><h3>Set your pricing</h3><label>Sale price (TZS)<input name="salePrice" type="number" min="1" step="0.01"></label><label>Rental duration<select name="rentalMode"><option value="short_term">Short-term — nightly</option><option value="long_term">Long-term — monthly/yearly</option><option value="both">Both short-term and long-term</option></select></label><div class="wizard-price-grid"><label>Nightly price<input name="nightlyPrice" type="number" min="1" step="0.01"></label><label>Monthly price<input name="monthlyPrice" type="number" min="1" step="0.01"></label><label>Yearly price<input name="yearlyPrice" type="number" min="1" step="0.01"></label></div></section><section class="wizard-panel" data-step="8" hidden><h3>Choose a booking mode</h3><p class="search-note">Decide whether guests can confirm instantly or need your approval.</p>${optionCards('bookingMode',[['request','Request to book'],['instant','Instant book']])}</section><section class="wizard-panel" data-step="9" hidden><h3>Review and submit</h3><div class="wizard-summary" id="wizardSummary"></div><label>Ownership or advertising authority<select name="advertisingAuthorization" required><option value="">Choose your authority</option><option value="owner">I am the property owner</option><option value="authorized_agent">I am authorized by the owner</option><option value="agency">I am advertising for an agency</option><option value="other">Other documented authority</option></select></label><label>Authorization notes (optional)<textarea name="authorizationNotes" maxlength="500" placeholder="Briefly describe your authority to advertise this property"></textarea></label><label class="check-row"><input type="checkbox" name="authorizationAttested" value="true" required> I confirm I own or am authorized to advertise this property.</label><label>Registration document<input name="document" type="file" accept=".pdf,image/jpeg,image/png" required></label><p class="search-note">Your registration document is required for review and stays private.</p></section><p class="form-error" role="alert"></p><div class="wizard-actions"><button class="outline-btn" type="button" id="wizardBack">Back</button><button class="primary" type="button" id="wizardNext">Continue <span>→</span></button></div></form></div>`);
   const form=content.querySelector('#agentListingWizard'),panels=[...form.querySelectorAll('.wizard-panel')],errorBox=form.querySelector('.form-error'),progress=content.querySelector('#wizardProgress'),stepLabel=content.querySelector('#wizardStepLabel'),back=form.querySelector('#wizardBack'),next=form.querySelector('#wizardNext');
   let currentStep=0,marker=null,mediaFiles=[];
   const maxPhotoBytes=20*1024*1024,maxPhotoCount=10,maxOptimizedPhotoBytes=3*1024*1024;
@@ -2285,19 +2313,22 @@ function openAgentListingWizard(groupOptions={}){
   };
   const updateJourneyFlow=()=>{
     const transaction=form.elements.transactionType.value;
-    const lease=['land_plot','commercial'].includes(currentStructure);
-    const stayOption=[...form.elements.transactionType.options].find(option=>option.value==='stay');
-    stayOption.disabled=lease;
-    if(lease&&transaction==='stay')form.elements.transactionType.value='sale';
-    const selected=form.elements.transactionType.value;
-    form.elements.rentalMode.closest('label').hidden=selected==='sale';
-    form.elements.rentalMode.value=selected==='stay'?'short_term':'long_term';
-    form.elements.salePrice.closest('label').hidden=selected!=='sale';
-    form.elements.nightlyPrice.closest('label').hidden=selected!=='stay';
-    form.elements.monthlyPrice.closest('label').hidden=selected!=='rent';
-    form.elements.yearlyPrice.closest('label').hidden=selected!=='rent';
-    if(selected==='sale'){form.elements.nightlyPrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}else if(selected==='rent'){form.elements.salePrice.value='';form.elements.nightlyPrice.value=''}else{form.elements.salePrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}
-    if(selected!=='stay')form.elements.bookingMode.value='request';
+    const category=({land_plot:'land',guesthouse:'hotel',serviced_apartment:'apartment'})[currentStructure]||currentStructure;
+    const allowedTransactions=({
+      land:['sale'],commercial:['sale'],house:['sale','stay'],apartment:['rent','stay'],
+      room:['rent','stay'],hotel:['rent','stay'],venue:['stay']
+    })[category]||['sale','rent','stay'];
+    [...form.elements.transactionType.options].forEach(option=>{option.disabled=!allowedTransactions.includes(option.value)});
+    if(!allowedTransactions.includes(transaction))form.elements.transactionType.value=allowedTransactions[0];
+    const selectedTransaction=form.elements.transactionType.value;
+    form.elements.rentalMode.closest('label').hidden=selectedTransaction==='sale';
+    form.elements.rentalMode.value=selectedTransaction==='stay'?'short_term':'long_term';
+    form.elements.salePrice.closest('label').hidden=selectedTransaction!=='sale';
+    form.elements.nightlyPrice.closest('label').hidden=selectedTransaction!=='stay';
+    form.elements.monthlyPrice.closest('label').hidden=selectedTransaction!=='rent';
+    form.elements.yearlyPrice.closest('label').hidden=selectedTransaction!=='rent';
+    if(selectedTransaction==='sale'){form.elements.nightlyPrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}else if(selectedTransaction==='rent'){form.elements.salePrice.value='';form.elements.nightlyPrice.value=''}else{form.elements.salePrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}
+    if(selectedTransaction!=='stay')form.elements.bookingMode.value='request';
   };
   const updateCategoryFlow=()=>{
     const structure=form.querySelector('[name="structureType"]:checked')?.value||'house';
@@ -2338,7 +2369,6 @@ function openAgentListingWizard(groupOptions={}){
     const values={address:form.elements.addressLine1.value.trim(),city:form.elements.city.value.trim(),lat:form.elements.latitude.value,lng:form.elements.longitude.value,title:form.elements.title.value.trim(),description:form.elements.description.value.trim()};
     if(currentStep===0&&!values.address)return 'Enter the street address';
     if(currentStep===0&&!values.city)return 'Enter the city';
-    if(currentStep===0&&(!values.lat||!values.lng))return 'Find and confirm the listing location on the map';
     if(currentStep===1&&!form.querySelector('[name="structureType"]:checked'))return 'Choose a structure type';
     if(currentStep===2&&!form.querySelector('[name="privacyType"]:checked'))return 'Choose a privacy type';
     if(currentStep===3){
@@ -2498,11 +2528,12 @@ async function openOwnerWorkspace(){
   openModal('<section class="professional-workspace" role="status"><p class="eyebrow">Property owner workspace</p><h2>Loading your workspace…</h2><p class="professional-workspace-intro">Loading your properties, organizations, and owner plan.</p></section>');
   modal.querySelector('.modal')?.classList.add('professional-workspace-modal');
   try{
-    const [dashboard,catalog,propertyGroupResult,entitlementResponse]=await Promise.all([
+    const [dashboard,catalog,propertyGroupResult,entitlementResponse,accessRequestResponse]=await Promise.all([
       apiJson('/api/owner/dashboard'),
       apiJson('/api/owner/organizations'),
       apiJson('/api/owner/property-groups'),
-      apiJson('/api/me/entitlements')
+      apiJson('/api/me/entitlements'),
+      apiJson('/api/owner/access-requests')
     ]);
     const entitlements=entitlementResponse.entitlements?.audiences?.owners||null;
     const organization=dashboard.organization||null;
@@ -2512,6 +2543,13 @@ async function openOwnerWorkspace(){
     const count=value=>Number(value||0).toLocaleString();
     const organizations=catalog.organizations||[];
     const propertyGroups=propertyGroupResult.groups||[];
+    const accessRequests=accessRequestResponse.requests||[];
+    const accessRequestMarkup=accessRequests.map(request=>`<article class="professional-workspace-section owner-listing">
+      <div class="professional-section-heading"><div><h3>${escapeHtml([request.firstName,request.lastName].filter(Boolean).join(' ')||request.email||'Agent')}</h3><p class="professional-help">${escapeHtml([request.email,request.city,request.title].filter(Boolean).join(' · '))}</p></div><img class="owner-agent-avatar" src="${escapeHtml(request.profileImageUrl||'/assets/ezgif-frame-018.jpg')}" alt="Agent profile photo"></div>
+      <button type="button" class="outline-btn" data-owner-access-decision="${escapeHtml(request.id)}" data-access-status="declined">Decline</button>
+      <button type="button" class="outline-btn" data-owner-access-decision="${escapeHtml(request.id)}" data-access-status="accepted" data-permissions="limited">Approve property and media access</button>
+      <button type="button" class="outline-btn" data-owner-access-decision="${escapeHtml(request.id)}" data-access-status="accepted" data-permissions="full">Approve full access</button>
+    </article>`).join('')||'<p class="professional-empty">No agent access requests are waiting for your decision.</p>';
     const organizationCards=organizations.map(item=>`<article class="professional-workspace-section owner-organization-card">
       <div class="professional-section-heading"><div><h3>${escapeHtml(item.legalName)}</h3><p class="professional-help">${escapeHtml(item.status.replaceAll('_',' '))} · ${item.properties.length} properties · ${item.agents.length} agents</p></div><span class="professional-plan-state">${item.publicProfileEnabled?'Public':'Private'}</span></div>
       <button type="button" class="outline-btn" data-owner-organization="${escapeHtml(item.id)}">Manage organization</button>
@@ -2532,6 +2570,14 @@ async function openOwnerWorkspace(){
         <span class="${organization?.status==='verified'?'is-verified':''}">Organization ${escapeHtml(organizationStatus)}</span>
         <span class="${dashboard.canPublishDirectly?'is-verified':''}">Direct publishing ${dashboard.canPublishDirectly?'enabled':'disabled'}</span>
       </div>
+      <section class="professional-workspace-section">
+        <p class="eyebrow">Public profile</p><h3>Your owner profile</h3>
+        <p class="professional-help">A public profile shows your published properties and verified organizations you have made public. Other members can message you through the app.</p>
+        <p class="professional-help">Visibility: ${dashboard.publicProfileEnabled?'Public':'Private'}</p>
+        <button type="button" class="outline-btn" id="toggleOwnerPublicProfile">${dashboard.publicProfileEnabled?'Make profile private':'Make profile public'}</button>
+        ${dashboard.publicProfileEnabled?`<a class="outline-btn" href="/index.html?view=agent&agent=${encodeURIComponent(currentUser?.id||'')}">View public profile</a>`:''}
+      </section>
+      <section class="professional-workspace-section"><p class="eyebrow">Agent access</p><h3>Requests to manage your properties</h3><div class="owner-organization-list">${accessRequestMarkup}</div></section>
       <div class="professional-kpi-grid">
         <article class="professional-kpi"><span>Total properties</span><strong>${count(summary.totalListings)}</strong></article>
         <article class="professional-kpi"><span>Published</span><strong>${count(summary.publishedListings)}</strong></article>
@@ -2562,6 +2608,29 @@ async function openOwnerWorkspace(){
     content.querySelector('#ownerManageTeam')?.addEventListener('click',openOwnerTeamWorkspace);
     content.querySelector('#ownerNotifications')?.addEventListener('click',()=>void openTenantNotificationPreferences());
     content.querySelector('#ownerCreateOrganization')?.addEventListener('click',()=>void openOwnerOrganizationManager(null));
+    content.querySelector('#toggleOwnerPublicProfile')?.addEventListener('click',async event=>{
+      const button=event.currentTarget;
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson('/api/owner/profile',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({publicProfileEnabled:!dashboard.publicProfileEnabled})});
+        showToast(dashboard.publicProfileEnabled?'Owner profile made private.':'Owner profile is now public.');
+        await openOwnerWorkspace();
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    });
+    content.querySelectorAll('[data-owner-access-decision]').forEach(button=>button.addEventListener('click',async()=>{
+      const status=button.dataset.accessStatus;
+      const permissionSet=button.dataset.permissions==='full'
+        ? ['listings.manage','media.manage','bookings.view','bookings.manage','messages.send']
+        : button.dataset.permissions==='limited' ? ['listings.manage','media.manage'] : [];
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/access-requests/${encodeURIComponent(button.dataset.ownerAccessDecision)}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status,permissions:permissionSet})});
+        showToast(status==='accepted'?'Agent access approved.':'Agent access declined.');
+        await openOwnerWorkspace();
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    }));
     content.querySelectorAll('[data-owner-organization]').forEach(button=>button.addEventListener('click',()=>void openOwnerOrganizationManager(Number(button.dataset.ownerOrganization))));
     content.querySelectorAll('[data-owner-invite]').forEach(button=>button.addEventListener('click',()=>openOwnerAgentAssignment(Number(button.dataset.ownerInvite))));
     content.querySelectorAll('[data-owner-revoke]').forEach(button=>button.addEventListener('click',async()=>{
@@ -2599,7 +2668,9 @@ async function openOwnerOrganizationManager(businessId){
       return `<label class="owner-organization-property"><input type="checkbox" data-org-property="${escapeHtml(property.id)}" ${linked?'checked':''}><span><strong>${escapeHtml(property.title)}</strong><small>${escapeHtml([property.city,property.status?.replaceAll('_',' ')].filter(Boolean).join(' · '))}</small></span>${linked?`<select aria-label="Assign ${escapeHtml(property.title)} to an agent" data-org-property-agent="${escapeHtml(property.id)}"><option value="">Unassigned</option>${agentOptions}</select>`:''}</label>`;
     }).join('')||'<p class="professional-empty">Create a property listing first.</p>':'';
     const members=organization?organization.agents.map(agent=>`<article class="owner-organization-member">
-      <span><strong>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)}</strong><small>${escapeHtml(agent.email)} · ${escapeHtml(agent.status.replaceAll('_',' '))} · ${escapeHtml(agent.organizationRole||'agent')} · ${agent.source==='owner_created'?'Owner-created agent':'Independent agent'}</small></span>
+      <img class="owner-agent-avatar" src="${escapeHtml(safeMediaUrl(agent.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)} profile photo">
+      <span><strong>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)}</strong><small>${escapeHtml([agent.city,agent.email,agent.status.replaceAll('_',' '),agent.organizationRole||'agent',agent.source==='owner_created'?'Owner-created agent':'Independent agent'].filter(Boolean).join(' · '))}</small></span>
+      <button type="button" class="outline-btn" data-org-message="${escapeHtml(agent.userId)}" data-org-message-name="${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)}">Message</button>
       ${agent.source==='independent'&&agent.status!=='revoked'?`<button type="button" class="outline-btn" data-org-status="${escapeHtml(agent.assignmentId)}" data-status="${agent.status==='suspended'?'accepted':'suspended'}">${agent.status==='suspended'?'Reactivate':'Suspend'}</button><button type="button" class="outline-btn" data-org-status="${escapeHtml(agent.assignmentId)}" data-status="revoked">Remove</button>`:''}
     </article>`).join('')||'<p class="professional-empty">No agents are currently assigned.</p>':'';
     openModal(`<p class="eyebrow">Owner workspace</p><h2>${organization?'Manage organization':'Register an organization'}</h2>
@@ -2694,6 +2765,7 @@ async function openOwnerOrganizationManager(businessId){
         showToast('Listing agent assignment updated.');
       }catch(error){showToast(error.message,'error');await openOwnerOrganizationManager(organization.id)}finally{select.disabled=false}
     }));
+    content.querySelectorAll('[data-org-message]').forEach(button=>button.addEventListener('click',()=>openAgentMessage(button.dataset.orgMessage,button.dataset.orgMessageName||'agent')));
     content.querySelectorAll('[data-org-status]').forEach(button=>button.addEventListener('click',async()=>{
       button.disabled=true;
       try{

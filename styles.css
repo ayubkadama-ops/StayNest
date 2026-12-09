@@ -2601,6 +2601,39 @@ body.agent-marketplace-view .topbar .header-actions .profile-chip {
   gap: 10px;
 }
 
+.owner-agent-avatar,
+.owner-organization-member > img {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #edf2ee;
+}
+
+.owner-organization-member {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.owner-organization-member > span {
+  flex: 1 1 180px;
+}
+
+.owner-organization-member strong,
+.owner-organization-member small {
+  display: block;
+}
+
+.owner-organization-member small {
+  margin-top: 3px;
+  color: var(--muted);
+}
+
 .owner-agent-choice {
   width: 100%;
   padding: 10px;
