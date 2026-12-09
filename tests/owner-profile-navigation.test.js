@@ -19,3 +19,16 @@ test('property-owner avatar opens an owner profile page with a workspace action'
   assert.match(profileRenderer, /Property owner profile/);
   assert.match(profileRenderer, /ownerWorkspaceAction/);
 });
+
+test('owner workspace opens a wide loading dialog before fetching data', () => {
+  const workspace = source.slice(
+    source.indexOf('async function openOwnerWorkspace(){'),
+    source.indexOf('async function openOwnerOrganizationManager'),
+  );
+  const loadingDialog = workspace.indexOf('openModal(');
+  const firstRequest = workspace.indexOf("apiJson('/api/owner/dashboard')");
+
+  assert.notEqual(loadingDialog, -1);
+  assert.ok(loadingDialog < firstRequest);
+  assert.match(workspace, /classList\.add\('professional-workspace-modal'\)/);
+});

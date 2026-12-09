@@ -2492,6 +2492,8 @@ function openOwnerPropertyGroupCreator(organizations=[]){
 }
 
 async function openOwnerWorkspace(){
+  openModal('<section class="professional-workspace" role="status"><p class="eyebrow">Property owner workspace</p><h2>Loading your workspace…</h2><p class="professional-workspace-intro">Loading your properties, organizations, and owner plan.</p></section>');
+  modal.querySelector('.modal')?.classList.add('professional-workspace-modal');
   try{
     const [dashboard,catalog,propertyGroupResult,entitlementResponse]=await Promise.all([
       apiJson('/api/owner/dashboard'),
