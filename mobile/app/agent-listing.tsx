@@ -76,10 +76,10 @@ const categoryChoices = listingCategories.map(({ value, label }) => [value, labe
 const allowedTransactionOptions: Record<ListingCategory, readonly (readonly [ListingForm['transactionType'], string])[]> = {
   land: [['sale', 'Buy']],
   commercial: [['sale', 'Buy']],
-  house: [['stay', 'Short stay'], ['sale', 'Buy']],
-  apartment: [['stay', 'Short stay'], ['rent', 'Long stay']],
-  room: [['stay', 'Short stay'], ['rent', 'Long stay'], ['both', 'Short and long stay']],
-  hotel: [['stay', 'Short stay'], ['rent', 'Long stay'], ['both', 'Short and long stay']],
+  house: [['sale', 'Buy'], ['stay', 'Short stay']],
+  apartment: [['rent', 'Long stay'], ['stay', 'Short stay']],
+  room: [['rent', 'Long stay'], ['stay', 'Short stay'], ['both', 'Short and long stay']],
+  hotel: [['rent', 'Long stay'], ['stay', 'Short stay'], ['both', 'Short and long stay']],
   venue: [['stay', 'Short stay']],
 };
 
@@ -195,22 +195,23 @@ export default function AgentListingScreen() {
         const listing = listings.find((item) => item.id === listingId);
         if (!listing) throw new Error('You do not have access to edit this property.');
         if (active) {
-          const transaction = (['sale', 'rent', 'stay', 'both'].includes(listing.transactionType || '')
-            ? listing.transactionType
-            : 'rent') as ListingForm['transactionType'];
-          setForm((current) => ({
-            ...current,
+          const propertyType = isListingCategory(listing.propertyType) ? listing.propertyType : 'house';
+          const requestedTransaction = ['sale', 'rent', 'stay', 'both'].includes(listing.transactionType || '')
+            ? listing.transactionType as ListingForm['transactionType']
+            : null;
+          const availableTransactions = allowedTransactionOptions[propertyType].map(([value]) => value);
+          const transaction = requestedTransaction && availableTransactions.includes(requestedTransaction)
+            ? requestedTransaction
+            : availableTransactions[0];
+          const loadedForm: ListingForm = {
+            ...initialForm,
             title: listing.title,
             description: listing.description || '',
-            propertyType: listing.propertyType || 'house',
-            structureType: listing.structureType || listing.propertyType || 'house',
+            propertyType,
+            structureType: listing.structureType || propertyType,
             privacyType: listing.privacyType || 'entire_place',
             bookingMode: listing.bookingMode === 'instant' ? 'instant' : 'request',
             categoryDetails: listing.categoryDetails || {},
-            transactionType: transaction,
-            rentalMode: transaction === 'sale' || transaction === 'rent'
-              ? 'long_term'
-              : transaction === 'both' ? 'both' : 'short_term',
             city: listing.city || '',
             addressLine1: listing.addressLine1 || '',
             latitude: listing.latitude?.toString() || '',
@@ -234,7 +235,8 @@ export default function AgentListingScreen() {
             titleStatus: listing.titleStatus || '',
             floorArea: listing.floorArea?.toString() || '',
             commercialUse: listing.commercialUse || '',
-          }));
+          };
+          setForm(withTransaction(loadedForm, transaction));
         }
       })
       .catch((requestError: unknown) => {

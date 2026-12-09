@@ -57,6 +57,7 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'listing-visibility-plan-migration.sql',
   'property-groups-migration.sql',
   'owner-agent-access-requests-migration.sql',
+  'owner-agent-access-requests-repair-migration.sql',
   'owner-public-profile-migration.sql'
 ]);
 
@@ -105,6 +106,25 @@ async function addColumnIfMissing(pool, tableName, columnName, statement) {
 }
 
 async function applyLegacyStatement(pool, statement) {
+  if (/^ALTER TABLE listing_agent_invitations\s+ADD COLUMN request_direction\b/i.test(statement)
+    && /\bADD COLUMN permissions_json\b/i.test(statement)) {
+    for (const column of [
+      "ALTER TABLE listing_agent_invitations ADD COLUMN request_direction ENUM('owner_invited','agent_requested') NOT NULL DEFAULT 'owner_invited' AFTER status",
+      'ALTER TABLE listing_agent_invitations ADD COLUMN permissions_json JSON NULL AFTER request_direction'
+    ]) {
+      await addColumnIfMissing(pool, 'listing_agent_invitations', column.match(/\bADD COLUMN (\w+)/i)[1], column);
+    }
+    return;
+  }
+  if (/^ALTER TABLE listing_agent_invitations\s+ADD COLUMN (?:request_direction|permissions_json)\b/i.test(statement)) {
+    await addColumnIfMissing(
+      pool,
+      'listing_agent_invitations',
+      statement.match(/\bADD COLUMN (\w+)/i)[1],
+      statement
+    );
+    return;
+  }
   try {
     await pool.query(statement);
   } catch (error) {

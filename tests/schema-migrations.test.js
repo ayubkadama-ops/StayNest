@@ -61,6 +61,16 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('subscription-entitlements-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-visibility-plan-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('property-groups-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('owner-agent-access-requests-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('owner-agent-access-requests-repair-migration.sql'));
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('owner-agent-access-requests-migration.sql')
+      < SCHEMA_MIGRATIONS.indexOf('owner-agent-access-requests-repair-migration.sql')
+  );
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('owner-agent-access-requests-repair-migration.sql')
+      < SCHEMA_MIGRATIONS.indexOf('owner-public-profile-migration.sql')
+  );
   assert.ok(SCHEMA_MIGRATIONS.includes('professional-free-plans-repair-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('owner-organizations-repair-migration.sql'));
   assert.ok(
@@ -155,6 +165,88 @@ test('owner organization repair restores missing business fields after a recorde
   assert.ok(statements.some((statement) => /^ALTER TABLE businesses\s+ADD COLUMN public_profile_enabled/i.test(statement)));
   assert.ok(statements.some((statement) => /^ALTER TABLE businesses\s+ADD COLUMN public_description/i.test(statement)));
   assert.ok(statements.every((statement) => !/\bDROP\s+(TABLE|COLUMN)\b/i.test(statement)));
+});
+
+test('owner-agent access repair adds a missing request column after a partially applied migration', async () => {
+  const migration = await readFile(
+    new URL('../database/owner-agent-access-requests-repair-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const statements = [];
+  const existingColumns = new Set(['request_direction']);
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+    async query(sql, values = []) {
+      if (sql.startsWith('SELECT checksum FROM schema_migrations')) return [[], []];
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+        return [existingColumns.has(values[1]) ? [{ COLUMN_NAME: values[1] }] : [], []];
+      }
+      const addedColumn = sql.match(/^ALTER TABLE listing_agent_invitations\s+ADD COLUMN (\w+)/i)?.[1];
+      if (addedColumn && existingColumns.has(addedColumn)) {
+        const error = new Error('Duplicate column');
+        error.code = 'ER_DUP_FIELDNAME';
+        throw error;
+      }
+      if (addedColumn) existingColumns.add(addedColumn);
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+
+  await applySchemaMigrations(
+    pool,
+    'database',
+    ['owner-agent-access-requests-repair-migration.sql'],
+    async () => migration,
+  );
+
+  assert.ok(existingColumns.has('request_direction'));
+  assert.ok(existingColumns.has('permissions_json'));
+  assert.ok(statements.some((statement) => /ADD COLUMN permissions_json\b/.test(statement)));
+});
+
+test('owner-agent access migration safely repairs a partial combined ALTER', async () => {
+  const migration = await readFile(
+    new URL('../database/owner-agent-access-requests-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const statements = [];
+  const existingColumns = new Set(['request_direction']);
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+    async query(sql, values = []) {
+      if (sql.startsWith('SELECT checksum FROM schema_migrations')) return [[], []];
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+        return [existingColumns.has(values[1]) ? [{ COLUMN_NAME: values[1] }] : [], []];
+      }
+      const addedColumn = sql.match(/^ALTER TABLE listing_agent_invitations\s+ADD COLUMN (\w+)/i)?.[1];
+      if (addedColumn && existingColumns.has(addedColumn)) {
+        const error = new Error('Duplicate column');
+        error.code = 'ER_DUP_FIELDNAME';
+        throw error;
+      }
+      if (addedColumn) existingColumns.add(addedColumn);
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+
+  await applySchemaMigrations(
+    pool,
+    'database',
+    ['owner-agent-access-requests-migration.sql'],
+    async () => migration,
+  );
+
+  assert.ok(existingColumns.has('request_direction'));
+  assert.ok(existingColumns.has('permissions_json'));
+  assert.ok(statements.some((statement) => /ADD COLUMN permissions_json\b/.test(statement)));
 });
 
 test('TiDB owner organization migration retries dependent publicity columns separately', async () => {
