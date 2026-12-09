@@ -2587,6 +2587,81 @@ body.agent-marketplace-view .topbar .header-actions .profile-chip {
   margin-top: 12px;
 }
 
+.owner-agent-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+  margin: 8px 0 14px;
+}
+
+.owner-agent-choice,
+.owner-team-member-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.owner-agent-choice {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: #fff;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.owner-agent-choice.is-selected {
+  border-color: var(--forest);
+  background: #edf7f0;
+}
+
+.owner-organization-profile-photo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.owner-organization-profile-photo img {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #edf2ee;
+}
+
+.owner-agent-choice img,
+.owner-team-member-heading img {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #edf2ee;
+}
+
+.owner-agent-choice span,
+.owner-team-member-heading span {
+  min-width: 0;
+}
+
+.owner-agent-choice strong,
+.owner-agent-choice small {
+  display: block;
+}
+
+.owner-agent-choice small {
+  margin-top: 3px;
+  color: var(--muted);
+}
+
+.owner-team-member-heading h3,
+.owner-team-member-heading p {
+  margin: 0;
+}
+
 .owner-document-status {
   display: grid;
   gap: 5px;

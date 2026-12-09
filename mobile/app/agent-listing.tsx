@@ -140,11 +140,14 @@ export default function AgentListingScreen() {
   const [form, setForm] = useState<ListingForm>(() => formForCategory(requestedCategory));
   const [document, setDocument] = useState<UploadAsset | null>(null);
   const [media, setMedia] = useState<UploadAsset[]>([]);
+  const [mediaCaptions, setMediaCaptions] = useState<string[]>([]);
+  const [activeStep, setActiveStep] = useState(0);
   const [loading, setLoading] = useState(Boolean(rawId));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const isEditing = listingId !== null;
+  const steps = ['Property type', 'Description and location', 'Price and details', 'Advertising authority', isEditing ? 'Add photos' : 'Documents and photos', 'Review'];
   const hasHostRole = user?.roles.some((role) => (
     ['agent', 'property_owner', 'agency', 'developer'].includes(role)
   )) === true;
@@ -297,7 +300,10 @@ export default function AgentListingScreen() {
         quality: 0.85,
       });
       if (!result.canceled) {
-        setMedia(result.assets.slice(0, 10).map(getUploadAsset));
+        const selected = result.assets.slice(0, 10).map(getUploadAsset);
+        const previousCaptions = new Map(media.map((item, index) => [item.uri, mediaCaptions[index] || '']));
+        setMedia(selected);
+        setMediaCaptions(selected.map((item) => previousCaptions.get(item.uri) || ''));
       }
     } catch (pickerError: unknown) {
       setError(pickerError instanceof Error ? pickerError.message : 'The property media picker could not be opened.');
@@ -312,6 +318,25 @@ export default function AgentListingScreen() {
     }
     if (!isEditing && (!document || media.length < 5)) {
       setError('A registration document photo and at least five property photos or videos are required.');
+      return;
+    }
+    if (form.transactionType === 'sale' && Number(form.salePrice) <= 0) {
+      setError('Enter a sale price greater than zero.');
+      return;
+    }
+    if (form.transactionType === 'stay' && Number(form.nightlyPrice) <= 0) {
+      setError('Enter a nightly price greater than zero.');
+      return;
+    }
+    if (form.transactionType === 'rent'
+      && !(['monthlyPrice', 'yearlyPrice'] as const).some((key) => Number(form[key]) > 0)) {
+      setError('Enter a monthly or yearly rent price greater than zero.');
+      return;
+    }
+    if (form.transactionType === 'both'
+      && (Number(form.nightlyPrice) <= 0
+        || !(['monthlyPrice', 'yearlyPrice'] as const).some((key) => Number(form[key]) > 0))) {
+      setError('Combined listings need a nightly price and a monthly or yearly rent price.');
       return;
     }
     if (form.advertisingAuthorization && !form.authorizationAttested) {
@@ -381,7 +406,11 @@ export default function AgentListingScreen() {
           form,
           assetFile(document),
           document.name,
-          media.map((item) => ({ file: assetFile(item), filename: item.name })),
+          media.map((item, index) => ({
+            file: assetFile(item),
+            filename: item.name,
+            caption: mediaCaptions[index],
+          })),
         );
         Alert.alert(
           result.directPublished ? 'Property published' : 'Submitted for review',
@@ -400,6 +429,66 @@ export default function AgentListingScreen() {
 
   const transactionChange = (transactionType: ListingForm['transactionType']) => {
     setForm((current) => withTransaction(current, transactionType));
+  };
+
+  const validateStep = (step: number): string => {
+    if (step === 0) {
+      if (!form.propertyType || !form.transactionType) return 'Choose a property type and offer.';
+      if (!allowedTransactions.some(([value]) => value === form.transactionType)) {
+        return 'Choose an offer available for this property type.';
+      }
+    }
+    if (step === 1 && (!form.title.trim() || !form.description.trim()
+      || !form.city.trim() || !form.addressLine1.trim())) {
+      return 'Add a title, description, city, and street address.';
+    }
+    if (step === 2) {
+      if (form.transactionType === 'sale' && Number(form.salePrice) <= 0) return 'Enter a sale price greater than zero.';
+      if (form.transactionType === 'stay' && Number(form.nightlyPrice) <= 0) return 'Enter a nightly price greater than zero.';
+      if (form.transactionType === 'rent'
+        && !(['monthlyPrice', 'yearlyPrice'] as const).some((key) => Number(form[key]) > 0)) {
+        return 'Enter a monthly or yearly rent price greater than zero.';
+      }
+      if (form.transactionType === 'both'
+        && (Number(form.nightlyPrice) <= 0
+          || !(['monthlyPrice', 'yearlyPrice'] as const).some((key) => Number(form[key]) > 0))) {
+        return 'Combined listings need a nightly price and a monthly or yearly rent price.';
+      }
+      if (form.propertyType === 'land' && (!Number(form.plotSize) || !form.landUse.trim() || !form.titleStatus)) {
+        return 'Add plot size, land use, and reported title information.';
+      }
+      if (form.propertyType === 'commercial' && (!Number(form.floorArea) || !form.commercialUse)) {
+        return 'Add floor area and the intended commercial use.';
+      }
+      if (form.propertyType === 'venue') {
+        const capacity = Math.max(Number(form.categoryDetails.seatedCapacity || 0), Number(form.categoryDetails.standingCapacity || 0));
+        if (!String(form.categoryDetails.venueType || '').trim() || capacity < 1
+          || Number(form.maxGuests) < capacity || Number(form.categoryDetails.basePrice) <= 0) {
+          return 'Add a venue type, capacity, maximum attendees, and base venue price.';
+        }
+      }
+    }
+    if (step === 3 && (!form.advertisingAuthorization || !form.authorizationAttested)) {
+      return 'Choose your advertising authority and confirm that you are authorized to list this property.';
+    }
+    if (step === 4 && !isEditing && (!document || media.length < 5)) {
+      return 'Choose a registration document and at least five property photos or videos.';
+    }
+    return '';
+  };
+
+  const continueWizard = () => {
+    const validation = validateStep(activeStep);
+    if (validation) {
+      setError(validation);
+      return;
+    }
+    setError(null);
+    if (activeStep === steps.length - 1) {
+      void submit();
+    } else {
+      setActiveStep((current) => current + 1);
+    }
   };
 
   if (authLoading || loading) {
@@ -462,8 +551,12 @@ export default function AgentListingScreen() {
         <Text style={styles.intro}>
           New listings need a registration document and at least five photos or videos. Submissions enter review before publication.
         </Text>
+        <View accessibilityRole="progressbar" accessibilityValue={{ min: 1, max: steps.length, now: activeStep + 1 }} style={styles.wizardProgress}>
+          <View style={[styles.wizardProgressFill, { width: `${((activeStep + 1) / steps.length) * 100}%` }]} />
+        </View>
+        <Text style={styles.stepLabel}>Step {activeStep + 1} of {steps.length} · {steps[activeStep]}</Text>
 
-        <Section title="1. Property type">
+        <Section title="1. Property type" hidden={activeStep !== 0}>
           {requestedPropertyGroupId ? (
             <Text style={styles.bodyText}>
               This unit will be added to the {listingCategories.find((item) => item.value === form.propertyType)?.label || form.propertyType} group. Its category and organization are fixed to match the group.
@@ -491,7 +584,7 @@ export default function AgentListingScreen() {
           ) : null}
         </Section>
 
-        <Section title="2. Description and location">
+        <Section title="2. Description and location" hidden={activeStep !== 1}>
           <Field label="Property title" value={form.title} onChangeText={(value) => setField('title', value)} />
           <Field label="Description" value={form.description} onChangeText={(value) => setField('description', value)} multiline />
           <Field label="City" value={form.city} onChangeText={(value) => setField('city', value)} />
@@ -512,7 +605,7 @@ export default function AgentListingScreen() {
           </View>
         </Section>
 
-        <Section title="3. Price and property details">
+        <Section title="3. Price and property details" hidden={activeStep !== 2}>
           {form.transactionType === 'sale' ? <Field label="Sale price (TZS)" value={form.salePrice} onChangeText={(value) => setField('salePrice', value)} numeric /> : null}
           {['stay', 'both'].includes(form.transactionType) ? (
             <Field
@@ -584,7 +677,7 @@ export default function AgentListingScreen() {
           />
         </Section>
 
-        <Section title="4. Advertising authority">
+        <Section title="4. Advertising authority" hidden={activeStep !== 3}>
           <Text style={styles.label}>Your authority to list</Text>
           <ChoiceRow values={ [['owner', 'Owner'], ['authorized_agent', 'Authorized agent'], ['agency', 'Agency'], ['other', 'Other']] } selected={form.advertisingAuthorization} onSelect={(value) => setField('advertisingAuthorization', value)} />
           <Field label="Authority notes" value={form.authorizationNotes} onChangeText={(value) => setField('authorizationNotes', value)} />
@@ -599,7 +692,7 @@ export default function AgentListingScreen() {
         </Section>
 
         {!isEditing ? (
-          <Section title="5. Documents and media">
+          <Section title="5. Documents and media" hidden={activeStep !== 4}>
             <Text style={styles.bodyText}>Choose a clear photo of the registration document; the verification team reviews it securely.</Text>
             <Pressable accessibilityRole="button" onPress={() => void chooseDocument()} style={styles.secondaryButton}>
               <Text style={styles.secondaryText}>{document ? `Document selected: ${document.name}` : 'Choose registration document photo'}</Text>
@@ -608,17 +701,27 @@ export default function AgentListingScreen() {
               <Text style={styles.secondaryText}>Choose property photos/videos ({media.length}/10)</Text>
             </Pressable>
             {media.length ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.previewRow}>
+              <>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.previewRow}>
+                  {media.map((item, index) => (
+                    item.mimeType.startsWith('video/')
+                      ? <View key={`${item.uri}-${index}`} style={styles.videoPreview}><Text style={styles.videoText}>Video {index + 1}</Text></View>
+                      : <Image key={`${item.uri}-${index}`} source={{ uri: item.uri }} style={styles.previewImage} />
+                  ))}
+                </ScrollView>
                 {media.map((item, index) => (
-                  item.mimeType.startsWith('video/')
-                    ? <View key={`${item.uri}-${index}`} style={styles.videoPreview}><Text style={styles.videoText}>Video {index + 1}</Text></View>
-                    : <Image key={`${item.uri}-${index}`} source={{ uri: item.uri }} style={styles.previewImage} />
+                  <Field
+                    key={`${item.uri}-caption`}
+                    label={`Photo or video ${index + 1} description`}
+                    value={mediaCaptions[index] || ''}
+                    onChangeText={(value) => setMediaCaptions((current) => current.map((caption, captionIndex) => captionIndex === index ? value.slice(0, 255) : caption))}
+                  />
                 ))}
-              </ScrollView>
+              </>
             ) : null}
           </Section>
         ) : (
-          <Section title="5. Add photos">
+          <Section title="5. Add photos" hidden={activeStep !== 4}>
             <Text style={styles.bodyText}>You can add up to ten photos. Existing gallery items remain unchanged.</Text>
             <Pressable accessibilityRole="button" onPress={() => void chooseMedia()} style={styles.secondaryButton}>
               <Text style={styles.secondaryText}>Choose additional photos ({media.length}/10)</Text>
@@ -626,17 +729,40 @@ export default function AgentListingScreen() {
           </Section>
         )}
 
+        <Section title="Review your listing" hidden={activeStep !== 5}>
+          <Text style={styles.bodyText}>{form.title || 'Untitled property'} · {form.propertyType} · {form.transactionType}</Text>
+          <Text style={styles.bodyText}>{[form.addressLine1, form.city].filter(Boolean).join(', ') || 'Location not completed'}</Text>
+          <Text style={styles.bodyText}>{form.description || 'Description not completed'}</Text>
+          <Text style={styles.bodyText}>
+            {form.transactionType === 'sale'
+              ? `Sale price: TZS ${form.salePrice || 'not set'}`
+              : form.transactionType === 'stay'
+                ? `Nightly price: TZS ${form.nightlyPrice || 'not set'}`
+                : `Rent: TZS ${form.monthlyPrice || form.yearlyPrice || 'not set'} ${form.monthlyPrice ? 'monthly' : 'yearly'}`}
+          </Text>
+          <Text style={styles.bodyText}>{media.length} photos/videos selected; {mediaCaptions.filter(Boolean).length} descriptions added.</Text>
+        </Section>
+
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-        <Pressable accessibilityRole="button" disabled={saving} onPress={() => void submit()} style={[styles.submitButton, saving && styles.disabled]}>
-          {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>{isEditing ? 'Save changes' : 'Submit for review'}</Text>}
-        </Pressable>
+        <View style={styles.wizardActions}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={saving || activeStep === 0}
+            onPress={() => { setError(null); setActiveStep((current) => Math.max(0, current - 1)); }}
+            style={[styles.secondaryButton, (saving || activeStep === 0) && styles.disabled]}>
+            <Text style={styles.secondaryText}>Back</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" disabled={saving} onPress={continueWizard} style={[styles.submitButton, saving && styles.disabled]}>
+            {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.submitText}>{activeStep === steps.length - 1 ? (isEditing ? 'Save changes' : 'Submit for review') : 'Continue'}</Text>}
+          </Pressable>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <View style={styles.section}><Text style={styles.sectionTitle}>{title}</Text>{children}</View>;
+function Section({ title, children, hidden = false }: { title: string; children: ReactNode; hidden?: boolean }) {
+  return <View style={[styles.section, hidden && styles.hiddenSection]}><Text style={styles.sectionTitle}>{title}</Text>{children}</View>;
 }
 
 function ChoiceRow<T extends string>({
@@ -697,6 +823,10 @@ function Field({
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#eef5f1' },
   content: { padding: 16, paddingBottom: 42, gap: 12 },
+  hiddenSection: { display: 'none' },
+  wizardProgress: { height: 6, overflow: 'hidden', borderRadius: 4, backgroundColor: '#dce8df' },
+  wizardProgressFill: { height: '100%', backgroundColor: '#087f5b' },
+  stepLabel: { color: '#53665b', fontSize: 12, fontWeight: '700' },
   accessCard: { flex: 1, justifyContent: 'center', padding: 24, gap: 14 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1 },
@@ -725,6 +855,7 @@ const styles = StyleSheet.create({
   videoText: { color: '#173222', fontSize: 11, fontWeight: '700' },
   error: { padding: 12, borderRadius: 12, color: '#7b261c', backgroundColor: '#fff1ed' },
   submitButton: { minHeight: 50, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: '#087f5b' },
+  wizardActions: { flexDirection: 'row', gap: 10 },
   submitText: { color: '#fff', fontSize: 15, fontWeight: '800' },
   disabled: { opacity: 0.6 },
 });

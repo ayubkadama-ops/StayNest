@@ -2290,6 +2290,7 @@ function openAgentListingWizard(groupOptions={}){
     stayOption.disabled=lease;
     if(lease&&transaction==='stay')form.elements.transactionType.value='sale';
     const selected=form.elements.transactionType.value;
+    form.elements.rentalMode.closest('label').hidden=selected==='sale';
     form.elements.rentalMode.value=selected==='stay'?'short_term':'long_term';
     form.elements.salePrice.closest('label').hidden=selected!=='sale';
     form.elements.nightlyPrice.closest('label').hidden=selected!=='stay';
@@ -2418,6 +2419,8 @@ function openAgentListingWizard(groupOptions={}){
       else if(form.elements.transactionType.value==='rent'){submission.set('salePrice','');submission.set('nightlyPrice','')}
       else{submission.set('salePrice','');submission.set('monthlyPrice','');submission.set('yearlyPrice','')}
       submission.set('bookingMode',form.elements.transactionType.value==='stay'?form.elements.bookingMode.value:'request');
+      errorBox.textContent='Connecting to the listing service…';
+      await apiJson('/api/ready');
       const csrf=await apiJson('/api/auth/csrf');
       await apiJson('/api/agent/listings',{method:'POST',headers:{'X-CSRF-Token':csrf.token},body:submission});
       localStorage.removeItem(draftKey);closeModal();showToast('Listing submitted for moderation.');
@@ -2557,7 +2560,7 @@ async function openOwnerWorkspace(){
     content.querySelectorAll('[data-owner-add-unit]').forEach(button=>button.addEventListener('click',()=>openAgentListingForm({propertyGroupId:Number(button.dataset.ownerAddUnit),propertyType:button.dataset.ownerGroupType,propertyName:button.dataset.ownerGroupName})));
     content.querySelector('#ownerManageListings')?.addEventListener('click',openAgentListings);
     content.querySelector('#ownerManageTeam')?.addEventListener('click',openOwnerTeamWorkspace);
-    content.querySelector('#ownerNotifications')?.addEventListener('click',()=>location.assign('/notifications'));
+    content.querySelector('#ownerNotifications')?.addEventListener('click',()=>void openTenantNotificationPreferences());
     content.querySelector('#ownerCreateOrganization')?.addEventListener('click',()=>void openOwnerOrganizationManager(null));
     content.querySelectorAll('[data-owner-organization]').forEach(button=>button.addEventListener('click',()=>void openOwnerOrganizationManager(Number(button.dataset.ownerOrganization))));
     content.querySelectorAll('[data-owner-invite]').forEach(button=>button.addEventListener('click',()=>openOwnerAgentAssignment(Number(button.dataset.ownerInvite))));
@@ -2613,14 +2616,16 @@ async function openOwnerOrganizationManager(businessId){
         <button type="submit" class="primary">${organization?'Update registration documents':'Submit organization for review'}</button>
       </form>
       ${organization?`<section class="professional-workspace-section">
-        <h3>Public profile</h3><label>Public description<textarea id="ownerOrganizationDescription" maxlength="500">${escapeHtml(organization.publicDescription||'')}</textarea></label>
+        <h3>Public profile</h3>
+        <div class="owner-organization-profile-photo"><img src="${escapeHtml(safeMediaUrl(organization.profileImageUrl))}" alt="${escapeHtml(organization.legalName)} profile"><label>Organization profile photo<input id="ownerOrganizationProfileImage" type="file" accept="image/jpeg,image/png,image/webp,image/avif"></label><button type="button" class="outline-btn" id="ownerOrganizationProfileImageSave">Save profile photo</button></div>
+        <label>Public description<textarea id="ownerOrganizationDescription" maxlength="500">${escapeHtml(organization.publicDescription||'')}</textarea></label>
         <button type="button" class="outline-btn" id="ownerOrganizationDescriptionSave">Save public description</button>
         <button type="button" class="outline-btn" id="ownerOrganizationVisibility" ${organization.status!=='verified'&&!organization.publicProfileEnabled?'disabled':''}>${organization.publicProfileEnabled?'Turn off public profile':'Make organization public'}</button>
         ${organization.publicProfileEnabled?`<a class="outline-btn" href="/organization.html?id=${encodeURIComponent(organization.id)}">Preview public profile</a>`:''}
       </section>
       <section class="professional-workspace-section"><h3>Properties under this organization</h3><p class="professional-help">Property booking behavior remains controlled by its category and booking mode.</p><div class="owner-organization-properties">${propertyMarkup}</div></section>
       <section class="professional-workspace-section"><h3>Independent agent invitations</h3>
-        <form id="ownerOrganizationAgentForm"><label>Existing agent<select name="agentId"><option value="">Choose by email/phone instead</option>${agents.map(agent=>`<option value="${escapeHtml(agent.id)}">${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' '))}${agent.city?` · ${escapeHtml(agent.city)}`:''}</option>`).join('')}</select></label>
+        <form id="ownerOrganizationAgentForm"><label>Existing agent</label><input type="hidden" name="agentId" value=""><div class="owner-agent-picker">${agents.map(agent=>`<button type="button" class="owner-agent-choice" data-owner-agent-choice="${escapeHtml(agent.id)}"><img src="${escapeHtml(safeMediaUrl(agent.profileImageUrl))}" alt=""><span><strong>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||'Makazi Go agent')}</strong><small>${escapeHtml(agent.city||agent.agencyName||'Independent agent')}</small></span></button>`).join('')}</div>
             <label>Registered agent email or phone<input name="contact" maxlength="254" placeholder="name@example.com or +255..."></label>
             <label>Organization role<select name="organizationRole"><option value="agent">Agent · assigned listings and leads</option><option value="manager">Manager · organization listings and agents</option></select></label>
             <p class="professional-help">Invitations by contact must match an active Makazi Go agent account. Pending invitations use an agent seat.</p>
@@ -2628,6 +2633,18 @@ async function openOwnerOrganizationManager(businessId){
         <h4>Current team</h4><div class="owner-organization-members">${members}</div>
         <button type="button" class="outline-btn" id="ownerOrganizationCreatedAgents">Manage owner-created agents</button>
       </section>`:''}`);
+    content.querySelector('#ownerOrganizationProfileImageSave')?.addEventListener('click',async buttonEvent=>{
+      const button=buttonEvent.currentTarget,input=content.querySelector('#ownerOrganizationProfileImage'),file=input.files?.[0];
+      if(!file){showToast('Choose an organization profile photo first.','error');return}
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token,submission=new FormData();
+        submission.append('profilePic',file,file.name);
+        await apiJson(`/api/owner/organizations/${organization.id}/profile-image`,{method:'POST',headers:{'X-CSRF-Token':csrf},body:submission});
+        showToast('Organization profile photo updated.');
+        await openOwnerOrganizationManager(organization.id);
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    });
     const form=content.querySelector('#ownerOrganizationForm');
     form?.addEventListener('submit',async event=>{
       event.preventDefault();
@@ -2686,7 +2703,19 @@ async function openOwnerOrganizationManager(businessId){
         await openOwnerOrganizationManager(organization.id);
       }catch(error){showToast(error.message,'error');button.disabled=false}
     }));
-    content.querySelector('#ownerOrganizationAgentForm')?.addEventListener('submit',async event=>{
+    const agentInviteForm=content.querySelector('#ownerOrganizationAgentForm');
+    agentInviteForm?.querySelectorAll('[data-owner-agent-choice]').forEach(button=>button.addEventListener('click',()=>{
+      agentInviteForm.elements.agentId.value=button.dataset.ownerAgentChoice;
+      agentInviteForm.querySelectorAll('[data-owner-agent-choice]').forEach(choice=>choice.classList.toggle('is-selected',choice===button));
+      agentInviteForm.elements.contact.value='';
+    }));
+    agentInviteForm?.elements.contact.addEventListener('input',()=>{
+      if(agentInviteForm.elements.contact.value.trim()){
+        agentInviteForm.elements.agentId.value='';
+        agentInviteForm.querySelectorAll('[data-owner-agent-choice]').forEach(choice=>choice.classList.remove('is-selected'));
+      }
+    });
+    agentInviteForm?.addEventListener('submit',async event=>{
       event.preventDefault();
       const form=event.currentTarget,errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
       errorNode.textContent='';
@@ -2733,7 +2762,7 @@ async function openOwnerTeamWorkspace(businessId=null){
     const members=result.subagents||[],permissions=result.permissions||[];
     const permissionMarkup=(selected=[])=>permissions.map(permission=>`<label><input type="checkbox" value="${escapeHtml(permission.key)}" ${selected.includes(permission.key)?'checked':''}> ${escapeHtml(permission.label)}</label>`).join('');
     const memberMarkup=members.map(member=>`<article class="professional-workspace-section owner-team-card" data-owner-member="${escapeHtml(member.id)}">
-      <h3>${escapeHtml([member.firstName,member.lastName].filter(Boolean).join(' ')||member.email)}</h3><p class="professional-help">${escapeHtml(member.label)} · ${escapeHtml(member.status)}</p><p class="professional-help">${escapeHtml(member.email)}</p>
+      <div class="owner-team-member-heading"><img src="${escapeHtml(safeMediaUrl(member.avatarUrl))}" alt=""><span><h3>${escapeHtml([member.firstName,member.lastName].filter(Boolean).join(' ')||member.email)}</h3><p class="professional-help">${escapeHtml(member.label)} · ${escapeHtml(member.status)}</p><p class="professional-help">${escapeHtml(member.email)}</p></span></div>
       <fieldset><legend>Allowed actions</legend>${permissionMarkup(member.permissions||[])}</fieldset>
       <label>Account status<select data-team-status>
         <option value="pending" ${member.status==='pending'?'selected':''}>Pending founder approval</option>
@@ -2748,7 +2777,7 @@ async function openOwnerTeamWorkspace(businessId=null){
         ${businessId?`<input type="hidden" name="businessId" value="${escapeHtml(businessId)}">`:''}
         <label>First name<input name="firstName" maxlength="80" required></label><label>Last name<input name="lastName" maxlength="80" required></label>
         <label>Email<input name="email" type="email" required></label><label>Phone<input name="phone" type="tel"></label><label>City or location<input name="location" maxlength="100"></label>
-        <label>Team label<input name="label" maxlength="120" required></label><label>Temporary password (minimum 12 characters)<input name="password" type="password" minlength="12" required></label>
+        <label>Team label<input name="label" maxlength="120" required></label><label>Profile photo<input name="profilePic" type="file" accept="image/jpeg,image/png,image/webp,image/avif"></label><label>Temporary password (minimum 12 characters)<input name="password" type="password" minlength="12" required></label>
         <fieldset><legend>Allowed actions</legend>${permissionMarkup([])}</fieldset>
         <p class="form-error" role="alert"></p><button type="submit" class="primary">Create agent account</button></form>
       </section>`);
@@ -2770,16 +2799,19 @@ async function openOwnerTeamWorkspace(businessId=null){
       const selected=[...form.querySelectorAll('input[type="checkbox"]:checked')].map(input=>input.value);
       if(!selected.length){errorNode.textContent='Choose at least one permission for this agent.';return}
       button.disabled=true;errorNode.textContent='';
-      const body=Object.fromEntries(new FormData(form));
-      body.permissions=JSON.stringify(selected);
+      const body=new FormData(form);
+      body.set('permissions',JSON.stringify(selected));
       try{
         const csrf=(await apiJson('/api/auth/csrf')).token;
-        const created=await apiJson('/api/agent/subagents',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});
+        const created=await apiJson('/api/agent/subagents',{method:'POST',headers:{'X-CSRF-Token':csrf},body});
         showToast(created.message||'Agent created. Founder approval is required before sign-in.');
         await openOwnerTeamWorkspace(businessId);
       }catch(error){errorNode.textContent=error.message;button.disabled=false}
     };
-  }catch(error){showToast(`Team settings could not be loaded: ${error.message}`)}
+  }catch(error){
+    openModal(`<p class="eyebrow">Owner workspace</p><h2>Team settings unavailable</h2><p class="professional-help">${escapeHtml(error.message||'Team settings could not be loaded.')}</p><button type="button" class="primary" id="ownerTeamSettingsRetry">Try again</button>`);
+    content.querySelector('#ownerTeamSettingsRetry')?.addEventListener('click',()=>void openOwnerTeamWorkspace(businessId));
+  }
 }
 
 const existingShowRoleDashboard=showRoleDashboard;

@@ -197,7 +197,7 @@ export default function OwnerWorkspaceScreen() {
 
         <View style={styles.buttonRow}>
           <Link href={'/owner-property-group' as Href} asChild><Pressable style={styles.primaryButton}><Text style={styles.primaryText}>Create a named property</Text></Pressable></Link>
-          <Link href={'/agent-team' as Href} asChild><Pressable style={styles.secondaryButton}><Text style={styles.secondaryText}>Manage agents</Text></Pressable></Link>
+          <Link href={'/owner-organization-agents' as Href} asChild><Pressable style={styles.secondaryButton}><Text style={styles.secondaryText}>Manage organization agents</Text></Pressable></Link>
           <Link href="/notifications" asChild><Pressable style={styles.secondaryButton}><Text style={styles.secondaryText}>Notification settings</Text></Pressable></Link>
         </View>
 

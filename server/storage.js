@@ -225,6 +225,18 @@ export async function storeAgentProfileImage(file, userId) {
   return storePublicImage(key, body);
 }
 
+export async function storeOrganizationProfileImage(file, businessId) {
+  await validateUpload(file, ['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
+  const key = `organizations/${businessId}/profile/${crypto.randomUUID()}.webp`;
+  const body = await optimizeImageBuffer(file.buffer, {
+    width: 768,
+    height: 768,
+    fit: 'cover',
+    maxOutputBytes: MAX_PROFILE_IMAGE_BYTES
+  });
+  return storePublicImage(key, body);
+}
+
 export async function storeUserProfileImage(file, userId) {
   await validateUpload(file, ['image/jpeg', 'image/png', 'image/webp', 'image/avif']);
   const key = `users/${userId}/profile/${crypto.randomUUID()}.webp`;

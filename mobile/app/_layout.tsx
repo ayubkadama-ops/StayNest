@@ -212,6 +212,7 @@ function RootLayoutNav() {
           <Stack.Screen name="admin-users" options={{ headerShown: false }} />
           <Stack.Screen name="owner-workspace" options={{ headerShown: false }} />
           <Stack.Screen name="owner-organization" options={{ headerShown: false }} />
+          <Stack.Screen name="owner-organization-agents" options={{ headerShown: false }} />
           <Stack.Screen name="organization" options={{ headerShown: false }} />
         </Stack>
         <PersistentNavigation />

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import {
   Alert,
   ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +11,7 @@ import {
 } from 'react-native';
 import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import { Link, Stack, useFocusEffect, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,23 +21,21 @@ import { Text, View } from '@/components/Themed';
 import { playHaptic } from '@/constants/haptics';
 import {
   assignOrganizationListingAgent,
-  getAgentDirectory,
   getMyEntitlements,
   getOwnerDashboard,
   getOwnerOrganizations,
-  inviteAgentToOrganization,
   linkOwnerPropertyToOrganization,
   MarketplaceApiError,
   setOwnerOrganizationPublicity,
   submitOwnerOrganization,
-  updateOrganizationAgent,
-  type AgentDirectoryItem,
+  uploadOwnerOrganizationProfileImage,
   type OwnerBusinessDocument,
   type OwnerManagedOrganization,
 } from '@/constants/marketplaceApi';
 
 type DocumentType = OwnerBusinessDocument['documentType'];
 type SelectedDocument = { file: Blob; filename: string };
+type SelectedProfileImage = SelectedDocument & { uri: string };
 
 const requiredDocuments: { key: DocumentType; label: string }[] = [
   { key: 'registration_certificate', label: 'Organization registration certificate' },
@@ -78,27 +78,24 @@ async function selectedDocument(asset: DocumentPicker.DocumentPickerAsset): Prom
 }
 
 export default function OwnerOrganizationScreen() {
-  const params = useLocalSearchParams<{ businessId?: string | string[] }>();
+  const params = useLocalSearchParams<{ businessId?: string | string[]; mode?: string | string[] }>();
   const rawId = Array.isArray(params.businessId) ? params.businessId[0] : params.businessId;
+  const rawMode = Array.isArray(params.mode) ? params.mode[0] : params.mode;
   const businessId = rawId && /^[1-9]\d*$/.test(rawId) ? Number(rawId) : null;
+  const registrationMode = !businessId || rawMode === 'registration';
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
   const [organizations, setOrganizations] = useState<OwnerManagedOrganization[]>([]);
   const [organizationLimit, setOrganizationLimit] = useState(1);
   const [ownerPlanName, setOwnerPlanName] = useState('Freemium Owner');
   const [allProperties, setAllProperties] = useState<Awaited<ReturnType<typeof getOwnerDashboard>>['listings']>([]);
-  const [agents, setAgents] = useState<AgentDirectoryItem[]>([]);
-  const [agentId, setAgentId] = useState<number | null>(null);
-  const [agentContact, setAgentContact] = useState('');
-  const [organizationRole, setOrganizationRole] = useState<'manager' | 'agent'>('agent');
   const [ownerEntitlements, setOwnerEntitlements] = useState<Awaited<ReturnType<typeof getMyEntitlements>>['audiences']['owners']>(undefined);
-  const [manageProperties, setManageProperties] = useState(true);
   const [form, setForm] = useState(emptyForm);
   const [documents, setDocuments] = useState<Partial<Record<DocumentType, SelectedDocument>>>({});
+  const [profileImage, setProfileImage] = useState<SelectedProfileImage | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [busyProperty, setBusyProperty] = useState<number | null>(null);
-  const [busyAgent, setBusyAgent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [planLimitError, setPlanLimitError] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -114,17 +111,15 @@ export default function OwnerOrganizationScreen() {
     setLoading(true);
     setError(null);
     try {
-      const [catalog, dashboard, directory, entitlements] = await Promise.all([
+      const [catalog, dashboard, entitlements] = await Promise.all([
         getOwnerOrganizations(),
         getOwnerDashboard(),
-        getAgentDirectory(1),
         getMyEntitlements(),
       ]);
       setOrganizations(catalog.organizations);
       setOrganizationLimit(catalog.organizationLimit);
       setOwnerPlanName(catalog.subscription.planName);
       setAllProperties(dashboard.listings);
-      setAgents(directory.agents);
       setOwnerEntitlements(entitlements.audiences.owners);
       if (businessId) {
         const selected = catalog.organizations.find((item) => item.id === businessId);
@@ -166,6 +161,50 @@ export default function OwnerOrganizationScreen() {
       }
     } catch (pickerError: unknown) {
       setError(messageOf(pickerError, 'The organization document could not be selected.'));
+    }
+  };
+
+  const pickProfileImage = async () => {
+    setError(null);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      if (result.canceled || !result.assets[0]) return;
+      const asset = result.assets[0];
+      const mimeType = asset.mimeType?.toLowerCase() || 'image/jpeg';
+      if (!['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(mimeType)) {
+        throw new Error('Choose a JPG, PNG, WebP, or AVIF organization profile image.');
+      }
+      const file = Platform.OS === 'web'
+        ? new globalThis.File([await fetch(asset.uri).then((response) => {
+          if (!response.ok) throw new Error('The selected profile image could not be read.');
+          return response.blob();
+        })], asset.fileName || 'organization-profile.jpg', { type: mimeType })
+        : new File(asset.uri);
+      if (file.size > 5 * 1024 * 1024) throw new Error('The organization profile image must be 5 MB or smaller.');
+      setProfileImage({ file, filename: asset.fileName || 'organization-profile.jpg', uri: asset.uri });
+    } catch (pickerError: unknown) {
+      setError(messageOf(pickerError, 'The organization profile image could not be selected.'));
+    }
+  };
+
+  const saveProfileImage = async () => {
+    if (!organization || !profileImage || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await uploadOwnerOrganizationProfileImage(organization.id, profileImage.file, profileImage.filename);
+      setProfileImage(null);
+      setMessage('Organization profile photo updated.');
+      await refresh();
+    } catch (requestError: unknown) {
+      setError(messageOf(requestError, 'The organization profile image could not be saved.'));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -222,31 +261,6 @@ export default function OwnerOrganizationScreen() {
     }
   };
 
-  const inviteAgent = async () => {
-    if (!organization || (!agentId && !agentContact.trim()) || busy) return;
-    setBusy(true);
-    setError(null);
-    setPlanLimitError(false);
-    try {
-      await inviteAgentToOrganization(organization.id, {
-        ...(agentContact.trim() ? { contact: agentContact.trim() } : { agentId: agentId || undefined }),
-        organizationRole,
-        canManageProperties: organizationRole === 'manager' || manageProperties,
-      });
-      void playHaptic('success');
-      setMessage('Invitation sent. The agent must accept before appearing on the public organization profile.');
-      setAgentId(null);
-      setAgentContact('');
-      await refresh();
-    } catch (requestError: unknown) {
-      setPlanLimitError(requestError instanceof MarketplaceApiError && requestError.code === 'PLAN_LIMIT_REACHED');
-      void playHaptic('error');
-      setError(messageOf(requestError, 'The agent could not be invited.'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const toggleVisibility = async () => {
     if (!organization || busy) return;
     setBusy(true);
@@ -285,26 +299,6 @@ export default function OwnerOrganizationScreen() {
       setError(messageOf(requestError, 'The public organization description could not be saved.'));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const updateIndependentAgent = async (
-    assignmentId: number,
-    status: 'suspended' | 'accepted' | 'revoked',
-  ) => {
-    if (!organization || busyAgent !== null) return;
-    setBusyAgent(assignmentId);
-    setError(null);
-    try {
-      await updateOrganizationAgent(organization.id, assignmentId, { status });
-      void playHaptic('success');
-      setMessage(status === 'accepted' ? 'Agent access reactivated.' : status === 'suspended' ? 'Agent access suspended.' : 'Agent removed.');
-      await refresh();
-    } catch (requestError: unknown) {
-      void playHaptic('error');
-      setError(messageOf(requestError, 'Agent access could not be updated.'));
-    } finally {
-      setBusyAgent(null);
     }
   };
 
@@ -357,7 +351,7 @@ export default function OwnerOrganizationScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
-      <Stack.Screen options={{ title: businessId ? 'Manage organization' : 'Register organization', headerShown: true }} />
+      <Stack.Screen options={{ title: registrationMode ? 'Organization registration' : 'Organization settings', headerShown: true }} />
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.eyebrow}>OWNER WORKSPACE</Text>
@@ -394,7 +388,7 @@ export default function OwnerOrganizationScreen() {
           </View>
         ) : null}
 
-        <View style={styles.card}>
+        {registrationMode ? <View style={styles.card}>
           <Text style={styles.sectionTitle}>Registration and verification</Text>
           {organization?.documents.map((document) => (
             <Text key={document.id} style={styles.meta}>✓ {document.documentType.replace(/_/g, ' ')} · {document.filename}</Text>
@@ -432,12 +426,34 @@ export default function OwnerOrganizationScreen() {
                   : organizations.length >= organizationLimit ? 'Organization plan limit reached' : 'Submit organization registration'}
               </Text>}
           </Pressable>
-        </View>
+        </View> : null}
 
-        {organization ? (
+        {organization && !registrationMode ? (
           <>
             <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Organization settings</Text>
+              <Text style={styles.bodyText}>Manage your public profile, organization properties, and agent access here. Registration documents are handled on a separate screen.</Text>
+              <Link href={`/owner-organization?businessId=${organization.id}&mode=registration` as Href} asChild>
+                <Pressable accessibilityRole="link" style={styles.secondaryButton}>
+                  <Text style={styles.secondaryText}>Registration and verification documents</Text>
+                </Pressable>
+              </Link>
+            </View>
+            <View style={styles.card}>
               <Text style={styles.sectionTitle}>Public organization profile</Text>
+              <Image
+                accessibilityLabel={`${organization.legalName} profile photo`}
+                source={profileImage ? { uri: profileImage.uri } : organization.profileImageUrl ? { uri: organization.profileImageUrl } : require('../assets/images/makazi-go-icon.png')}
+                style={styles.organizationAvatar}
+              />
+              <Pressable accessibilityRole="button" disabled={busy} onPress={() => void pickProfileImage()} style={styles.secondaryButton}>
+                <Text style={styles.secondaryText}>{profileImage ? 'Choose a different organization photo' : 'Choose organization profile photo'}</Text>
+              </Pressable>
+              {profileImage ? (
+                <Pressable accessibilityRole="button" disabled={busy} onPress={() => void saveProfileImage()} style={[styles.primaryButton, busy && styles.disabled]}>
+                  <Text style={styles.primaryText}>{busy ? 'Saving photo…' : 'Save organization photo'}</Text>
+                </Pressable>
+              ) : null}
               <Text style={styles.bodyText}>
                 {organization.status === 'verified'
                   ? 'Only verified organizations can be public. The public view shows published properties and agents who have accepted an invitation.'
@@ -514,72 +530,12 @@ export default function OwnerOrganizationScreen() {
 
             <View style={styles.card}>
               <Text style={styles.sectionTitle}>Organization agents</Text>
-              <Text style={styles.bodyText}>Invite an independent Makazi Go agent, or create a managed team account. Independent agents must accept before the public profile shows them.</Text>
-              <Link href={`/agent-team?businessId=${organization.id}` as Href} asChild>
-                <Pressable accessibilityRole="link" style={styles.secondaryButton}>
-                  <Text style={styles.secondaryText}>Create or manage owner-created agents</Text>
+              <Text style={styles.bodyText}>Invitations, agent access, and owner-created team accounts are managed on a dedicated screen.</Text>
+              <Link href={`/owner-organization-agents?businessId=${organization.id}` as Href} asChild>
+                <Pressable accessibilityRole="link" style={styles.primaryButton}>
+                  <Text style={styles.primaryText}>Manage organization agents</Text>
                 </Pressable>
               </Link>
-              {organization.agents.map((agent) => (
-                <View key={`${agent.source}-${agent.assignmentId}`} style={styles.agentRow}>
-                  <View style={styles.propertyCopy}>
-                    <Text style={styles.propertyTitle}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ') || agent.label}</Text>
-                    <Text style={styles.meta}>{agent.email} · {agent.status.replace(/_/g, ' ')}</Text>
-                    <Text style={styles.meta}>{agent.source === 'owner_created' ? 'Owner-created account' : 'Independent system agent'}</Text>
-                    {agent.source === 'independent' ? <Text style={styles.meta}>Role: {agent.organizationRole}</Text> : null}
-                  </View>
-                  {agent.source === 'independent' && agent.status !== 'revoked' ? (
-                    <View style={styles.agentActions}>
-                      {agent.status === 'accepted' ? (
-                        <Pressable accessibilityRole="button" disabled={busyAgent === agent.assignmentId} onPress={() => void updateIndependentAgent(agent.assignmentId, 'suspended')} style={styles.secondaryButton}>
-                          <Text style={styles.secondaryText}>Suspend</Text>
-                        </Pressable>
-                      ) : agent.status === 'suspended' ? (
-                        <Pressable accessibilityRole="button" disabled={busyAgent === agent.assignmentId} onPress={() => void updateIndependentAgent(agent.assignmentId, 'accepted')} style={styles.secondaryButton}>
-                          <Text style={styles.secondaryText}>Reactivate</Text>
-                        </Pressable>
-                      ) : null}
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={busyAgent === agent.assignmentId}
-                        onPress={() => void updateIndependentAgent(agent.assignmentId, 'revoked')}
-                        style={styles.dangerButton}>
-                        <Text style={styles.dangerText}>{busyAgent === agent.assignmentId ? 'Saving…' : 'Remove'}</Text>
-                      </Pressable>
-                    </View>
-                  ) : null}
-                </View>
-              ))}
-              <Field
-                label="Invite by registered agent email or phone"
-                value={agentContact}
-                onChangeText={setAgentContact}
-              />
-              <Text style={styles.note}>The email or phone must belong to an active Makazi Go agent account. Pending invitations count toward your plan's agent seats.</Text>
-              {agents.filter((item) => item.id !== user.id).map((agent) => (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: agentId === agent.id }}
-                  key={agent.id}
-                  onPress={() => setAgentId(agent.id)}
-                  style={[styles.agentChoice, agentId === agent.id && styles.agentChoiceSelected]}>
-                  <Text style={styles.propertyTitle}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ')}</Text>
-                  <Text style={styles.meta}>{agent.city || agent.agencyName || 'Independent Makazi Go agent'}</Text>
-                </Pressable>
-              ))}
-              {agentId || agentContact.trim() ? (
-                <>
-                  <Pressable accessibilityRole="button" onPress={() => setOrganizationRole((role) => role === 'agent' ? 'manager' : 'agent')} style={styles.checkRow}>
-                    <Text style={styles.checkbox}>{organizationRole === 'manager' ? '✓' : '•'}</Text><Text style={styles.bodyText}>Organization role: {organizationRole} (tap to change)</Text>
-                  </Pressable>
-                  {organizationRole === 'agent' ? <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: manageProperties }} onPress={() => setManageProperties((value) => !value)} style={styles.checkRow}>
-                    <Text style={styles.checkbox}>{manageProperties ? '☑' : '☐'}</Text><Text style={styles.bodyText}>May manage linked properties</Text>
-                  </Pressable> : null}
-                  <Pressable accessibilityRole="button" disabled={busy} onPress={() => void inviteAgent()} style={[styles.primaryButton, busy && styles.disabled]}>
-                    <Text style={styles.primaryText}>Invite agent · {organizationRole}</Text>
-                  </Pressable>
-                </>
-              ) : null}
             </View>
           </>
         ) : null}
@@ -648,10 +604,13 @@ const styles = StyleSheet.create({
   dangerText: { color: '#a33227', fontSize: 13, fontWeight: '700' },
   propertyRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#edf1ee' },
   agentRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#edf1ee' },
+  agentAvatar: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#edf2ee' },
+  organizationAvatar: { width: 88, height: 88, borderRadius: 44, backgroundColor: '#edf2ee', alignSelf: 'flex-start' },
   agentActions: { gap: 6 },
   propertyCopy: { flex: 1, gap: 3 },
   propertyTitle: { color: '#19392d', fontSize: 14, fontWeight: '700' },
   agentChoice: { padding: 11, borderWidth: 1, borderColor: '#dce8df', borderRadius: 10 },
+  agentChoiceCopy: { flex: 1, gap: 3 },
   agentChoiceSelected: { borderColor: '#087f5b', backgroundColor: '#edf8f1' },
   checkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
   checkbox: { color: '#087f5b', fontSize: 18, fontWeight: '800' },

@@ -246,6 +246,7 @@ export type OwnerOrganization = {
   directPublishEnabled: boolean;
   publicProfileEnabled: boolean;
   publicDescription: string;
+  profileImageUrl: string | null;
   documents: OwnerBusinessDocument[];
 };
 
@@ -269,6 +270,8 @@ export type OwnerManagedOrganization = OwnerOrganization & {
     email: string;
     firstName: string;
     lastName: string;
+    profileImageUrl: string | null;
+    city: string | null;
     source: 'owner_created' | 'independent';
     organizationRole: 'manager' | 'agent';
     canManageOrganization: boolean;
@@ -2868,6 +2871,7 @@ function parseOwnerOrganization(value: Record<string, unknown>): OwnerOrganizati
     directPublishEnabled: value.directPublishEnabled === true,
     publicProfileEnabled: value.publicProfileEnabled === true,
     publicDescription: nullableString(value.publicDescription, 'organization public description') || '',
+    profileImageUrl: nullableString(value.profileImageUrl, 'organization profile image'),
     documents,
   };
 }
@@ -2912,6 +2916,8 @@ export async function getOwnerOrganizations(): Promise<OwnerOrganizations> {
           email: nullableString(item.email, 'agent email') || '',
           firstName: nullableString(item.firstName, 'agent first name') || '',
           lastName: nullableString(item.lastName, 'agent last name') || '',
+          profileImageUrl: nullableString(item.profileImageUrl, 'agent profile image'),
+          city: nullableString(item.city, 'agent city'),
           source,
           organizationRole: item.organizationRole === 'manager' ? 'manager' : 'agent',
           canManageOrganization: item.canManageOrganization === true,
@@ -2974,6 +2980,30 @@ export async function setOwnerOrganizationPublicity(
     publicDescription,
   });
   if (!isRecord(payload) || payload.ok !== true) throw new Error('The server did not confirm the organization visibility update.');
+}
+
+export async function uploadOwnerOrganizationProfileImage(
+  businessId: number,
+  file: Blob,
+  filename: string,
+): Promise<string> {
+  if (!Number.isSafeInteger(businessId) || businessId < 1) throw new Error('Choose a valid organization.');
+  const form = new FormData();
+  form.append('profilePic', file, filename);
+  const response = await fetch(apiUrl(`/api/owner/organizations/${businessId}/profile-image`), {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    credentials: 'include',
+    body: form,
+  });
+  const payload = await responseJson(response);
+  if (!response.ok) throw responseError(payload, response.status);
+  if (!isRecord(payload) || payload.ok !== true) {
+    throw new Error('The server did not confirm the organization profile image update.');
+  }
+  const profileImageUrl = nullableString(payload.profileImageUrl, 'organization profile image');
+  if (!profileImageUrl) throw new Error('The server returned no organization profile image URL.');
+  return profileImageUrl;
 }
 
 export async function linkOwnerPropertyToOrganization(
@@ -3039,6 +3069,7 @@ export type PublicOrganization = {
   id: number;
   legalName: string;
   publicDescription: string;
+  profileImageUrl: string | null;
   countryCode: string | null;
   owner: { id: number; firstName: string; lastName: string };
   properties: {
@@ -3082,6 +3113,7 @@ export async function getPublicOrganization(businessId: number): Promise<PublicO
     id: requiredId(organization.id),
     legalName: nullableString(organization.legalName, 'organization name') || '',
     publicDescription: nullableString(organization.publicDescription, 'organization description') || '',
+    profileImageUrl: nullableString(organization.profileImageUrl, 'organization profile image'),
     countryCode: nullableString(organization.countryCode, 'organization country code'),
     owner: {
       id: requiredId(owner.id),
@@ -3181,11 +3213,22 @@ export async function createAgentSubagent(input: {
   label: string;
   password: string;
   permissions: string[];
+  profilePic?: { file: Blob; filename: string } | null;
 }): Promise<void> {
-  const payload = await postJson('/api/agent/subagents', {
-    ...input,
-    permissions: JSON.stringify(input.permissions),
-  }, true);
+  const form = new FormData();
+  for (const [key, value] of Object.entries(input)) {
+    if (key === 'profilePic' || value === undefined || value === null) continue;
+    form.append(key, Array.isArray(value) ? JSON.stringify(value) : String(value));
+  }
+  if (input.profilePic) form.append('profilePic', input.profilePic.file, input.profilePic.filename);
+  const response = await fetch(apiUrl('/api/agent/subagents'), {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+    credentials: 'include',
+    body: form,
+  });
+  const payload = await responseJson(response);
+  if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || !Number.isSafeInteger(Number(payload.id)) || payload.pendingApproval !== true) {
     throw new Error('The server did not confirm sub-agent registration.');
   }
@@ -3445,10 +3488,14 @@ export async function createAgentListing(
   input: AgentListingInput,
   document: Blob,
   documentFilename: string,
-  media: { file: Blob; filename: string }[],
+  media: { file: Blob; filename: string; caption?: string }[],
 ): Promise<{ id: number; status: string; directPublished: boolean }> {
   if (media.length < 5 || media.length > 10) {
     throw new Error('Choose between five and ten property photos or videos.');
+  }
+  const readiness = await getJson('/api/ready');
+  if (!isRecord(readiness) || readiness.ok !== true) {
+    throw new Error('The listing service is not ready yet. Please wait a moment and try again.');
   }
   const form = new FormData();
   for (const [key, value] of Object.entries(input)) {
@@ -3458,9 +3505,9 @@ export async function createAgentListing(
     else form.append(key, String(value));
   }
   form.append('document', document, documentFilename);
-  media.forEach(({ file, filename }, index) => {
+  media.forEach(({ file, filename, caption }, index) => {
     form.append('media', file, filename);
-    form.append(`caption${index}`, '');
+    form.append(`caption${index}`, String(caption || '').trim().slice(0, 255));
   });
   const response = await fetch(apiUrl('/api/agent/listings'), {
     method: 'POST',

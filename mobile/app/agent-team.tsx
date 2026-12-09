@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
 } from 'react-native';
+import { File } from 'expo-file-system';
+import * as ImagePicker from 'expo-image-picker';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -28,6 +31,7 @@ type NewTeamMember = {
   label: string;
   password: string;
 };
+type TeamProfileImage = { uri: string; name: string };
 
 const emptyMember: NewTeamMember = {
   email: '',
@@ -46,6 +50,7 @@ export default function AgentTeamScreen() {
   const { user } = useAuth();
   const [settings, setSettings] = useState<AgentTeamSettings | null>(null);
   const [newMember, setNewMember] = useState(emptyMember);
+  const [profileImage, setProfileImage] = useState<TeamProfileImage | null>(null);
   const [selectedPermissions, setSelectedPermissions] = useState<string[]>([]);
   const [memberPermissions, setMemberPermissions] = useState<Record<number, string[]>>({});
   const [loading, setLoading] = useState(true);
@@ -82,14 +87,40 @@ export default function AgentTeamScreen() {
     setError(null);
     setMessage('');
     try {
-      await createAgentSubagent({ ...newMember, permissions: selectedPermissions, ...(businessId ? { businessId } : {}) });
+      await createAgentSubagent({
+        ...newMember,
+        permissions: selectedPermissions,
+        ...(businessId ? { businessId } : {}),
+        ...(profileImage ? { profilePic: { file: new File(profileImage.uri), filename: profileImage.name } } : {}),
+      });
       setNewMember(emptyMember);
+      setProfileImage(null);
       setMessage('Team member added. Founder approval is required before they can sign in.');
       load();
     } catch (requestError: unknown) {
       setError(requestError instanceof Error ? requestError.message : 'The team member could not be added.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const chooseProfileImage = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      if (!result.canceled && result.assets[0]) {
+        const asset = result.assets[0];
+        setProfileImage({
+          uri: asset.uri,
+          name: asset.fileName || asset.uri.split('/').pop() || 'agent-profile.jpg',
+        });
+      }
+    } catch (pickerError: unknown) {
+      setError(pickerError instanceof Error ? pickerError.message : 'The agent profile photo could not be selected.');
     }
   };
 
@@ -185,6 +216,10 @@ export default function AgentTeamScreen() {
             <Field label="Phone" value={newMember.phone} onChangeText={(phone) => setNewMember((current) => ({ ...current, phone }))} />
             <Field label="City or location" value={newMember.location} onChangeText={(location) => setNewMember((current) => ({ ...current, location }))} />
             <Field label="Team label" value={newMember.label} onChangeText={(label) => setNewMember((current) => ({ ...current, label }))} />
+            <Pressable accessibilityRole="button" onPress={() => void chooseProfileImage()} style={styles.secondaryButton}>
+              <Text style={styles.secondaryText}>{profileImage ? 'Change agent profile photo' : 'Choose agent profile photo (optional)'}</Text>
+            </Pressable>
+            {profileImage ? <Image source={{ uri: profileImage.uri }} style={styles.profilePreview} /> : null}
             <Field label="Temporary password (minimum 12 characters)" value={newMember.password} onChangeText={(password) => setNewMember((current) => ({ ...current, password }))} secure />
             <Text style={styles.label}>Permissions</Text>
             {settings?.permissions.map((permission) => {
@@ -200,7 +235,12 @@ export default function AgentTeamScreen() {
               {saving ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Add team member</Text>}
             </Pressable>
           </View>
-          {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+          {error ? (
+            <View style={styles.errorCard}>
+              <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
+              {!settings ? <Pressable accessibilityRole="button" onPress={load} style={styles.secondaryButton}><Text style={styles.secondaryText}>Retry loading team settings</Text></Pressable> : null}
+            </View>
+          ) : null}
           {message ? <Text accessibilityRole="status" style={styles.success}>{message}</Text> : null}
         </ScrollView>
       )}
@@ -236,6 +276,7 @@ const styles = StyleSheet.create({
   sectionTitle: { color: '#173222', fontSize: 18, fontWeight: '800' },
   card: { padding: 15, gap: 9, borderWidth: 1, borderColor: 'rgba(255,255,255,0.82)', borderRadius: 19, backgroundColor: 'rgba(255,255,255,0.9)' },
   memberName: { color: '#173222', fontSize: 17, fontWeight: '800' },
+  profilePreview: { width: 76, height: 76, borderRadius: 38 },
   bodyText: { color: '#53665b', fontSize: 13, lineHeight: 19 },
   meta: { color: '#61736c', fontSize: 12 },
   field: { gap: 5 },
@@ -251,6 +292,7 @@ const styles = StyleSheet.create({
   primaryButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: '#087f5b' },
   primaryText: { color: '#fff', fontWeight: '800' },
   disabled: { opacity: 0.6 },
+  errorCard: { gap: 8 },
   error: { padding: 11, borderRadius: 11, color: '#7b261c', backgroundColor: '#fff1ed' },
   success: { color: '#087f5b', fontWeight: '700' },
 });

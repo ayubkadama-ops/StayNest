@@ -14,7 +14,7 @@ import { isCloudinaryConfigured, isCloudinaryDeliveryConfigured } from './cloudi
 import { persistProfileImageUrl } from './profile-media.js';
 import { MySqlSessionStore, ensureSessionTable } from './session-store.js';
 import { decryptSecret, encryptSecret } from './crypto.js';
-import { MAX_IMAGE_UPLOAD_BYTES, readPrivateDocument, storeAgentProfileImage, storeListingImage, storeListingVideo, storePrivateDocument, storeUserProfileImage, validateUpload } from './storage.js';
+import { MAX_IMAGE_UPLOAD_BYTES, readPrivateDocument, storeAgentProfileImage, storeListingImage, storeListingVideo, storeOrganizationProfileImage, storePrivateDocument, storeUserProfileImage, validateUpload } from './storage.js';
 import { calculateBooking, calculateRentalBooking, calculateStayBooking, validateBookingGuestCount, hasAgentPermission, hasRole, isActiveSubAgent, validateListingJourney, validateListingOccupancy, validateOptionalListingCoordinates, validateVenueBooking, loginLockoutForFailureCount, withPublicListingCoordinates, ipMatchesNetwork, isValidIpNetwork, OWNER_BUSINESS_DOCUMENT_TYPES, canEnableOwnerDirectPublishing, canOwnerPublishDirectly, isPropertyVerificationPublishable } from './rules.js';
 import { boundedPage, isValidDate, nonEmptyString, positiveId, registrationDetails } from './validation.js';
 import { geocodeAddress } from './geocoding.js';
@@ -1428,10 +1428,12 @@ async function getLeadVisibility(database, userId, query) {
 async function getOwnerOrganizationData(database, userId, businessId = null) {
   const businessQuery = businessId
     ? `SELECT id, business_type, legal_name, registration_number, license_number, tax_identifier,
-              country_code, status, direct_publish_enabled, public_profile_enabled, public_description, created_at, updated_at
+              country_code, status, direct_publish_enabled, public_profile_enabled, public_description,
+              profile_image_url profileImageUrl, created_at, updated_at
        FROM businesses WHERE owner_user_id=? AND business_type='owner' AND id=?`
     : `SELECT id, business_type, legal_name, registration_number, license_number, tax_identifier,
-              country_code, status, direct_publish_enabled, public_profile_enabled, public_description, created_at, updated_at
+              country_code, status, direct_publish_enabled, public_profile_enabled, public_description,
+              profile_image_url profileImageUrl, created_at, updated_at
        FROM businesses WHERE owner_user_id=? AND business_type='owner'
        ORDER BY updated_at DESC, id DESC LIMIT 1`;
   const [[business]] = await database.execute(
@@ -1477,6 +1479,7 @@ async function getOwnerOrganizationData(database, userId, businessId = null) {
       directPublishEnabled: business.direct_publish_enabled === true || business.direct_publish_enabled === 1,
       publicProfileEnabled: business.public_profile_enabled === true || business.public_profile_enabled === 1,
       publicDescription: business.public_description || '',
+      profileImageUrl: business.profileImageUrl || null,
       createdAt: business.created_at,
       updatedAt: business.updated_at,
       documents: documents.map(document => ({
@@ -1505,6 +1508,7 @@ async function getOwnerOrganizationsData(database, userId) {
        license_number licenseNumber, tax_identifier taxIdentifier, country_code countryCode,
        status, direct_publish_enabled directPublishEnabled,
        public_profile_enabled publicProfileEnabled, public_description publicDescription,
+       profile_image_url profileImageUrl,
        created_at createdAt, updated_at updatedAt
      FROM businesses WHERE owner_user_id=? AND business_type='owner'
      ORDER BY created_at DESC, id DESC`,
@@ -1541,6 +1545,7 @@ async function getOwnerOrganizationsData(database, userId) {
   const [agents] = await database.execute(
     `SELECT sa.business_id businessId, sa.id assignmentId, sa.subagent_user_id userId,
        sa.label, sa.status, u.email, p.first_name firstName, p.last_name lastName,
+       p.avatar_url profileImageUrl, p.city,
        'owner_created' source, 'agent' organizationRole, FALSE canManageOrganization, TRUE canManageProperties
      FROM agent_subaccounts sa JOIN users u ON u.id=sa.subagent_user_id
      JOIN user_profiles p ON p.user_id=u.id
@@ -1548,13 +1553,15 @@ async function getOwnerOrganizationsData(database, userId) {
      UNION ALL
      SELECT invitation.business_id businessId, invitation.id assignmentId,
        invitation.agent_user_id userId, 'Independent agent' label, invitation.status,
-       u.email, p.first_name firstName, p.last_name lastName, 'independent' source,
+       u.email, p.first_name firstName, p.last_name lastName,
+       COALESCE(NULLIF(ap.profile_image_url,''),p.avatar_url) profileImageUrl, p.city, 'independent' source,
        invitation.organization_role organizationRole,
        invitation.can_manage_organization canManageOrganization,
        invitation.can_manage_properties canManageProperties
      FROM business_agent_invitations invitation
      JOIN users u ON u.id=invitation.agent_user_id
      LEFT JOIN user_profiles p ON p.user_id=u.id
+     LEFT JOIN agent_profiles ap ON ap.user_id=u.id
      WHERE invitation.invited_by_user_id=? AND invitation.business_id IN (${placeholders})
      ORDER BY businessId, lastName, firstName`,
     [userId, ...businessIds, userId, ...businessIds]
@@ -3288,6 +3295,26 @@ app.patch('/api/owner/organizations/:id', requireAuth, requireRole('property_own
   } catch (error) { next(error); }
 });
 
+app.post('/api/owner/organizations/:id/profile-image', requireAuth, requireRole('property_owner'), upload.single('profilePic'), async (req, res, next) => {
+  const businessId = positiveId(req.params.id);
+  if (!businessId) return res.status(400).json({ error: 'Choose a valid organization.' });
+  if (!req.file) return res.status(400).json({ error: 'Choose a JPG, PNG, WebP, or AVIF organization profile image.' });
+  try {
+    const [[business]] = await pool.execute(
+      "SELECT id FROM businesses WHERE id=? AND owner_user_id=? AND business_type='owner'",
+      [businessId, req.session.user.id]
+    );
+    if (!business) return res.status(404).json({ error: 'Organization not found.' });
+    const stored = await storeOrganizationProfileImage(req.file, businessId);
+    await pool.execute(
+      'UPDATE businesses SET profile_image_url=? WHERE id=? AND owner_user_id=?',
+      [stored.url, businessId, req.session.user.id]
+    );
+    await audit(req, 'owner_organization_profile_image_updated', 'business', businessId, {});
+    res.json({ ok: true, profileImageUrl: stored.url });
+  } catch (error) { next(error); }
+});
+
 app.patch('/api/owner/organizations/:id/properties/:listingId', requireAuth, requireOrganizationManager, async (req, res, next) => {
   const businessId = positiveId(req.params.id);
   const listingId = positiveId(req.params.listingId);
@@ -3653,7 +3680,7 @@ app.get('/api/organizations/:id', async (req, res, next) => {
   try {
     const [[organization]] = await pool.execute(
       `SELECT business.id, business.legal_name legalName, business.public_description publicDescription,
-         business.country_code countryCode, business.owner_user_id ownerId,
+         business.profile_image_url profileImageUrl, business.country_code countryCode, business.owner_user_id ownerId,
          ownerProfile.first_name ownerFirstName, ownerProfile.last_name ownerLastName
        FROM businesses business JOIN user_profiles ownerProfile ON ownerProfile.user_id=business.owner_user_id
        WHERE business.id=? AND business.business_type='owner' AND business.status='verified'
@@ -3698,6 +3725,7 @@ app.get('/api/organizations/:id', async (req, res, next) => {
         id: Number(organization.id),
         legalName: organization.legalName,
         publicDescription: organization.publicDescription || '',
+        profileImageUrl: organization.profileImageUrl || null,
         countryCode: organization.countryCode,
         owner: {
           id: Number(organization.ownerId),

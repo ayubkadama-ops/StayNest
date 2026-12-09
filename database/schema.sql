@@ -192,6 +192,7 @@ CREATE TABLE businesses (
   tax_identifier VARCHAR(100) NULL,
   country_code CHAR(2) NULL,
   status ENUM('pending','verified','rejected') NOT NULL DEFAULT 'pending',
+  profile_image_url VARCHAR(2048) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_business_owner FOREIGN KEY (owner_user_id) REFERENCES users(id),
