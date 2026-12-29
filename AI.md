@@ -28,6 +28,7 @@
 - `a33d7b5` — Fix shared mobile API and media sync
 - `69d0a78` — Allow the mobile localhost preview origin
 - `de7a1ec` — Polish Expo glass UI and owner workspace ([commit](https://github.com/ayubkadama-ops/StayNest/commit/de7a1ec))
+- `4ec18b3` — Add direct public owner browsing ([commit](https://github.com/ayubkadama-ops/StayNest/commit/4ec18b3))
 
 ## Remaining scope
 
