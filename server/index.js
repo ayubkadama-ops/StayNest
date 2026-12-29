@@ -25,6 +25,7 @@ import { getGa4Analytics } from './google-analytics.js';
 import { OAuth2Client } from 'google-auth-library';
 import { googleMobileRedirectUri, isValidGoogleMobileRedirectUri, verifyGoogleIdToken } from './google-oauth.js';
 import { professionalApprovalFailure, requiresProfessionalApproval } from './professional-approval.js';
+import { createProfessionalDirectoryPlan } from './professional-directory.js';
 import { ADMIN_ACCESS_FEATURES, canAccessAdminFeature } from './admin-access.js';
 import { applySchemaMigrations } from './schema-migrations.js';
 import { buildDiscoveryPaginationSql, createDiscoveryPlan, groupedDiscoveryPredicate } from './discovery.js';
@@ -2264,6 +2265,67 @@ app.get('/api/agents', async (req, res, next) => {
        ORDER BY rankScore DESC, p.first_name ASC, p.last_name ASC, u.id ASC LIMIT ${limit} OFFSET ${offset}`
     );
     res.json({ agents, page, limit, algorithm: 'followers+listings+ratings+engagement' });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/owners', async (req, res, next) => {
+  try {
+    const { page, limit, offset } = boundedPage(req.query, { defaultLimit: 30, maxLimit: 100 });
+    const directory = createProfessionalDirectoryPlan(req.query);
+    if (directory.error) return res.status(400).json({ error: directory.error });
+    const organizationSearch = directory.query
+      ? `AND (
+          CONCAT(p.first_name,' ',p.last_name) LIKE ? OR p.city LIKE ?
+          OR COALESCE(NULLIF(ap.bio,''),p.bio,'') LIKE ?
+          OR EXISTS (
+            SELECT 1 FROM businesses searchableBusiness
+            WHERE searchableBusiness.owner_user_id=u.id AND searchableBusiness.business_type='owner'
+              AND searchableBusiness.status='verified' AND searchableBusiness.public_profile_enabled=TRUE
+              AND (searchableBusiness.legal_name LIKE ? OR searchableBusiness.public_description LIKE ?)
+          )
+        )`
+      : '';
+    const [owners] = await pool.query(
+      `SELECT u.id, p.first_name firstName, p.last_name lastName, p.city,
+         COALESCE(NULLIF(ap.profile_image_url,''),NULLIF(p.avatar_url,'')) profileImageUrl,
+         COALESCE(NULLIF(ap.bio,''),p.bio,'') bio,
+         (SELECT GROUP_CONCAT(DISTINCT publicBusiness.legal_name ORDER BY publicBusiness.legal_name SEPARATOR ', ')
+          FROM businesses publicBusiness
+          WHERE publicBusiness.owner_user_id=u.id AND publicBusiness.business_type='owner'
+            AND publicBusiness.status='verified' AND publicBusiness.public_profile_enabled=TRUE) organizationNames,
+         (SELECT COUNT(*) FROM businesses publicBusiness
+          WHERE publicBusiness.owner_user_id=u.id AND publicBusiness.business_type='owner'
+            AND publicBusiness.status='verified' AND publicBusiness.public_profile_enabled=TRUE) organizationCount,
+         (SELECT COUNT(*) FROM listings publicListing
+          WHERE publicListing.owner_user_id=u.id AND publicListing.status='published' AND publicListing.deleted_at IS NULL
+            AND ${listingPlanVisibilitySql('publicListing')}) propertyCount,
+         ROUND(
+           (SELECT COUNT(*) FROM businesses rankedBusiness
+            WHERE rankedBusiness.owner_user_id=u.id AND rankedBusiness.business_type='owner'
+              AND rankedBusiness.status='verified' AND rankedBusiness.public_profile_enabled=TRUE) * 3
+           + LOG10(1 + (SELECT COUNT(*) FROM listings rankedListing
+             WHERE rankedListing.owner_user_id=u.id AND rankedListing.status='published'
+               AND rankedListing.deleted_at IS NULL AND ${listingPlanVisibilitySql('rankedListing')})) * 2,
+           3
+         ) rankScore
+       FROM users u
+       JOIN user_profiles p ON p.user_id=u.id
+       JOIN user_roles ur ON ur.user_id=u.id
+       JOIN roles r ON r.id=ur.role_id
+       LEFT JOIN agent_profiles ap ON ap.user_id=u.id
+       WHERE u.status='active' AND r.name='property_owner' AND p.owner_profile_enabled=TRUE
+         ${organizationSearch}
+       GROUP BY u.id,p.first_name,p.last_name,p.city,p.avatar_url,p.bio,ap.profile_image_url,ap.bio,u.created_at
+       ORDER BY ${directory.orderBy} LIMIT ${limit} OFFSET ${offset}`,
+      directory.like ? Array(directory.query ? 5 : 0).fill(directory.like) : [],
+    );
+    res.json({
+      owners,
+      page,
+      limit,
+      sort: directory.sort,
+      query: directory.query
+    });
   } catch (error) { next(error); }
 });
 
