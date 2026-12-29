@@ -21,6 +21,8 @@
 
 ## Pushed commits
 
+- `1b0f929` — Add public owner directory UI to web and mobile ([commit](https://github.com/ayubkadama-ops/StayNest/commit/1b0f929))
+- `a7afafb` — Add public owner directory API ([commit](https://github.com/ayubkadama-ops/StayNest/commit/a7afafb))
 - `322899e` — Complete mobile marketplace parity flows
 - `7a0e9bf` — Add category-aware listing creation to mobile
 - `a33d7b5` — Fix shared mobile API and media sync
