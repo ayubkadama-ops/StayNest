@@ -355,7 +355,21 @@ export default function OwnerOrganizationScreen() {
       <StatusBar style="dark" />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={styles.eyebrow}>OWNER WORKSPACE</Text>
-        <Text accessibilityRole="header" style={styles.title}>{organization?.legalName || 'Register an organization'}</Text>
+        {organization ? (
+          <View style={styles.organizationProfileHeading}>
+            <Image
+              accessibilityLabel={`${organization.legalName} profile photo`}
+              source={organization.profileImageUrl ? { uri: organization.profileImageUrl } : require('../assets/images/makazi-go-icon.png')}
+              style={styles.organizationHeadingAvatar}
+            />
+            <View style={styles.organizationHeadingCopy}>
+              <Text accessibilityRole="header" style={styles.title}>{organization.legalName}</Text>
+              <Text style={styles.meta}>{organization.status.replace(/_/g, ' ')} · {organization.agents.length} agents · {organization.properties.length} properties</Text>
+            </View>
+          </View>
+        ) : (
+          <Text accessibilityRole="header" style={styles.title}>Register an organization</Text>
+        )}
         <Text style={styles.bodyText}>
           {organization
             ? `Registration status: ${organization.status.replace(/_/g, ' ')}. Registration documents are private and reviewed by Makazi Go administrators.`
@@ -587,6 +601,9 @@ const styles = StyleSheet.create({
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
   eyebrow: { color: '#087f5b', fontSize: 12, fontWeight: '800', letterSpacing: 1 },
   title: { color: '#16352b', fontSize: 26, fontWeight: '800' },
+  organizationProfileHeading: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 6 },
+  organizationHeadingAvatar: { width: 76, height: 76, borderRadius: 38, backgroundColor: '#edf2ee' },
+  organizationHeadingCopy: { flex: 1, gap: 5 },
   sectionTitle: { color: '#16352b', fontSize: 18, fontWeight: '800' },
   bodyText: { color: '#53665b', fontSize: 14, lineHeight: 21 },
   meta: { color: '#68796f', fontSize: 13, lineHeight: 19 },

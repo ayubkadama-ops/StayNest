@@ -378,6 +378,7 @@ export type AgentDirectoryItem = {
   lastName: string;
   city: string | null;
   agencyName: string | null;
+  organizationNames: string | null;
   profileImageUrl: string | null;
   bio: string | null;
   online: boolean;
@@ -2531,14 +2532,17 @@ export async function reportListing(listingId: number, reason: string, details =
   }, true);
 }
 
-export async function getAgentDirectory(page = 1): Promise<{
+export async function getAgentDirectory(page = 1, query = '', sort = 'popular'): Promise<{
   agents: AgentDirectoryItem[];
   page: number;
   limit: number;
   hasMore: boolean;
 }> {
   if (!Number.isInteger(page) || page < 1) throw new Error('Choose a valid results page.');
-  const payload = await getJson(`/api/agents?page=${page}`);
+  const normalizedQuery = query.trim().slice(0, 100);
+  const params = new URLSearchParams({ page: String(page), sort });
+  if (normalizedQuery) params.set('q', normalizedQuery);
+  const payload = await getJson(`/api/agents?${params.toString()}`);
   if (!isRecord(payload) || !Array.isArray(payload.agents)) {
     throw new Error('The server returned an invalid agent directory response.');
   }
@@ -2558,6 +2562,7 @@ export async function getAgentDirectory(page = 1): Promise<{
       lastName: nullableString(value.lastName, 'agent last name') ?? 'Go',
       city: nullableString(value.city, 'agent city'),
       agencyName: nullableString(value.agencyName, 'agent agency'),
+      organizationNames: nullableString(value.organizationNames, 'agent organizations'),
       profileImageUrl: nullableString(value.profileImageUrl, 'agent photo'),
       bio: nullableString(value.bio, 'agent biography'),
       online: value.online === true || value.online === 1,
@@ -2642,6 +2647,7 @@ export async function searchMarketplace(query: string, type: MarketplaceSearchTy
           lastName: nullableString(value.lastName, 'agent last name') ?? 'Go',
           city: nullableString(value.city, 'agent city'),
           agencyName: nullableString(value.agencyName, 'agent agency'),
+          organizationNames: nullableString(value.organizationNames, 'agent organizations'),
           profileImageUrl: nullableString(value.profileImageUrl, 'agent photo'),
           bio: nullableString(value.bio, 'agent biography'),
           online: false,
@@ -3281,6 +3287,19 @@ export async function inviteAgentToOwnerListing(listingId: number, agentId: numb
   const payload = await postJson(`/api/owner/listings/${listingId}/invite-agent`, { agentId }, true);
   if (!isRecord(payload) || payload.status !== 'pending') {
     throw new Error('The server did not confirm the agent invitation.');
+  }
+}
+
+export async function decideOwnerListingInvitation(
+  invitationId: number,
+  status: 'accepted' | 'declined',
+): Promise<void> {
+  if (!Number.isSafeInteger(invitationId) || invitationId < 1) {
+    throw new Error('Choose a valid property invitation.');
+  }
+  const payload = await postJson(`/api/agent/invitations/${invitationId}/decision`, { status }, true);
+  if (!isRecord(payload) || payload.ok !== true || payload.status !== status) {
+    throw new Error('The server did not confirm your property invitation response.');
   }
 }
 

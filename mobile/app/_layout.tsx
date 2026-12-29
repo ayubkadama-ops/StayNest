@@ -10,9 +10,13 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import 'react-native-reanimated';
 
 import { AuthProvider, useAuth } from '@/components/AuthProvider';
+import GlassBackdrop from '@/components/GlassBackdrop';
+import GlassSurface from '@/components/GlassSurface';
 import PersistentNavigation from '@/components/PersistentNavigation';
 import ProfessionalApprovalModal from '@/components/ProfessionalApprovalModal';
+import { useColorScheme } from '@/components/useColorScheme';
 import WelcomeExperience from '@/components/WelcomeExperience';
+import Colors from '@/constants/Colors';
 import { playHaptic } from '@/constants/haptics';
 
 export {
@@ -71,6 +75,21 @@ export default function RootLayout() {
 }
 
 function RootLayoutNav() {
+  const colorScheme = useColorScheme();
+  const theme = Colors[colorScheme];
+  const navigationTheme = {
+    ...DefaultTheme,
+    dark: colorScheme === 'dark',
+    colors: {
+      ...DefaultTheme.colors,
+      primary: theme.tint,
+      background: theme.background,
+      card: theme.surfaceStrong,
+      text: theme.text,
+      border: theme.surfaceBorder,
+      notification: theme.tint,
+    },
+  };
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useGlobalSearchParams();
@@ -171,8 +190,8 @@ function RootLayoutNav() {
 
   if (welcomeDismissed === null || loading) {
     return (
-      <View style={styles.loadingRoot}>
-        <ActivityIndicator color="#ffffff" size="large" />
+      <View style={StyleSheet.flatten([styles.loadingRoot, { backgroundColor: theme.background }])}>
+        <ActivityIndicator color={theme.tint} size="large" />
       </View>
     );
   }
@@ -188,8 +207,9 @@ function RootLayoutNav() {
   }
 
   return (
-    <ThemeProvider value={DefaultTheme}>
-      <View style={styles.root}>
+    <ThemeProvider value={navigationTheme}>
+      <View style={StyleSheet.flatten([styles.root, { backgroundColor: theme.background }])}>
+        <GlassBackdrop />
         <AdministratorRouteRedirect />
         <NotificationResponseRouter />
         <ProfessionalApprovalModal
@@ -202,6 +222,7 @@ function RootLayoutNav() {
           <Stack.Screen name="account-settings" options={{ headerShown: false }} />
           <Stack.Screen name="agent-profile-edit" options={{ headerShown: false }} />
           <Stack.Screen name="agent-profile" options={{ headerShown: false }} />
+          <Stack.Screen name="owners" options={{ headerShown: false }} />
           <Stack.Screen name="tenant-profile" options={{ headerShown: false }} />
           <Stack.Screen name="subscription-plans" options={{ headerShown: false }} />
           <Stack.Screen name="admin-agent-verifications" options={{ headerShown: false }} />
@@ -253,6 +274,8 @@ function NotificationResponseRouter() {
   const router = useRouter();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
+  const colorScheme = useColorScheme();
+  const theme = Colors[colorScheme];
   const lastResponse = useRef<string | null>(null);
   const [incomingNotification, setIncomingNotification] = useState<{
     title: string;
@@ -349,9 +372,15 @@ function NotificationResponseRouter() {
 
   return (
     <View pointerEvents="box-none" style={[styles.notificationPromptLayer, { top: insets.top + 8 }]}>
-      <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.notificationPrompt}>
+      <GlassSurface
+        accessibilityLiveRegion="polite"
+        accessibilityRole="alert"
+        intensity={42}
+        style={[styles.notificationPrompt, {
+          shadowColor: colorScheme === 'dark' ? '#000000' : '#062b22',
+        }]}>
         <View style={styles.notificationPromptHeader}>
-          <Text style={styles.notificationPromptEyebrow}>MAKAZI GO · UPDATE</Text>
+          <Text style={[styles.notificationPromptEyebrow, { color: theme.tint }]}>MAKAZI GO · UPDATE</Text>
           <Pressable
             accessibilityLabel="Dismiss notification preview"
             accessibilityRole="button"
@@ -359,16 +388,16 @@ function NotificationResponseRouter() {
               setIncomingNotification(null);
               setIncomingCount(0);
             }}
-            style={styles.notificationPromptClose}>
-            <Text style={styles.notificationPromptCloseText}>×</Text>
+            style={[styles.notificationPromptClose, { backgroundColor: theme.tintSoft }]}>
+            <Text style={[styles.notificationPromptCloseText, { color: theme.textMuted }]}>×</Text>
           </Pressable>
         </View>
-        <Text style={styles.notificationPromptTitle}>{incomingNotification.title}</Text>
+        <Text style={[styles.notificationPromptTitle, { color: theme.text }]}>{incomingNotification.title}</Text>
         {incomingNotification.body ? (
-          <Text numberOfLines={3} style={styles.notificationPromptBody}>{incomingNotification.body}</Text>
+          <Text numberOfLines={3} style={[styles.notificationPromptBody, { color: theme.textMuted }]}>{incomingNotification.body}</Text>
         ) : null}
-        <View style={styles.notificationPromptFooter}>
-          <Text style={styles.notificationPromptCount}>
+        <View style={[styles.notificationPromptFooter, { borderTopColor: theme.surfaceBorder }]}>
+          <Text style={[styles.notificationPromptCount, { color: theme.textMuted }]}>
             {incomingCount > 1 ? `${incomingCount} new updates` : 'New account update'}
           </Text>
           <Pressable
@@ -378,11 +407,11 @@ function NotificationResponseRouter() {
               setIncomingCount(0);
               router.push('/notifications');
             }}
-            style={styles.notificationPromptAction}>
+            style={[styles.notificationPromptAction, { backgroundColor: theme.tint }]}>
             <Text style={styles.notificationPromptActionText}>View all</Text>
           </Pressable>
         </View>
-      </View>
+        </GlassSurface>
     </View>
   );
 }
@@ -400,10 +429,6 @@ const styles = StyleSheet.create({
   notificationPrompt: {
     padding: 16,
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.82)',
-    backgroundColor: 'rgba(250,253,251,0.97)',
-    shadowColor: '#062b22',
     shadowOpacity: 0.18,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: 10 },
@@ -416,7 +441,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   notificationPromptEyebrow: {
-    color: '#087f5b',
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 1.1,
@@ -427,11 +451,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 15,
-    backgroundColor: '#edf4ef',
   },
-  notificationPromptCloseText: { color: '#34483e', fontSize: 22, lineHeight: 25 },
-  notificationPromptTitle: { color: '#173222', fontSize: 16, lineHeight: 22, fontWeight: '800' },
-  notificationPromptBody: { marginTop: 4, color: '#53665b', fontSize: 13, lineHeight: 19 },
+  notificationPromptCloseText: { fontSize: 22, lineHeight: 25 },
+  notificationPromptTitle: { fontSize: 16, lineHeight: 22, fontWeight: '800' },
+  notificationPromptBody: { marginTop: 4, fontSize: 13, lineHeight: 19 },
   notificationPromptFooter: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -439,15 +462,13 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#e3ece5',
   },
-  notificationPromptCount: { color: '#68796f', fontSize: 12, fontWeight: '600' },
+  notificationPromptCount: { fontSize: 12, fontWeight: '600' },
   notificationPromptAction: {
     minHeight: 36,
     justifyContent: 'center',
     paddingHorizontal: 14,
     borderRadius: 12,
-    backgroundColor: '#087f5b',
   },
   notificationPromptActionText: { color: '#fff', fontSize: 13, fontWeight: '800' },
 });

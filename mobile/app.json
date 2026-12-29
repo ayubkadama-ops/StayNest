@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/images/makazi-go-icon.png",
     "scheme": "makazigo",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "infoPlist": {

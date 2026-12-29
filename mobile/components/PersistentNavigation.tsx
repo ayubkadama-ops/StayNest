@@ -6,6 +6,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import AnimatedPressable from '@/components/AnimatedPressable';
+import GlassSurface from '@/components/GlassSurface';
+import { useColorScheme } from '@/components/useColorScheme';
+import Colors from '@/constants/Colors';
 import {
   getSystemNotificationUnreadCount,
   getUnreadMessageCount,
@@ -13,6 +16,7 @@ import {
 } from '@/constants/marketplaceApi';
 
 type NavigationKey = 'home' | 'messages' | 'notifications' | 'search' | 'agents' | 'listings' | 'account';
+const professionalRoles: readonly string[] = ['agent', 'property_owner', 'agency', 'developer'];
 
 const navigationItems = [
   { key: 'home', label: 'Home', icon: { ios: 'house.fill', android: 'home', web: 'home' } },
@@ -47,10 +51,11 @@ function activeAdminNavigationKey(routeName: string | undefined, section: string
   return 'dashboard';
 }
 
-function activeNavigationKey(pathname: string): NavigationKey {
+function activeNavigationKey(pathname: string, hasProfessionalWorkspace: boolean): NavigationKey {
   if (/^\/(messages|conversation|compose-message)(\/|$)/.test(pathname)) return 'messages';
   if (pathname === '/notifications' || pathname.startsWith('/notifications/')) return 'notifications';
   if (pathname === '/search' || pathname.startsWith('/search/')) return 'search';
+  if (pathname === '/agent' && hasProfessionalWorkspace) return 'agents';
   if (pathname === '/agents' || pathname.startsWith('/agents/') || pathname.startsWith('/agent-profile')) {
     if (pathname.startsWith('/agent-profile-edit')) return 'account';
     return 'agents';
@@ -89,9 +94,15 @@ export default function PersistentNavigation() {
   const router = useRouter();
   const segments = useSegments();
   const { user } = useAuth();
+  const colorScheme = useColorScheme();
+  const theme = Colors[colorScheme];
+  const hasProfessionalWorkspace = user?.roles.some((role) => professionalRoles.includes(role)) === true;
+  const workspaceLabel = user?.roles.includes('agent')
+    ? 'Agent workspace'
+    : user?.roles.includes('property_owner') ? 'Property workspace' : 'Professional workspace';
   const params = useLocalSearchParams<{ section?: string | string[] }>();
   const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
-  const activeKey = activeNavigationKey(pathname);
+  const activeKey = activeNavigationKey(pathname, hasProfessionalWorkspace);
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -150,7 +161,14 @@ export default function PersistentNavigation() {
     const activeAdminKey = activeAdminNavigationKey(segments[segments.length - 1], requestedSection);
     return (
       <SafeAreaView edges={['bottom']} style={styles.safeArea}>
-        <View accessibilityRole="tablist" style={styles.bar}>
+        <GlassSurface
+          accessibilityRole="tablist"
+          intensity={56}
+          style={[styles.bar, {
+            backgroundColor: colorScheme === 'dark' ? 'rgba(8,26,20,0.56)' : 'rgba(255,255,255,0.58)',
+            borderColor: theme.surfaceBorder,
+            shadowColor: colorScheme === 'dark' ? '#000000' : '#06372b',
+          }]}>
           {adminNavigationItems.map((item) => {
             const selected = activeAdminKey === item.key;
             return (
@@ -162,9 +180,13 @@ export default function PersistentNavigation() {
                 accessibilityState={{ selected }}
                 key={item.key}
                 onPress={() => router.replace(item.href)}
-                style={[styles.adminItem, selected && styles.selectedItem]}>
+                style={[styles.adminItem, selected && {
+                  backgroundColor: theme.tintSoft,
+                  borderColor: theme.surfaceBorder,
+                  borderWidth: 1,
+                }]}>
                 <View style={styles.navIconWrap}>
-                  <SymbolView name={item.icon} size={24} tintColor={selected ? '#ffffff' : '#34483e'} />
+                  <SymbolView name={item.icon} size={24} tintColor={selected ? theme.tint : theme.tabIconDefault} />
                   {item.key === 'notifications' && unreadNotifications > 0 ? (
                     <View style={styles.unreadBadge}>
                       <Text style={styles.unreadBadgeText}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
@@ -174,7 +196,7 @@ export default function PersistentNavigation() {
               </AnimatedPressable>
             );
           })}
-        </View>
+        </GlassSurface>
       </SafeAreaView>
     );
   }
@@ -194,7 +216,7 @@ export default function PersistentNavigation() {
         router.replace('/search' as Href);
         break;
       case 'agents':
-        router.replace('/agents');
+        router.replace(hasProfessionalWorkspace ? '/agent' : '/agents');
         break;
       case 'listings':
         router.replace('/listings' as Href);
@@ -207,33 +229,47 @@ export default function PersistentNavigation() {
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.safeArea}>
-      <View accessibilityRole="tablist" style={styles.bar}>
+      <GlassSurface
+        accessibilityRole="tablist"
+        intensity={56}
+        style={[styles.bar, {
+          backgroundColor: colorScheme === 'dark' ? 'rgba(8,26,20,0.56)' : 'rgba(255,255,255,0.58)',
+          borderColor: theme.surfaceBorder,
+          shadowColor: colorScheme === 'dark' ? '#000000' : '#06372b',
+        }]}>
         {navigationItems.map((item) => {
           const selected = activeKey === item.key;
+          const workspaceItem = item.key === 'agents' && hasProfessionalWorkspace;
           const badgeCount = item.key === 'messages'
             ? unreadMessages
             : item.key === 'notifications' ? unreadNotifications : 0;
           return (
             <AnimatedPressable
-              accessibilityLabel={badgeCount > 0 ? `${item.label}, ${badgeCount} unread` : item.label}
+              accessibilityLabel={badgeCount > 0 ? `${item.label}, ${badgeCount} unread` : workspaceItem ? workspaceLabel : item.label}
               accessibilityRole="tab"
               accessibilityState={{ selected }}
               key={item.key}
               onPress={() => navigate(item.key)}
-              style={[styles.item, selected && styles.selectedItem]}>
+              style={[styles.item, selected && {
+                backgroundColor: theme.tintSoft,
+                borderColor: theme.surfaceBorder,
+                borderWidth: 1,
+              }]}>
               <View style={styles.navIconWrap}>
                 {item.key === 'account' && avatarUrl && !avatarFailed ? (
                   <Image
                     accessible={false}
                     onError={() => setAvatarFailed(true)}
                     source={{ uri: avatarUrl }}
-                    style={styles.accountAvatar}
+                    style={[styles.accountAvatar, { borderColor: theme.surfaceBorder }]}
                   />
                 ) : (
                   <SymbolView
-                    name={item.icon}
+                    name={workspaceItem
+                      ? { ios: 'briefcase.fill', android: 'work', web: 'work' }
+                      : item.icon}
                     size={25}
-                    tintColor={selected ? '#ffffff' : '#34483e'}
+                    tintColor={selected ? theme.tint : theme.tabIconDefault}
                   />
                 )}
                 {badgeCount > 0 ? (
@@ -245,7 +281,7 @@ export default function PersistentNavigation() {
             </AnimatedPressable>
           );
         })}
-      </View>
+      </GlassSurface>
     </SafeAreaView>
   );
 }
@@ -255,7 +291,7 @@ const styles = StyleSheet.create({
     paddingTop: 7,
     paddingHorizontal: 12,
     paddingBottom: 4,
-    backgroundColor: 'rgba(244,248,246,0.52)',
+    backgroundColor: 'transparent',
   },
   bar: {
     height: 58,
@@ -264,7 +300,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     borderWidth: 1,
     borderColor: 'rgba(203,216,208,0.72)',
-    backgroundColor: 'rgba(255,255,255,0.68)',
+    backgroundColor: 'rgba(255,255,255,0.58)',
     shadowColor: '#06372b',
     shadowOpacity: 0.10,
     shadowRadius: 22,
@@ -311,7 +347,4 @@ const styles = StyleSheet.create({
     backgroundColor: '#d9364f',
   },
   unreadBadgeText: { color: '#ffffff', fontSize: 9, lineHeight: 12, fontWeight: '900' },
-  selectedItem: {
-    backgroundColor: 'rgba(8,127,91,0.82)',
-  },
 });

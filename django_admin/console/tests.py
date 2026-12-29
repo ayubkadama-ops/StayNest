@@ -73,6 +73,7 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('no-store', response['Cache-Control'])
         self.assertContains(response, 'id="refreshDashboard"')
+        self.assertNotContains(response, 'marketplace/glass.css')
         self.assertContains(response, 'Agent approvals')
         policy = dict(
             directive.strip().split(' ', 1)

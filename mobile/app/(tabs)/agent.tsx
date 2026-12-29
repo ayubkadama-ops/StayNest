@@ -88,7 +88,7 @@ export default function AgentWorkspaceScreen() {
   const canUseWorkspace = user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role)) === true;
   const professionalAudiences = [...new Set(user?.roles.map((role) => audienceByRole[role]).filter(Boolean) ?? [])];
   const requestedAudience = Array.isArray(params.audience) ? params.audience[0] : params.audience;
-  const defaultAudience = professionalAudiences.includes('owners') ? 'owners' : professionalAudiences[0];
+  const defaultAudience = professionalAudiences.includes('agents') ? 'agents' : professionalAudiences[0];
   const selectedAudience = professionalAudiences.includes(requestedAudience ?? '')
     ? requestedAudience!
     : defaultAudience;
@@ -346,6 +346,11 @@ export default function AgentWorkspaceScreen() {
                 </Pressable>
               </Link>
             ) : null}
+            <Link href="/agents" asChild>
+              <Pressable accessibilityRole="button" style={styles.workspaceLink}>
+                <Text style={styles.workspaceLinkText}>Browse agent directory</Text>
+              </Pressable>
+            </Link>
             {(!user.isSubAgent && user.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) ? (
               <Link href={'/agent-team' as Href} asChild>
                 <Pressable accessibilityRole="button" style={styles.workspaceLink}>
@@ -432,7 +437,7 @@ export default function AgentWorkspaceScreen() {
                             <Pressable
                               accessibilityRole="button"
                               accessibilityState={{ selected: selectedAudience === audience }}
-                              style={[styles.planAudienceButton, selectedAudience === audience && styles.planAudienceButtonSelected]}>
+                              style={StyleSheet.flatten([styles.planAudienceButton, selectedAudience === audience && styles.planAudienceButtonSelected])}>
                               <Text style={[styles.planAudienceText, selectedAudience === audience && styles.planAudienceTextSelected]}>
                                 {audienceLabels[audience] || audience}
                               </Text>
@@ -827,13 +832,13 @@ function formatDate(value: string): string {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#f3f8f5',
   },
   content: {
     paddingHorizontal: 18,
     paddingTop: 16,
     paddingBottom: 36,
-    backgroundColor: '#ffffff',
+    backgroundColor: 'transparent',
   },
   backLink: {
     alignSelf: 'flex-start',
@@ -897,9 +902,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 18,
     borderWidth: 1,
-    borderColor: '#dce6e0',
-    borderRadius: 5,
-    backgroundColor: '#f3f7f4',
+    borderColor: 'rgba(16,63,47,0.12)',
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.78)',
+    shadowColor: '#06372b',
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 2,
   },
   statValue: {
     color: '#062b22',
@@ -938,7 +948,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderWidth: 1,
     borderColor: '#b7cec2',
-    borderRadius: 4,
+    borderRadius: 999,
   },
   refreshText: {
     color: '#062b22',
@@ -949,9 +959,14 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     padding: 15,
     borderWidth: 1,
-    borderColor: '#dce6e0',
-    borderRadius: 5,
-    backgroundColor: '#ffffff',
+    borderColor: 'rgba(16,63,47,0.12)',
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.78)',
+    shadowColor: '#06372b',
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 2,
   },
   itemHeading: {
     flexDirection: 'row',
@@ -969,7 +984,7 @@ const styles = StyleSheet.create({
   statusBadge: {
     paddingHorizontal: 8,
     paddingVertical: 5,
-    borderRadius: 4,
+    borderRadius: 999,
     backgroundColor: '#edf2ef',
   },
   pendingBadge: {
@@ -1021,7 +1036,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 4,
+    borderRadius: 999,
     backgroundColor: '#087f5b',
   },
   approveText: {
@@ -1036,8 +1051,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: '#b7cec2',
-    borderRadius: 4,
-    backgroundColor: '#ffffff',
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.76)',
   },
   declineText: {
     color: '#7b261c',
@@ -1050,16 +1065,16 @@ const styles = StyleSheet.create({
   emptyCard: {
     padding: 18,
     borderWidth: 1,
-    borderColor: '#dce6e0',
-    borderRadius: 5,
-    backgroundColor: '#f3f7f4',
+    borderColor: 'rgba(16,63,47,0.12)',
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.8)',
   },
   noticeCard: {
     padding: 16,
     borderWidth: 1,
-    borderColor: '#dce6e0',
-    borderRadius: 5,
-    backgroundColor: '#f3f7f4',
+    borderColor: 'rgba(16,63,47,0.12)',
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.8)',
   },
   noticeTitle: {
     marginBottom: 6,
@@ -1076,9 +1091,14 @@ const styles = StyleSheet.create({
     marginBottom: 11,
     padding: 15,
     borderWidth: 1,
-    borderColor: '#dce6e0',
-    borderRadius: 5,
-    backgroundColor: '#ffffff',
+    borderColor: 'rgba(16,63,47,0.12)',
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.78)',
+    shadowColor: '#06372b',
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 2,
   },
   planAudiencePicker: {
     flexDirection: 'row',
@@ -1124,8 +1144,8 @@ const styles = StyleSheet.create({
     marginTop: 9,
     borderWidth: 1,
     borderColor: '#b7cec2',
-    borderRadius: 4,
-    backgroundColor: '#f4faf6',
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.78)',
   },
   secondaryButtonText: {
     color: '#176b48',
@@ -1140,7 +1160,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 13,
-    borderRadius: 4,
+    borderRadius: 999,
     backgroundColor: '#087f5b',
   },
   primaryButtonText: {
@@ -1159,8 +1179,8 @@ const styles = StyleSheet.create({
     padding: 14,
     borderWidth: 1,
     borderColor: '#f2c7bf',
-    borderRadius: 5,
-    backgroundColor: '#fff8f6',
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,248,246,0.9)',
   },
   errorText: {
     color: '#7b261c',

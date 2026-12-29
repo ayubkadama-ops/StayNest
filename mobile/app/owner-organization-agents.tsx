@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Switch } from 'react-native';
 import { Link, Stack, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -25,6 +25,7 @@ export default function OwnerOrganizationAgentsScreen() {
   const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
   const [role, setRole] = useState<'agent' | 'manager'>('agent');
   const [canManageProperties, setCanManageProperties] = useState(true);
+  const [accessDrafts, setAccessDrafts] = useState<Record<number, { organizationRole: 'agent' | 'manager'; canManageProperties: boolean }>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [busyAssignment, setBusyAssignment] = useState<number | null>(null);
@@ -97,6 +98,35 @@ export default function OwnerOrganizationAgentsScreen() {
     }
   };
 
+  const saveAgentAccess = async (agent: OwnerManagedOrganization['agents'][number]) => {
+    if (!organization || agent.source !== 'independent' || busyAssignment !== null) return;
+    const draft = accessDrafts[agent.assignmentId] || {
+      organizationRole: agent.organizationRole,
+      canManageProperties: agent.canManageProperties,
+    };
+    setBusyAssignment(agent.assignmentId);
+    setError(null);
+    setMessage('');
+    try {
+      await updateOrganizationAgent(organization.id, agent.assignmentId, {
+        organizationRole: draft.organizationRole,
+        canManageOrganization: draft.organizationRole === 'manager',
+        canManageProperties: draft.organizationRole === 'manager' || draft.canManageProperties,
+      });
+      setAccessDrafts((current) => {
+        const next = { ...current };
+        delete next[agent.assignmentId];
+        return next;
+      });
+      setMessage(`${[agent.firstName, agent.lastName].filter(Boolean).join(' ') || 'Agent'} access updated.`);
+      await refresh();
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'Agent role and access could not be updated.');
+    } finally {
+      setBusyAssignment(null);
+    }
+  };
+
   if (authLoading || loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
@@ -163,19 +193,71 @@ export default function OwnerOrganizationAgentsScreen() {
                     </Pressable>
                   </Link>
                   {agent.source === 'independent' && agent.status !== 'revoked' ? (
-                    <View style={styles.actions}>
-                      {agent.status === 'accepted' ? (
-                        <Pressable disabled={busyAssignment !== null} onPress={() => void updateAgent(agent.assignmentId, 'suspended')} style={styles.secondaryButton}>
-                          <Text style={styles.secondaryText}>Suspend</Text>
+                    <View style={styles.accessEditor}>
+                      {(() => {
+                        const draft = accessDrafts[agent.assignmentId] || {
+                          organizationRole: agent.organizationRole,
+                          canManageProperties: agent.canManageProperties,
+                        };
+                        return (
+                          <>
+                            <Text style={styles.meta}>Organization role</Text>
+                            <View style={styles.roleChoices}>
+                              {(['agent', 'manager'] as const).map((value) => (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected: draft.organizationRole === value }}
+                                  key={value}
+                                  onPress={() => setAccessDrafts((current) => ({
+                                    ...current,
+                                    [agent.assignmentId]: { ...draft, organizationRole: value },
+                                  }))}
+                                  style={[styles.roleChoice, draft.organizationRole === value && styles.roleChoiceSelected]}>
+                                  <Text style={[styles.roleChoiceText, draft.organizationRole === value && styles.roleChoiceTextSelected]}>
+                                    {value === 'manager' ? 'Manager' : 'Agent'}
+                                  </Text>
+                                </Pressable>
+                              ))}
+                            </View>
+                            {draft.organizationRole === 'manager' ? (
+                              <Text style={styles.meta}>Managers can manage organization settings and linked properties.</Text>
+                            ) : (
+                              <View style={styles.permissionRow}>
+                                <Text style={styles.meta}>May manage linked properties</Text>
+                                <Switch
+                                  accessibilityLabel="May manage linked properties"
+                                  onValueChange={(value) => setAccessDrafts((current) => ({
+                                    ...current,
+                                    [agent.assignmentId]: { ...draft, canManageProperties: value },
+                                  }))}
+                                  value={draft.canManageProperties}
+                                />
+                              </View>
+                            )}
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={busyAssignment !== null}
+                              onPress={() => void saveAgentAccess(agent)}
+                              style={[styles.secondaryButton, busyAssignment !== null && styles.disabled]}>
+                              <Text style={styles.secondaryText}>{busyAssignment === agent.assignmentId ? 'Saving access…' : 'Save role and access'}</Text>
+                            </Pressable>
+                          </>
+                        );
+                      })()}
+                      <View style={styles.actions}>
+                        {agent.status === 'accepted' ? (
+                          <Pressable disabled={busyAssignment !== null} onPress={() => void updateAgent(agent.assignmentId, 'suspended')} style={styles.secondaryButton}>
+                            <Text style={styles.secondaryText}>Suspend access</Text>
+                          </Pressable>
+                        ) : agent.status === 'suspended' ? (
+                          <Pressable disabled={busyAssignment !== null} onPress={() => void updateAgent(agent.assignmentId, 'accepted')} style={styles.secondaryButton}>
+                            <Text style={styles.secondaryText}>Reactivate access</Text>
+                          </Pressable>
+                        ) : null}
+                        <Pressable disabled={busyAssignment !== null} onPress={() => void updateAgent(agent.assignmentId, 'revoked')} style={styles.dangerButton}>
+                          <Text style={styles.dangerText}>{busyAssignment === agent.assignmentId ? 'Saving…' : 'Remove'}</Text>
                         </Pressable>
-                      ) : agent.status === 'suspended' ? (
-                        <Pressable disabled={busyAssignment !== null} onPress={() => void updateAgent(agent.assignmentId, 'accepted')} style={styles.secondaryButton}>
-                          <Text style={styles.secondaryText}>Reactivate</Text>
-                        </Pressable>
-                      ) : null}
-                      <Pressable disabled={busyAssignment !== null} onPress={() => void updateAgent(agent.assignmentId, 'revoked')} style={styles.dangerButton}>
-                        <Text style={styles.dangerText}>{busyAssignment === agent.assignmentId ? 'Saving…' : 'Remove'}</Text>
-                      </Pressable>
+                      </View>
                     </View>
                   ) : null}
                 </View>
@@ -254,6 +336,13 @@ const styles = StyleSheet.create({
   agentCopy: { flex: 1, gap: 3 },
   agentName: { color: '#19392d', fontSize: 14, fontWeight: '700' },
   actions: { gap: 6 },
+  accessEditor: { width: '100%', gap: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#edf1ee' },
+  roleChoices: { flexDirection: 'row', gap: 8 },
+  roleChoice: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: '#b5c9c0', backgroundColor: '#fff' },
+  roleChoiceSelected: { borderColor: '#087f5b', backgroundColor: '#edf8f1' },
+  roleChoiceText: { color: '#53665b', fontSize: 12, fontWeight: '700' },
+  roleChoiceTextSelected: { color: '#087f5b' },
+  permissionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   choice: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderWidth: 1, borderColor: '#dce8df', borderRadius: 11 },
   choiceSelected: { borderColor: '#087f5b', backgroundColor: '#edf8f1' },
   selectMark: { color: '#087f5b', fontWeight: '800' },

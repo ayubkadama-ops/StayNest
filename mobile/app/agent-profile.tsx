@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   getPublicAgentProfile,
   setAgentFollowed,
@@ -186,9 +187,7 @@ export default function AgentProfileScreen() {
             <Text style={styles.roleLabel}>{profile.isOwner ? 'Property owner' : 'Property professional'}</Text>
             {profile.agencyName ? <Text style={styles.bodyText}>{profile.agencyName}</Text> : null}
             {profile.badgeLabel ? (
-              <View style={styles.verifiedBadge}>
-                <Text style={styles.verifiedBadgeText}>✓ {profile.badgeLabel}</Text>
-              </View>
+              <VerifiedBadge label={profile.badgeLabel} />
             ) : null}
             {profile.agentRating !== null ? (
               <Text style={styles.rating}>★ {profile.agentRating.toFixed(1)} · {profile.agentReviewCount} verified reviews</Text>
@@ -402,8 +401,6 @@ const styles = StyleSheet.create({
   stat: { color: '#53665b', fontSize: 13, fontWeight: '700' },
   contactButton: { minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, borderRadius: 10, backgroundColor: '#eaf3ed' },
   contactText: { color: '#087f5b', fontSize: 13, fontWeight: '700' },
-  verifiedBadge: { marginTop: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: '#b7dec5', backgroundColor: '#e8f6ed' },
-  verifiedBadgeText: { color: '#087f5b', fontSize: 12, fontWeight: '800' },
   sectionTitle: { marginTop: 6, color: '#173222', fontSize: 20, fontWeight: '800' },
   reviewCard: { padding: 16, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df', gap: 8 },
   organizationSection: { gap: 10 },

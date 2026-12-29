@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Text, View } from '@/components/Themed';
+import VerifiedBadge from '@/components/VerifiedBadge';
 import {
   getAgentDirectory,
   getLiveMarketplaceListings,
@@ -21,6 +22,13 @@ import {
   type AgentDirectoryItem,
   type LiveMarketplaceListing,
 } from '@/constants/marketplaceApi';
+
+const directorySorts = [
+  { value: 'popular', label: 'Recommended' },
+  { value: 'name', label: 'Name' },
+  { value: 'newest', label: 'Recently joined' },
+  { value: 'organizations', label: 'Organizations' },
+] as const;
 
 export default function AgentsScreen() {
   const [agents, setAgents] = useState<AgentDirectoryItem[]>([]);
@@ -32,6 +40,7 @@ export default function AgentsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [moreError, setMoreError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<string>('popular');
   const [retryKey, setRetryKey] = useState(0);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -42,7 +51,8 @@ export default function AgentsScreen() {
     setError(null);
     setMoreError(null);
     setLiveError(null);
-    void getAgentDirectory()
+    const timer = setTimeout(() => {
+      void getAgentDirectory(1, query, sort)
       .then((result) => {
         if (active) {
           setAgents(result.agents);
@@ -59,6 +69,16 @@ export default function AgentsScreen() {
           setRefreshing(false);
         }
       });
+    }, query.trim() ? 250 : 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query, retryKey, sort]);
+
+  useEffect(() => {
+    let active = true;
+    setLiveError(null);
     void getLiveMarketplaceListings()
       .then((result) => {
         if (active) setLiveListings(result);
@@ -76,7 +96,7 @@ export default function AgentsScreen() {
     setLoadingMore(true);
     setMoreError(null);
     try {
-      const result = await getAgentDirectory(page + 1);
+      const result = await getAgentDirectory(page + 1, query, sort);
       setAgents((current) => {
         const knownIds = new Set(current.map((agent) => agent.id));
         return [...current, ...result.agents.filter((agent) => !knownIds.has(agent.id))];
@@ -89,18 +109,6 @@ export default function AgentsScreen() {
       setLoadingMore(false);
     }
   };
-
-  const normalizedQuery = query.trim().toLowerCase();
-  const filtered = agents.filter((agent) => {
-    if (!normalizedQuery) return true;
-    return [
-      agent.firstName,
-      agent.lastName,
-      agent.city,
-      agent.bio,
-      agent.badgeLabel,
-    ].some((value) => value?.toLowerCase().includes(normalizedQuery));
-  });
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -117,15 +125,27 @@ export default function AgentsScreen() {
       </View>
       <View style={styles.searchWrap}>
         <TextInput
-          accessibilityLabel="Search agents"
+          accessibilityLabel="Search agents by name, location, or organization"
           autoCapitalize="words"
           onChangeText={setQuery}
-          placeholder="Search name, city, or specialty"
+          placeholder="Search name, city, or organization"
           placeholderTextColor="#718176"
           style={styles.searchInput}
           value={query}
         />
       </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.sortOptions}>
+        {directorySorts.map((option) => (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: sort === option.value }}
+            key={option.value}
+            onPress={() => setSort(option.value)}
+            style={[styles.sortOption, sort === option.value && styles.sortOptionSelected]}>
+            <Text style={[styles.sortOptionText, sort === option.value && styles.sortOptionTextSelected]}>{option.label}</Text>
+          </Pressable>
+        ))}
+      </ScrollView>
       {loading ? (
         <View style={styles.centered}>
           <ActivityIndicator color="#087f5b" size="large" />
@@ -140,14 +160,14 @@ export default function AgentsScreen() {
         </View>
       ) : (
         <FlatList
-          data={filtered}
+          data={agents}
           keyExtractor={(agent) => String(agent.id)}
           contentContainerStyle={styles.list}
           ListHeaderComponent={(
             <View>
               <View style={styles.directorySummary}>
                 <Text style={styles.resultCount}>{agents.length} agents loaded</Text>
-                <Text style={styles.bodyText}>Green dots indicate recent activity.</Text>
+                <Text style={styles.bodyText}>Search organization names and sort the directory. Green dots indicate recent activity.</Text>
               </View>
               {liveListings.length ? (
                 <View style={styles.liveSection}>
@@ -213,7 +233,7 @@ export default function AgentsScreen() {
           ListEmptyComponent={
             <View style={styles.centered}>
               <Text style={styles.emptyTitle}>No agents match this search</Text>
-              <Text style={styles.bodyText}>Try another name or city.</Text>
+              <Text style={styles.bodyText}>Try another name, city, or organization.</Text>
             </View>
           }
           renderItem={({ item }) => {
@@ -242,8 +262,9 @@ export default function AgentsScreen() {
                       </Text>
                       {item.online ? <Text style={styles.online}>● Online</Text> : null}
                     </View>
-                    {item.badgeLabel ? <Text style={styles.badge}>{item.badgeLabel}</Text> : null}
+                    {item.badgeLabel ? <VerifiedBadge label={item.badgeLabel} /> : null}
                     {item.city ? <Text style={styles.meta}>{item.city}</Text> : null}
+                    {item.organizationNames ? <Text numberOfLines={1} style={styles.meta}>Organizations: {item.organizationNames}</Text> : null}
                     {item.bio ? <Text numberOfLines={2} style={styles.bio}>{item.bio}</Text> : null}
                     <Text style={styles.stats}>
                       {item.listings} homes · ★ {item.rating.toFixed(1)} ({item.reviewCount} reviews) · {item.followers} followers
@@ -277,6 +298,11 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.92)',
     color: '#173222',
   },
+  sortOptions: { gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
+  sortOption: { paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: '#dce8df', borderRadius: 16, backgroundColor: '#fff' },
+  sortOptionSelected: { borderColor: '#087f5b', backgroundColor: '#eaf4ed' },
+  sortOptionText: { color: '#53665b', fontSize: 12, fontWeight: '700' },
+  sortOptionTextSelected: { color: '#087f5b' },
   list: { paddingHorizontal: 16, paddingBottom: 112, gap: 12 },
   directorySummary: { paddingVertical: 8, gap: 4 },
   resultCount: { color: '#173222', fontSize: 14, fontWeight: '800' },
@@ -314,7 +340,6 @@ const styles = StyleSheet.create({
   nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   name: { flex: 1, color: '#173222', fontSize: 17, fontWeight: '800' },
   online: { color: '#087f5b', fontSize: 11, fontWeight: '700' },
-  badge: { alignSelf: 'flex-start', color: '#087f5b', fontSize: 12, fontWeight: '800' },
   meta: { color: '#61736c', fontSize: 12 },
   bio: { color: '#53665b', fontSize: 13, lineHeight: 18 },
   stats: { color: '#785608', fontSize: 11, fontWeight: '700' },

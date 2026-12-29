@@ -16,7 +16,12 @@ import { Link, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
+import GlassCard from '@/components/GlassCard';
+import GlassSurface from '@/components/GlassSurface';
 import { Text, View } from '@/components/Themed';
+import { useColorScheme } from '@/components/useColorScheme';
+import VerifiedBadge from '@/components/VerifiedBadge';
+import Colors from '@/constants/Colors';
 import {
   createSearchAlert,
   discoverListings,
@@ -68,6 +73,8 @@ const initialFilters: DiscoveryFilters = {
 export default function ExploreScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const colorScheme = useColorScheme();
+  const theme = Colors[colorScheme];
   const listRef = useRef<FlatList<ListingSummary> | null>(null);
   const resultsOffset = useRef(0);
   const discoveryRequestRef = useRef(0);
@@ -258,7 +265,10 @@ export default function ExploreScreen() {
 
   const listHeader = (
     <View>
-      <View style={styles.quickNav}>
+      <GlassSurface intensity={18} style={[styles.quickNav, {
+        backgroundColor: theme.surface,
+        borderColor: theme.surfaceBorder,
+      }]}>
         <ScrollView
           horizontal
           contentContainerStyle={styles.quickNavContent}
@@ -268,52 +278,65 @@ export default function ExploreScreen() {
               accessibilityRole="button"
               key={category.value}
               onPress={() => openCategoryPage(category.value)}
-              style={({ pressed }) => [styles.quickNavItem, pressed && styles.pressed]}>
-              <CategorySymbol propertyType={category.value} />
-              <Text style={styles.quickNavText}>{category.label}</Text>
+              style={({ pressed }) => [styles.quickNavItem, {
+                backgroundColor: theme.surface,
+                borderColor: theme.surfaceBorder,
+              }, pressed && styles.pressed]}>
+              <CategorySymbol propertyType={category.value} tintColor={theme.tint} />
+              <Text style={[styles.quickNavText, { color: theme.text }]}>{category.label}</Text>
             </Pressable>
           ))}
         </ScrollView>
-      </View>
+      </GlassSurface>
 
-      <View style={styles.hero}>
-        <Text style={styles.heroEyebrow}>Find your place. Make your move.</Text>
-        <Text accessibilityRole="header" style={styles.heroTitle}>
+      <View style={[styles.hero, { backgroundColor: 'transparent' }]}>
+        <Text style={[styles.heroEyebrow, { color: theme.tint }]}>Find your place. Make your move.</Text>
+        <Text accessibilityRole="header" style={[styles.heroTitle, { color: theme.text }]}>
           More than{'\n'}just property.{'\n'}
-          <Text style={styles.heroAccent}>It’s a lifestyle.</Text>
+          <Text style={[styles.heroAccent, { color: theme.tint }]}>It’s a lifestyle.</Text>
         </Text>
-        <Text style={styles.heroDescription}>
+        <Text style={[styles.heroDescription, { color: theme.textMuted }]}>
           Find homes, apartments, land, hotels, commercial spaces, and venues across Tanzania,
           with local agents to help you take the next step.
         </Text>
 
-        <View style={styles.searchPanel}>
+        <GlassSurface intensity={34} style={[styles.searchPanel, {
+          backgroundColor: theme.surface,
+          borderColor: theme.surfaceBorder,
+        }]}>
           <View style={styles.formField}>
-            <Text style={styles.fieldLabel}>Where</Text>
+            <Text style={[styles.fieldLabel, { color: theme.text }]}>Where</Text>
             <TextInput
               accessibilityLabel="City or neighborhood"
               autoCapitalize="words"
               onChangeText={(location) => setDraft((current) => ({ ...current, location }))}
               onSubmitEditing={applyFilters}
               placeholder="City or neighborhood"
-              placeholderTextColor="#52655a"
+              placeholderTextColor={theme.textMuted}
               returnKeyType="search"
-              style={styles.input}
+              style={[styles.input, {
+                backgroundColor: theme.surface,
+                borderColor: theme.surfaceBorder,
+                color: theme.text,
+              }]}
               value={draft.location}
             />
           </View>
           <View style={styles.formField}>
-            <Text style={styles.fieldLabel}>Property type</Text>
+            <Text style={[styles.fieldLabel, { color: theme.text }]}>Property type</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ expanded: typePickerOpen }}
               onPress={() => setTypePickerOpen((open) => !open)}
-              style={styles.selectButton}>
-              <Text style={styles.selectText}>{selectedCategory.label}</Text>
-              <Text style={styles.selectChevron}>{typePickerOpen ? '⌃' : '⌄'}</Text>
+              style={[styles.selectButton, {
+                backgroundColor: theme.surface,
+                borderColor: theme.surfaceBorder,
+              }]}>
+              <Text style={[styles.selectText, { color: theme.text }]}>{selectedCategory.label}</Text>
+              <Text style={[styles.selectChevron, { color: theme.textMuted }]}>{typePickerOpen ? '⌃' : '⌄'}</Text>
             </Pressable>
             {typePickerOpen ? (
-              <View style={styles.selectOptions}>
+              <View style={[styles.selectOptions, { backgroundColor: theme.surface, borderColor: theme.surfaceBorder }]}>
                 {propertyCategories.map((category) => (
                   <Pressable
                     accessibilityRole="button"
@@ -326,6 +349,7 @@ export default function ExploreScreen() {
                     <Text
                       style={[
                         styles.selectText,
+                        { color: draft.propertyType === category.value ? theme.tint : theme.text },
                         draft.propertyType === category.value && styles.selectedSelectText,
                       ]}>
                       {category.label}
@@ -607,12 +631,12 @@ export default function ExploreScreen() {
               </View>
             </View>
           ) : null}
-        </View>
+        </GlassSurface>
 
         <View style={styles.heroTrust}>
-          <Text style={styles.heroTrustText}>✓ Verified listings</Text>
-          <Text style={styles.heroTrustText}>✓ Local agents</Text>
-          <Text style={styles.heroTrustText}>✓ Secure requests</Text>
+          <Text style={[styles.heroTrustText, { color: theme.textMuted }]}>✓ Verified listings</Text>
+          <Text style={[styles.heroTrustText, { color: theme.textMuted }]}>✓ Local agents</Text>
+          <Text style={[styles.heroTrustText, { color: theme.textMuted }]}>✓ Secure requests</Text>
         </View>
       </View>
 
@@ -684,9 +708,12 @@ export default function ExploreScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <StatusBar style="dark" />
-      <View style={styles.siteHeader}>
+    <SafeAreaView style={StyleSheet.flatten([styles.safeArea, { backgroundColor: 'transparent' }])} edges={['top']}>
+      <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
+      <GlassSurface intensity={38} style={[styles.siteHeader, {
+        backgroundColor: colorScheme === 'dark' ? 'rgba(8,26,20,0.78)' : 'rgba(255,255,255,0.72)',
+        borderColor: theme.surfaceBorder,
+      }]}>
         <Pressable
           accessibilityRole="button"
           onPress={() => {
@@ -697,25 +724,31 @@ export default function ExploreScreen() {
             source={require('../../assets/web/makazi-go-icon.png')}
             style={styles.brandImage}
           />
-          <Text style={styles.brandName}>
-            Makazi <Text style={styles.brandAccent}>Go</Text>
+          <Text style={[styles.brandName, { color: theme.text }]}>
+            Makazi <Text style={[styles.brandAccent, { color: theme.tint }]}>Go</Text>
           </Text>
         </Pressable>
         <Link href="/account-settings" asChild>
-          <Pressable accessibilityRole="button" accessibilityLabel="Settings" style={styles.headerNavButton}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Settings"
+            style={StyleSheet.flatten([styles.headerNavButton, {
+              backgroundColor: theme.tintSoft,
+              borderColor: theme.surfaceBorder,
+            }])}>
             <SymbolView
               name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}
-              tintColor="#ffffff"
+              tintColor={theme.tint}
               size={24}
             />
           </Pressable>
         </Link>
-      </View>
+      </GlassSurface>
       <FlatList
         ref={listRef}
         data={listings}
         keyExtractor={(item) => String(item.id)}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[styles.listContent, { backgroundColor: 'transparent' }]}
         showsVerticalScrollIndicator={false}
         initialNumToRender={4}
         maxToRenderPerBatch={4}
@@ -725,13 +758,13 @@ export default function ExploreScreen() {
         ListEmptyComponent={
           loading ? (
             <View style={styles.emptyState}>
-              <ActivityIndicator color="#087f5b" size="large" />
-              <Text style={styles.emptyText}>Finding available homes…</Text>
+              <ActivityIndicator color={theme.tint} size="large" />
+              <Text style={[styles.emptyText, { color: theme.textMuted }]}>Finding available homes…</Text>
             </View>
           ) : !error ? (
             <View style={styles.emptyState}>
-              <Text style={styles.emptyTitle}>No homes match these filters</Text>
-              <Text style={styles.emptyText}>Try a different search or location.</Text>
+              <Text style={[styles.emptyTitle, { color: theme.text }]}>No homes match these filters</Text>
+              <Text style={[styles.emptyText, { color: theme.textMuted }]}>Try a different search or location.</Text>
             </View>
           ) : undefined
         }
@@ -803,12 +836,12 @@ function SearchField({
   );
 }
 
-function CategorySymbol({ propertyType }: { propertyType: string }) {
+function CategorySymbol({ propertyType, tintColor }: { propertyType: string; tintColor: string }) {
   if (propertyType === 'apartment') {
     return (
       <SymbolView
         name={{ ios: 'building.2.fill', android: 'apartment', web: 'apartment' }}
-        tintColor="#ffffff"
+        tintColor={tintColor}
         size={19}
       />
     );
@@ -817,7 +850,7 @@ function CategorySymbol({ propertyType }: { propertyType: string }) {
     return (
       <SymbolView
         name={{ ios: 'leaf.fill', android: 'landscape', web: 'landscape' }}
-        tintColor="#ffffff"
+        tintColor={tintColor}
         size={19}
       />
     );
@@ -826,7 +859,7 @@ function CategorySymbol({ propertyType }: { propertyType: string }) {
     return (
       <SymbolView
         name={{ ios: 'bed.double.fill', android: 'hotel', web: 'hotel' }}
-        tintColor="#ffffff"
+        tintColor={tintColor}
         size={19}
       />
     );
@@ -835,7 +868,7 @@ function CategorySymbol({ propertyType }: { propertyType: string }) {
     return (
       <SymbolView
         name={{ ios: 'storefront.fill', android: 'store', web: 'store' }}
-        tintColor="#ffffff"
+        tintColor={tintColor}
         size={19}
       />
     );
@@ -844,7 +877,7 @@ function CategorySymbol({ propertyType }: { propertyType: string }) {
     return (
       <SymbolView
         name={{ ios: 'calendar', android: 'event', web: 'event' }}
-        tintColor="#ffffff"
+        tintColor={tintColor}
         size={19}
       />
     );
@@ -852,7 +885,7 @@ function CategorySymbol({ propertyType }: { propertyType: string }) {
   return (
     <SymbolView
       name={{ ios: 'house.fill', android: 'home', web: 'home' }}
-      tintColor="#ffffff"
+      tintColor={tintColor}
       size={19}
     />
   );
@@ -892,6 +925,8 @@ function ListingCard({
   onSavedChange: (listingId: number, saved: boolean) => void;
 }) {
   const router = useRouter();
+  const colorScheme = useColorScheme();
+  const theme = Colors[colorScheme];
   const [saved, setSaved] = useState(listing.saved === true);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
@@ -941,7 +976,10 @@ function ListingCard({
   };
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, {
+      backgroundColor: theme.surface,
+      borderColor: theme.surfaceBorder,
+    }]}>
       <Link href={{ pathname: '/listing', params: { id: String(listing.id) } }} asChild>
         <Pressable
           accessibilityLabel={`View ${listing.title}${listing.city ? ` in ${listing.city}` : ''}`}
@@ -962,35 +1000,28 @@ function ListingCard({
               <SymbolView
                 name={{ ios: 'mappin.and.ellipse', android: 'location_on', web: 'location_on' }}
                 size={15}
-                tintColor="#71847a"
+                tintColor={theme.textMuted}
               />
-              <Text numberOfLines={1} style={styles.location}>
+              <Text numberOfLines={1} style={[styles.location, { color: theme.textMuted }]}>
                 {[listing.city, listing.neighborhood].filter(Boolean).join(' · ') || 'Location not listed'}
               </Text>
             </View>
-            <Text numberOfLines={2} style={styles.cardTitle}>{listing.title}</Text>
+            <Text numberOfLines={2} style={[styles.cardTitle, { color: theme.text }]}>{listing.title}</Text>
             <View style={styles.factsRow}>
-              <Text numberOfLines={1} style={styles.facts}>
+              <Text numberOfLines={1} style={[styles.facts, { color: theme.textMuted }]}>
                 {[listing.structureType, listing.bedrooms ? `${listing.bedrooms} bedrooms` : null]
                   .filter(Boolean)
                   .join(' · ') || propertyLabel}
               </Text>
               {listing.propertyVerificationStatus === 'verified' ? (
-                <View style={styles.verifiedBadge}>
-                  <SymbolView
-                    name={{ ios: 'checkmark.seal.fill', android: 'verified', web: 'verified' }}
-                    size={13}
-                    tintColor="#16865d"
-                  />
-                  <Text style={styles.verifiedText}>Verified</Text>
-                </View>
+                <VerifiedBadge />
               ) : null}
             </View>
             <View style={styles.priceRow}>
-              <Text numberOfLines={1} style={styles.price}>
+              <Text numberOfLines={1} style={[styles.price, { color: theme.text }]}>
                 {price !== null ? `${listing.currency || 'TZS'} ${price.toLocaleString()}` : 'Contact agent'}
               </Text>
-              {price !== null && period ? <Text style={styles.pricePeriod}>{period}</Text> : null}
+              {price !== null && period ? <Text style={[styles.pricePeriod, { color: theme.textMuted }]}>{period}</Text> : null}
             </View>
           </View>
         </Pressable>
@@ -1008,7 +1039,7 @@ function ListingCard({
           <SymbolView
             name={{ ios: saved ? 'heart.fill' : 'heart', android: saved ? 'favorite' : 'favorite_border', web: saved ? 'favorite' : 'favorite_border' }}
             size={20}
-            tintColor={saved ? '#d94a5b' : '#173222'}
+            tintColor={saved ? '#d94a5b' : theme.text}
           />
         )}
       </Pressable>
@@ -1017,9 +1048,15 @@ function ListingCard({
 }
 
 function HomeFooter({ onAccount, onBrowse }: { onAccount: () => void; onBrowse: () => void }) {
+  const colorScheme = useColorScheme();
+  const theme = Colors[colorScheme];
+
   return (
     <View style={styles.homeFooter}>
-      <View style={styles.trustSection}>
+      <GlassCard style={[styles.trustSection, {
+        backgroundColor: theme.surface,
+        borderColor: theme.surfaceBorder,
+      }]}>
         <Image
           accessibilityLabel="Family finding their next place to call home"
           resizeMode="cover"
@@ -1027,8 +1064,8 @@ function HomeFooter({ onAccount, onBrowse }: { onAccount: () => void; onBrowse: 
           style={styles.trustImage}
         />
         <View style={styles.trustCopy}>
-          <Text style={styles.eyebrow}>Real people. Real properties.</Text>
-          <Text accessibilityRole="header" style={styles.trustTitle}>
+          <Text style={[styles.eyebrow, { color: theme.tint }]}>Real people. Real properties.</Text>
+          <Text accessibilityRole="header" style={[styles.trustTitle, { color: theme.text }]}>
             The right place{'\n'}for every stage of life.
           </Text>
           <View style={styles.benefitGrid}>
@@ -1048,15 +1085,18 @@ function HomeFooter({ onAccount, onBrowse }: { onAccount: () => void; onBrowse: 
           <Pressable
             accessibilityRole="button"
             onPress={onBrowse}
-            style={({ pressed }) => [styles.footerCta, pressed && styles.pressed]}>
-            <Text style={styles.searchButtonText}>Browse properties</Text>
+            style={({ pressed }) => [styles.footerCta, { backgroundColor: theme.tint }, pressed && styles.pressed]}>
+            <Text style={[styles.searchButtonText, { color: colorScheme === 'dark' ? theme.background : '#ffffff' }]}>Browse properties</Text>
           </Pressable>
         </View>
-      </View>
+      </GlassCard>
 
-      <View style={styles.howSection}>
-        <Text style={styles.eyebrow}>A clear path forward</Text>
-        <Text accessibilityRole="header" style={styles.howTitle}>Search. Compare. Connect.</Text>
+      <GlassCard style={[styles.howSection, {
+        backgroundColor: theme.surface,
+        borderColor: theme.surfaceBorder,
+      }]}>
+        <Text style={[styles.eyebrow, { color: theme.tint }]}>A clear path forward</Text>
+        <Text accessibilityRole="header" style={[styles.howTitle, { color: theme.text }]}>Search. Compare. Connect.</Text>
         <HowStep number="01" title="Choose what fits">
           Filter by property type, place, and rental term.
         </HowStep>
@@ -1066,29 +1106,32 @@ function HomeFooter({ onAccount, onBrowse }: { onAccount: () => void; onBrowse: 
         <HowStep number="03" title="Make an informed request">
           Request a stay or contact the agent about property terms.
         </HowStep>
-      </View>
+      </GlassCard>
 
-      <View style={styles.footer}>
-        <View style={styles.footerTop}>
+      <GlassCard style={[styles.footer, {
+        backgroundColor: theme.surface,
+        borderColor: theme.surfaceBorder,
+      }]}>
+        <View style={[styles.footerTop, { borderBottomColor: theme.surfaceBorder }]}>
           <View style={styles.footerBrand}>
             <Image source={require('../../assets/web/makazi-go-icon.png')} style={styles.footerLogo} />
-            <Text style={styles.footerBrandText}>
-              Makazi <Text style={styles.footerAccent}>Go</Text>
+            <Text style={[styles.footerBrandText, { color: theme.text }]}>
+              Makazi <Text style={[styles.footerAccent, { color: theme.tint }]}>Go</Text>
             </Text>
           </View>
-          <Text style={styles.footerDescription}>Find your place. Make your move.</Text>
+          <Text style={[styles.footerDescription, { color: theme.textMuted }]}>Find your place. Make your move.</Text>
         </View>
         <View style={styles.footerLinks}>
-          <Pressable accessibilityRole="button" onPress={onBrowse} style={styles.footerLinkButton}>
-            <Text style={styles.footerLink}>Browse properties</Text>
+          <Pressable accessibilityRole="button" onPress={onBrowse} style={[styles.footerLinkButton, { borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong }]}>
+            <Text style={[styles.footerLink, { color: theme.text }]}>Browse properties</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" onPress={onAccount} style={styles.footerLinkButton}>
-            <Text style={styles.footerLink}>Sign in</Text>
+          <Pressable accessibilityRole="button" onPress={onAccount} style={[styles.footerLinkButton, { borderColor: theme.surfaceBorder, backgroundColor: theme.surfaceStrong }]}>
+            <Text style={[styles.footerLink, { color: theme.text }]}>Sign in</Text>
           </Pressable>
         </View>
-        <View style={styles.footerDivider} />
-        <Text style={styles.footerCopyright}>© {new Date().getFullYear()} Makazi Go · Tanzania</Text>
-      </View>
+        <View style={[styles.footerDivider, { backgroundColor: theme.surfaceBorder }]} />
+        <Text style={[styles.footerCopyright, { color: theme.textMuted }]}>© {new Date().getFullYear()} Makazi Go · Tanzania</Text>
+      </GlassCard>
     </View>
   );
 }
@@ -1102,12 +1145,15 @@ function Benefit({
   title: string;
   children: string;
 }) {
+  const colorScheme = useColorScheme();
+  const theme = Colors[colorScheme];
+
   return (
     <View style={styles.benefit}>
-      <Text style={styles.benefitSymbol}>{symbol}</Text>
+      <Text style={[styles.benefitSymbol, { color: theme.tint, backgroundColor: theme.tintSoft }]}>{symbol}</Text>
       <View style={styles.benefitCopy}>
-        <Text style={styles.benefitTitle}>{title}</Text>
-        <Text style={styles.benefitDescription}>{children}</Text>
+        <Text style={[styles.benefitTitle, { color: theme.text }]}>{title}</Text>
+        <Text style={[styles.benefitDescription, { color: theme.textMuted }]}>{children}</Text>
       </View>
     </View>
   );
@@ -1122,19 +1168,25 @@ function HowStep({
   title: string;
   children: string;
 }) {
+  const colorScheme = useColorScheme();
+  const theme = Colors[colorScheme];
+
   return (
-    <View style={styles.howStep}>
-      <Text style={styles.stepNumber}>{number}</Text>
-      <Text style={styles.stepTitle}>{title}</Text>
-      <Text style={styles.stepDescription}>{children}</Text>
-    </View>
+    <GlassCard style={[styles.howStep, {
+      backgroundColor: theme.surface,
+      borderColor: theme.surfaceBorder,
+    }]}>
+      <Text style={[styles.stepNumber, { color: theme.tint }]}>{number}</Text>
+      <Text style={[styles.stepTitle, { color: theme.text }]}>{title}</Text>
+      <Text style={[styles.stepDescription, { color: theme.textMuted }]}>{children}</Text>
+    </GlassCard>
   );
 }
 
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#eef5f1',
+    backgroundColor: 'transparent',
   },
   siteHeader: {
     minHeight: 64,
@@ -1176,12 +1228,14 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingBottom: 92,
-    backgroundColor: '#eef5f1',
+    backgroundColor: 'transparent',
   },
   quickNav: {
     minHeight: 68,
     justifyContent: 'center',
-    backgroundColor: '#071f19',
+    borderWidth: 1,
+    borderRadius: 20,
+    overflow: 'hidden',
   },
   quickNavContent: {
     alignItems: 'center',
@@ -1194,7 +1248,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
-    borderRadius: 4,
+    borderRadius: 999,
+    borderWidth: 1,
   },
   quickNavText: {
     color: '#ffffff',
@@ -1688,20 +1743,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: '#edf7f0',
-  },
-  verifiedText: {
-    color: '#16865d',
-    fontSize: 10,
-    fontWeight: '800',
-  },
   priceRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
@@ -1847,7 +1888,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingTop: 24,
     paddingBottom: 20,
-    backgroundColor: '#062b22',
+    borderRadius: 24,
+    borderWidth: 1,
   },
   footerTop: {
     paddingBottom: 19,

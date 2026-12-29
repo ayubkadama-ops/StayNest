@@ -798,7 +798,7 @@ export default function AccountScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#f5f7f5',
+    backgroundColor: '#f3f8f5',
   },
   keyboardAvoidingView: {
     flex: 1,
@@ -825,10 +825,15 @@ const styles = StyleSheet.create({
   },
   card: {
     padding: 18,
-    borderRadius: 18,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: '#dce8df',
-    backgroundColor: '#ffffff',
+    borderColor: 'rgba(16,63,47,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.82)',
+    shadowColor: '#06372b',
+    shadowOpacity: 0.06,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 7 },
+    elevation: 2,
   },
   loading: {
     alignItems: 'center',
