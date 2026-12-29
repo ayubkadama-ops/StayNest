@@ -22,6 +22,17 @@ test('property-owner avatar opens an owner profile page with a workspace action'
   assert.match(profileRenderer, /This owner profile is not public/);
 });
 
+test('web navigation opens the public owner directory and owner profiles survive refresh', () => {
+  assert.match(source, /ownersLink\.textContent='Browse owners'/);
+  assert.match(source, /ownersLink\.addEventListener\('click'.*openPublicOwnerDirectory\(\)/);
+  assert.match(source, /requestedOwners=requestedParams\.get\('owners'\)==='1'/);
+  assert.match(source, /else if \(requestedOwners\)/);
+  assert.match(source, /history\.replaceState\(\{\},'','\/index\.html\?owners=1'\)/);
+  assert.match(source, /requestedOwnerId=requestedParams\.get\('owner'\)/);
+  assert.match(source, /else if \(requestedOwnerId\)/);
+  assert.match(source, /view=owner&owner=\$\{encodeURIComponent\(id\)\}/);
+});
+
 test('owner workspace opens a wide loading dialog before fetching data', () => {
   const workspace = source.slice(
     source.indexOf('async function openOwnerWorkspace(){'),

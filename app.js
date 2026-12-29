@@ -1474,6 +1474,7 @@ function wireAgentDirectoryCards(){
   content.querySelectorAll('[data-agent-id]').forEach(button=>button.onclick=()=>{closeModal();openAgentProfile(button.dataset.agentId,false)});
 }
 async function openDiscover(){
+  history.replaceState({},'','/index.html?discover=1');
   try{
     const [result,live]=await Promise.all([
       apiJson('/api/agents?limit=100&sort=popular'),
@@ -1522,6 +1523,7 @@ function ownerDirectoryMarkup(owners){
   </button>`).join(''):'<p class="empty-copy">No public owners matched. Try another name, city, or public organization.</p>';
 }
 async function openPublicOwnerDirectory(){
+  history.replaceState({},'','/index.html?owners=1');
   try{
     const result=await apiJson('/api/owners?limit=100&sort=popular');
     const sortOptions=[['popular','Recommended'],['name','Name'],['newest','Recently joined'],['organizations','Organizations']];
@@ -1760,7 +1762,7 @@ document.querySelector('#searchType').addEventListener('change',()=>void runSear
 document.querySelector('#dateInput').addEventListener('change',()=>void runSearch());
 document.querySelector('#exploreAgentsNav')?.addEventListener('click',event=>{event.preventDefault();openDiscover()});
 document.querySelector('#searchType').addEventListener('change',()=>{document.querySelector('#locationInput').placeholder='City, neighbourhood, or property name'});
-updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.search),requestedAgentId=requestedParams.get('agent'),requestedView=requestedParams.get('view'),requestedListingId=requestedParams.get('listing'),requestedBookingId=Number(requestedParams.get('bookingId'))||0,requestedConversationId=Number(requestedParams.get('conversationId'))||0,requestedMessages=requestedParams.get('messages')==='1',requestedMessageAgent=requestedParams.get('messageAgent'),requestedBook=requestedParams.get('book')==='1',requestedAuth=requestedParams.get('auth'),requestedManagePlans=requestedParams.get('managePlans'),requestedAudience=requestedParams.get('audience'),requestedDiscover=requestedParams.get('discover')==='1'||location.pathname==='/explore';if(!dailyPlansRedirecting){loadListings();(sharedListingLink?Promise.resolve({user:null,sharedLinkGuest:true}):apiJson("/api/auth/me"))
+updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.search),requestedAgentId=requestedParams.get('agent'),requestedOwnerId=requestedParams.get('owner'),requestedOwners=requestedParams.get('owners')==='1',requestedView=requestedParams.get('view'),requestedListingId=requestedParams.get('listing'),requestedBookingId=Number(requestedParams.get('bookingId'))||0,requestedConversationId=Number(requestedParams.get('conversationId'))||0,requestedMessages=requestedParams.get('messages')==='1',requestedMessageAgent=requestedParams.get('messageAgent'),requestedBook=requestedParams.get('book')==='1',requestedAuth=requestedParams.get('auth'),requestedManagePlans=requestedParams.get('managePlans'),requestedAudience=requestedParams.get('audience'),requestedDiscover=requestedParams.get('discover')==='1'||location.pathname==='/explore';if(!dailyPlansRedirecting){loadListings();(sharedListingLink?Promise.resolve({user:null,sharedLinkGuest:true}):apiJson("/api/auth/me"))
   .then(async (result) => {
     updatePersonalGreeting(result.user);
     if (result.user) {
@@ -1810,13 +1812,15 @@ updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.
       await openTenantPlans().catch(error => showToast(`Plans could not be opened: ${error.message}`));
     } else if (requestedManagePlans === 'professional' && result.user?.roles?.some(role => ['agent', 'property_owner', 'agency', 'developer'].includes(role))) {
       await openAgentPlans(requestedAudience).catch(error => showToast(`Plans could not be opened: ${error.message}`));
-    } else if (requestedView === 'owner' && result.user?.roles?.includes('property_owner') && !result.user.roles.includes('administrator')) {
+    } else if (requestedView === 'owner' && !requestedOwnerId && result.user?.roles?.includes('property_owner') && !result.user.roles.includes('administrator')) {
       await openOwnerWorkspace();
     } else if (new URLSearchParams(location.search).get('notifications')==='1' && !result.user) {
       sessionStorage.setItem('makazigo.pendingEmailAction',JSON.stringify({type:'notifications'}));
       auth('login','Sign in to view this notification.');
     } else if (new URLSearchParams(location.search).get('notifications')==='1' && result.user) {
       await openNotifications();
+    } else if (requestedOwners) {
+      await openPublicOwnerDirectory();
     } else if (requestedDiscover) {
       openDiscover();
     } else if (requestedBook && requestedListingId) {
@@ -2367,9 +2371,11 @@ if(marketplaceNav){
   const agentsLink=marketplaceNav.querySelector('#exploreAgentsNav');
   const homeLink=document.createElement('a');homeLink.href='/index.html#top';homeLink.textContent='Home';
   const listingsLink=document.createElement('a');listingsLink.href='/listings.html';listingsLink.textContent='Properties';
+  const ownersLink=document.createElement('a');ownersLink.href='/index.html?owners=1';ownersLink.textContent='Browse owners';ownersLink.setAttribute('aria-label','Browse public property owners');
+  ownersLink.addEventListener('click',event=>{event.preventDefault();void openPublicOwnerDirectory()});
   const howLink=document.createElement('a');howLink.href='/index.html#how';howLink.textContent='How it works';
   if(agentsLink){agentsLink.href='#agent-marketplace';agentsLink.textContent='Agents';agentsLink.setAttribute('aria-label','Browse Makazi Go agents')}
-  marketplaceNav.replaceChildren(homeLink,listingsLink,...(agentsLink?[agentsLink]:[]),howLink);
+  marketplaceNav.replaceChildren(homeLink,listingsLink,...(agentsLink?[agentsLink]:[]),ownersLink,howLink);
 }
 const listPropertyLink=document.querySelector('.host-nav-cta');
 if(listPropertyLink){listPropertyLink.textContent='List a property';listPropertyLink.setAttribute('aria-label','List a property on Makazi Go')}
@@ -2393,6 +2399,9 @@ openAgentProfile=async function(id,owner=false){
     throw error;
   }
   const profile=result.profile,listings=result.listings||result.posts||[];
+  if(Number(profile.isOwner)===1){
+    history.replaceState({},'',`/index.html?view=owner&owner=${encodeURIComponent(id)}`);
+  }
   const reviews=Array.isArray(result.reviews)?result.reviews:[];
   let isFollowing=Boolean(result.following);
   const avatar=cacheBustUrl(safeMediaUrl(profile.profileImageUrl||profile.avatarUrl));
