@@ -2067,6 +2067,38 @@ input[type="checkbox"]:checked {
 input[type="checkbox"]:checked::before {
   transform: rotate(-45deg) scale(1);
 }
+.agent-directory-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(150px, 200px) auto;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.agent-directory-controls input,
+.agent-directory-controls select {
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.owner-directory-item > img {
+  width: 58px;
+  height: 58px;
+  flex: 0 0 58px;
+  object-fit: cover;
+  border-radius: 50%;
+  background: var(--surface-soft);
+}
+
+.owner-management-page .agent-directory {
+  max-height: calc(100dvh - 320px);
+}
+
 
 .check-row {
   display: flex !important;
@@ -4577,6 +4609,10 @@ html[data-network="offline"] body::before {
     display: block;
     padding: 16px;
     margin: -5px -5px 14px;
+  }
+
+  .agent-directory-controls {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .footer-bottom {

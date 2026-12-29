@@ -109,6 +109,11 @@ export default function AgentsScreen() {
         <Text style={styles.eyebrow}>MAKAZI GO · AGENT MARKETPLACE</Text>
         <Text accessibilityRole="header" style={styles.pageTitle}>Find a trusted agent</Text>
         <Text style={styles.bodyText}>Explore active agents ranked by followers, published homes, ratings, and engagement.</Text>
+        <Link href="/owners" asChild>
+          <Pressable accessibilityRole="link" style={styles.ownerDirectoryButton}>
+            <Text style={styles.ownerDirectoryButtonText}>Browse public owners</Text>
+          </Pressable>
+        </Link>
       </View>
       <View style={styles.searchWrap}>
         <TextInput
@@ -260,6 +265,8 @@ const styles = StyleSheet.create({
   pageIntro: { paddingHorizontal: 16, paddingTop: 12, gap: 5 },
   eyebrow: { color: '#087f5b', fontSize: 10, fontWeight: '800', letterSpacing: 0.9 },
   pageTitle: { color: '#173222', fontSize: 26, lineHeight: 32, fontWeight: '800' },
+  ownerDirectoryButton: { alignSelf: 'flex-start', marginTop: 6, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: '#cde1d4', borderRadius: 12, backgroundColor: '#fff' },
+  ownerDirectoryButtonText: { color: '#087f5b', fontSize: 13, fontWeight: '800' },
   searchWrap: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 },
   searchInput: {
     minHeight: 48,

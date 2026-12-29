@@ -1462,7 +1462,103 @@ async function openAgentSettings(){
 }
 function openSubagentEditor(settings){openModal(`<p class="eyebrow">Agent actions</p><h2>Add a sub-agent</h2><p>Sub-agents use their own secure login and can work remotely on this main account. Select at least one allowed action.</p><form id="subagentForm" enctype="multipart/form-data"><label>Account label</label><input name="label" placeholder="Nairobi bookings assistant" required><label>First name</label><input name="firstName" required><label>Last name</label><input name="lastName" required><label>Email</label><input name="email" type="email" required><label>Phone</label><input name="phone" type="tel"><label>Location</label><input name="location" placeholder="City or region"><label>Profile picture</label><input name="profilePic" type="file" accept="image/jpeg,image/png,image/webp,image/avif"><label>Password</label><input name="password" type="password" minlength="12" required><fieldset class="permission-grid"><legend>Allowed roles and actions</legend>${settings.permissions.map(permission=>`<label><input type="checkbox" name="permission" value="${permission.key}"> ${permission.label}</label>`).join('')}</fieldset><p class="form-error" role="alert"></p><button class="primary" type="submit">Create sub-agent</button></form>`);content.querySelector('#subagentForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,selected=[...form.querySelectorAll('[name="permission"]:checked')].map(input=>input.value),errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');if(!selected.length){errorNode.textContent='Choose at least one action before creating this sub-agent';return}button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;const data=new FormData(form);data.set('permissions',JSON.stringify(selected));const result=await apiJson('/api/agent/subagents',{method:'POST',headers:{'X-CSRF-Token':csrf},body:data});closeModal();openModal(`<p class="eyebrow">Sub-agent created</p><h2>${result.label} is ready</h2><p>${result.message}</p><div class="feature-list"><div><b>Login email</b><span>${result.email}<small>The password is known only to the sub-agent and is not shown here.</small></span></div><div><b>Access granted</b><span>${result.permissionLabels.join(' · ')}</span></div></div><p class="search-note">The new sub-agent has received a Makazi Go notification with their sign-in email and assigned actions. Share the password securely; it is never displayed here.</p><button class="primary" id="viewSubagents">View sub-agents <span>→</span></button>`);content.querySelector('#viewSubagents').onclick=()=>openAgentSettings()}catch(error){errorNode.textContent=error.message;button.disabled=false}}}
 function openSubagentAccessEditor(settings,id){const agent=settings.subagents.find(item=>item.id===id);if(!agent)return;openModal(`<p class="eyebrow">Agent actions</p><h2>${agent.label}</h2><p>Check or uncheck the actions this sub-agent may perform. At least one action is required.</p><form id="accessForm"><fieldset class="permission-grid">${settings.permissions.map(permission=>`<label><input type="checkbox" name="permission" value="${permission.key}" ${agent.permissions.includes(permission.key)?'checked':''}> ${permission.label}</label>`).join('')}</fieldset><label>Status</label><select name="status"><option value="active" ${agent.status==='active'?'selected':''}>Active</option><option value="suspended" ${agent.status==='suspended'?'selected':''}>Suspended</option><option value="revoked" ${agent.status==='revoked'?'selected':''}>Revoked</option></select><p class="form-error" role="alert"></p><button class="primary" type="submit">Save access</button></form>`);content.querySelector('#accessForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,permissions=[...form.querySelectorAll('[name="permission"]:checked')].map(input=>input.value),errorNode=form.querySelector('.form-error');if(!permissions.length){errorNode.textContent='A sub-agent must retain at least one permission';return}try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/agent/subagents/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({permissions,status:form.elements.status.value})});closeModal();showToast('Sub-agent access updated');await openAgentSettings()}catch(error){errorNode.textContent=error.message}}}
-async function openDiscover(){try{const [result,live]=await Promise.all([apiJson('/api/agents'),apiJson('/api/marketplace/live')]);openModal(`<div class="agent-marketplace"><div class="agent-marketplace-head"><div><p class="eyebrow">Makazi Go agent marketplace</p><h2>Find a trusted agent</h2><p class="search-note">Browse active agents ranked by followers, published homes, ratings, and engagement. Green dots show agents recently active.</p></div><span class="status-pill">${result.agents.length} available</span></div><div class="agent-directory">${result.agents.length?result.agents.map(agent=>`<button class="search-result agent-directory-item" data-agent-id="${agent.id}">${agentAvatar(agent.profileImageUrl,agent.badgeLabel,`${agent.firstName} ${agent.lastName}`)}<span><strong>${agent.firstName} ${agent.lastName}${agent.badgeLabel?` ${agentBadge(agent.badgeLabel)}`:''} ${agent.online?'<i class="presence-dot" title="Recently active"></i>':''}</strong><small>${agent.city||''} · ${agent.bio||'Makazi Go property professional'} · ${agent.listings} homes · ★ ${Number(agent.rating).toFixed(1)} · ${agent.followers||0} followers</small></span><em>#${result.agents.indexOf(agent)+1}</em></button>`).join(''):'<p class="empty-copy">No active agents are available yet.</p>'}</div>${live.listings.length?`<div class="live-activity"><div class="agent-page-toolbar"><h3>Trending homes</h3><span>Updated just now</span></div>${live.listings.slice(0,5).map(listing=>`<div class="live-activity-item">${avatarMarkup(listing.profileImageUrl,listing.firstName)}<span><strong>${escapeHtml(listing.title)}</strong><small>${escapeHtml(listing.city)} · ${listing.online?'Agent recently active':'New activity'} · ${listing.currency} ${listing.nightlyPrice||listing.monthlyPrice||'Contact agent'}</small></span></div>`).join('')}</div>`:''}</div>`);content.querySelectorAll('[data-agent-id]').forEach(button=>button.onclick=()=>{closeModal();openAgentProfile(button.dataset.agentId,false)})}catch(error){if(error.message.includes('401')){auth('login')}else showToast(error.message)}}
+function agentDirectoryMarkup(agents){
+  return agents.length?agents.map((agent,index)=>`<button type="button" class="search-result agent-directory-item" data-agent-id="${escapeHtml(agent.id)}">
+    ${agentAvatar(agent.profileImageUrl,agent.badgeLabel,`${agent.firstName} ${agent.lastName}`)}
+    <span><strong>${escapeHtml(`${agent.firstName} ${agent.lastName}`)}${agent.badgeLabel?` ${agentBadge(agent.badgeLabel)}`:''} ${agent.online?'<i class="presence-dot" title="Recently active"></i>':''}</strong>
+      <small>${escapeHtml([agent.city,agent.organizationNames?`Organizations: ${agent.organizationNames}`:'',agent.bio||'Makazi Go property professional',`${agent.listings} homes`,`★ ${Number(agent.rating).toFixed(1)}`,`${agent.followers||0} followers`].filter(Boolean).join(' · '))}</small></span>
+    <em>#${index+1}</em>
+  </button>`).join(''):'<p class="empty-copy">No agents matched. Try a name, location, or public organization.</p>';
+}
+function wireAgentDirectoryCards(){
+  content.querySelectorAll('[data-agent-id]').forEach(button=>button.onclick=()=>{closeModal();openAgentProfile(button.dataset.agentId,false)});
+}
+async function openDiscover(){
+  try{
+    const [result,live]=await Promise.all([
+      apiJson('/api/agents?limit=100&sort=popular'),
+      apiJson('/api/marketplace/live')
+    ]);
+    const sortOptions=[['popular','Recommended'],['name','Name'],['newest','Recently joined'],['organizations','Organizations']];
+    const trending=live.listings.length?`<div class="live-activity"><div class="agent-page-toolbar"><h3>Trending homes</h3><span>Updated just now</span></div>${live.listings.slice(0,5).map(listing=>`<div class="live-activity-item">${avatarMarkup(listing.profileImageUrl,listing.firstName)}<span><strong>${escapeHtml(listing.title)}</strong><small>${escapeHtml(listing.city)} · ${listing.online?'Agent recently active':'New activity'} · ${escapeHtml(listing.currency)} ${Number(listing.nightlyPrice||listing.monthlyPrice||0).toLocaleString()||'Contact agent'}</small></span></div>`).join('')}</div>`:'';
+    openOwnerPage(`<div class="agent-marketplace">
+      <div class="agent-marketplace-head"><div><p class="eyebrow">Makazi Go agent marketplace</p><h2>Find a trusted agent</h2><p class="search-note">Search by agent, location, or public organization. Sort the directory by popularity, name, or organization.</p></div><span class="status-pill">${result.agents.length} available</span></div>
+      <div class="agent-directory-controls"><input id="agentDirectoryQuery" type="search" maxlength="100" placeholder="Search name, city, or organization" aria-label="Search agents by name, location, or organization"><select id="agentDirectorySort" aria-label="Sort agents">${sortOptions.map(([value,label])=>`<option value="${value}" ${value==='popular'?'selected':''}>${label}</option>`).join('')}</select><button type="button" class="outline-btn" id="browsePublicOwners">Browse public owners</button></div>
+      <div class="agent-directory" id="agentDirectoryResults">${agentDirectoryMarkup(result.agents)}</div>
+      ${trending}
+    </div>`,()=>closeModal(),'explore Makazi Go');
+    wireAgentDirectoryCards();
+    let timer;
+    const search=content.querySelector('#agentDirectoryQuery');
+    const sort=content.querySelector('#agentDirectorySort');
+    const refresh=async()=>{
+      const results=content.querySelector('#agentDirectoryResults');
+      if(!results)return;
+      results.innerHTML='<p class="empty-copy">Searching agents and public organizations…</p>';
+      try{
+        const params=new URLSearchParams({page:'1',limit:'100',sort:sort.value});
+        if(search.value.trim())params.set('q',search.value.trim());
+        const response=await apiJson(`/api/agents?${params}`);
+        if(content.querySelector('#agentDirectoryResults')!==results)return;
+        results.innerHTML=agentDirectoryMarkup(response.agents);
+        wireAgentDirectoryCards();
+      }catch(error){results.innerHTML=`<p class="form-error" role="alert">${escapeHtml(error.message)}</p>`}
+    };
+    search.addEventListener('input',()=>{
+      clearTimeout(timer);
+      timer=setTimeout(()=>void refresh(),250);
+    });
+    sort.addEventListener('change',()=>void refresh());
+    content.querySelector('#browsePublicOwners')?.addEventListener('click',()=>void openPublicOwnerDirectory());
+  }catch(error){
+    if(error.message.includes('401'))auth('login');
+    else showToast(error.message);
+  }
+}
+function ownerDirectoryMarkup(owners){
+  return owners.length?owners.map(owner=>`<button type="button" class="search-result owner-directory-item" data-public-owner="${escapeHtml(owner.id)}">
+    <img src="${escapeHtml(safeMediaUrl(owner.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(`${owner.firstName} ${owner.lastName}`)} profile photo">
+    <span><strong>${escapeHtml(`${owner.firstName} ${owner.lastName}`)}</strong><small>${escapeHtml([owner.city,owner.organizationNames?`Organizations: ${owner.organizationNames}`:'',owner.bio||'',`${Number(owner.propertyCount)||0} properties`,`${Number(owner.organizationCount)||0} public organizations`].filter(Boolean).join(' · '))}</small></span>
+  </button>`).join(''):'<p class="empty-copy">No public owners matched. Try another name, city, or public organization.</p>';
+}
+async function openPublicOwnerDirectory(){
+  try{
+    const result=await apiJson('/api/owners?limit=100&sort=popular');
+    const sortOptions=[['popular','Recommended'],['name','Name'],['newest','Recently joined'],['organizations','Organizations']];
+    openOwnerPage(`<div class="agent-marketplace">
+      <div class="agent-marketplace-head"><div><p class="eyebrow">Makazi Go owner directory</p><h2>Find a property owner</h2><p class="search-note">Only owners who enabled their public profile appear. Search their name, location, or public organization.</p></div><span class="status-pill">${result.owners.length} public owners</span></div>
+      <div class="agent-directory-controls"><input id="ownerDirectoryQuery" type="search" maxlength="100" placeholder="Search name, city, or organization" aria-label="Search public owners"><select id="ownerDirectorySort" aria-label="Sort owners">${sortOptions.map(([value,label])=>`<option value="${value}" ${value==='popular'?'selected':''}>${label}</option>`).join('')}</select><button type="button" class="outline-btn" id="browseAgents">Browse agents</button></div>
+      <div class="agent-directory" id="ownerDirectoryResults">${ownerDirectoryMarkup(result.owners)}</div>
+    </div>`,()=>void openDiscover(),'agent marketplace');
+    const wireOwnerCards=()=>content.querySelectorAll('[data-public-owner]').forEach(button=>button.onclick=()=>openAgentProfile(button.dataset.publicOwner,false));
+    wireOwnerCards();
+    let timer;
+    const search=content.querySelector('#ownerDirectoryQuery');
+    const sort=content.querySelector('#ownerDirectorySort');
+    const refresh=async()=>{
+      const results=content.querySelector('#ownerDirectoryResults');
+      if(!results)return;
+      results.innerHTML='<p class="empty-copy">Searching public owners and organizations…</p>';
+      try{
+        const params=new URLSearchParams({page:'1',limit:'100',sort:sort.value});
+        if(search.value.trim())params.set('q',search.value.trim());
+        const response=await apiJson(`/api/owners?${params}`);
+        if(content.querySelector('#ownerDirectoryResults')!==results)return;
+        results.innerHTML=ownerDirectoryMarkup(response.owners);
+        wireOwnerCards();
+      }catch(error){results.innerHTML=`<p class="form-error" role="alert">${escapeHtml(error.message)}</p>`}
+    };
+    search.addEventListener('input',()=>{
+      clearTimeout(timer);
+      timer=setTimeout(()=>void refresh(),250);
+    });
+    sort.addEventListener('change',()=>void refresh());
+    content.querySelector('#browseAgents')?.addEventListener('click',()=>void openDiscover());
+  }catch(error){
+    if(error.message.includes('401'))auth('login');
+    else showToast(error.message);
+  }
+}
 async function legacyUpdateAuthControls(user){currentUser=user||null;document.body.classList.toggle('agent-marketplace-view',Boolean(user?.roles?.includes('agent')));document.querySelector('.impersonation-banner')?.remove();if(user?.impersonating){const banner=document.createElement('div');banner.className='impersonation-banner';banner.innerHTML='<span>You are viewing Makazi Go as another user.</span><button type="button">Return to admin</button>';banner.querySelector('button').onclick=async()=>{try{await apiJson('/api/admin/impersonation/stop',{method:'POST',headers:{'X-CSRF-Token':(await apiJson('/api/auth/csrf')).token}});location.href='/admin.html'}catch(error){showToast(error.message)}};document.body.prepend(banner)}const login=document.querySelector('[data-auth-control="login"]'),signup=document.querySelector('[data-auth-control="signup"]'),agentButton=document.querySelector('#agentProfileControl'),agentAvatar=document.querySelector('#agentProfileAvatar'),agentName=document.querySelector('#agentProfileName'),tenantButton=document.querySelector('#tenantProfileControl'),tenantAvatar=document.querySelector('#tenantProfileAvatar'),tenantName=document.querySelector('#tenantProfileName'),notificationButton=document.querySelector('#notificationControl'),notificationBadge=document.querySelector('#notificationBadge'),settingsButton=document.querySelector('#settingsControl');if(!login||!signup)return;if(user){login.textContent='Sign out';login.setAttribute('aria-label','Sign out of Makazi Go');login.dataset.authAction='logout';signup.hidden=true;notificationButton.hidden=false;notificationButton.onclick=openNotifications;settingsButton.hidden=false;settingsButton.onclick=openSettings;const refreshNotifications=async()=>{try{const notifications=await apiJson('/api/notifications');notificationBadge.textContent=notifications.unread>99?'99+':notifications.unread;notificationBadge.hidden=!notifications.unread}catch(error){console.warn('Notifications unavailable:',error.message)}};await refreshNotifications();clearInterval(window.stayNestNotificationTimer);window.stayNestNotificationTimer=setInterval(refreshNotifications,15000);login.onclick=async()=>{try{const csrf=await apiJson('/api/auth/csrf');await apiJson('/api/auth/logout',{method:'POST',headers:{'X-CSRF-Token':csrf.token}});clearInterval(window.stayNestNotificationTimer);location.reload()}catch(error){showToast(error.message)}};if(agentButton)agentButton.hidden=!user.roles?.includes('agent');if(tenantButton)tenantButton.hidden=!user.roles?.includes('tenant');if(user.roles?.includes('agent')&&agentButton){agentName.textContent=user.isSubAgent?`${user.firstName||'Agent'} · ${user.accountLabel||'Sub-agent'}`:user.firstName||'Agent';agentAvatar.src=DEFAULT_AGENT_AVATAR;agentButton.setAttribute('data-profile-role','agent');agentButton.onclick=event=>{event.preventDefault();event.stopPropagation();openOwnProfile('agent')};try{const profile=(await apiJson(`/api/agents/${user.mainAgentId||user.id}/profile`)).profile;agentAvatar.src=profile.profileImageUrl||profile.avatarUrl||DEFAULT_AGENT_AVATAR}catch(error){console.warn('Agent profile details unavailable:',error.message)}}if(user.roles?.includes('tenant')&&tenantButton){tenantName.textContent=user.firstName||'Tenant';tenantAvatar.src=DEFAULT_AGENT_AVATAR;tenantButton.setAttribute('data-profile-role','tenant');tenantButton.onclick=event=>{event.preventDefault();event.stopPropagation();openOwnProfile('tenant')};try{const profile=(await apiJson('/api/tenant/profile')).profile;tenantAvatar.src=profile.avatarUrl||DEFAULT_AGENT_AVATAR;tenantName.textContent=profile.firstName||user.firstName||'Tenant'}catch(error){console.warn('Tenant profile details unavailable:',error.message)}}if(!user.roles?.includes('agent')&&!user.roles?.includes('tenant')&&tenantButton){tenantButton.hidden=false;tenantName.textContent=user.firstName||'Account';tenantAvatar.src=DEFAULT_AGENT_AVATAR;tenantButton.setAttribute('data-profile-role','tenant');tenantButton.onclick=event=>{event.preventDefault();event.stopPropagation();openOwnProfile('tenant')}}else{clearInterval(window.stayNestNotificationTimer);login.textContent='Log in';login.setAttribute('aria-label','Log in to Makazi Go');signup.hidden=false;notificationButton.hidden=true;settingsButton.hidden=true;login.dataset.authAction='login';login.onclick=()=>auth('login');signup.onclick=()=>auth('signup');if(agentButton)agentButton.hidden=true;if(tenantButton)tenantButton.hidden=true}}}
 document.addEventListener('click',event=>{const button=event.target.closest('[data-profile-role]');if(button){event.preventDefault();event.stopImmediatePropagation();openOwnProfile(button.dataset.profileRole).catch(error=>showToast(`Profile could not be opened: ${error.message}`));return}if(event.target.closest('#languageSetting'))openModal('<p class="eyebrow">Language</p><h2>Choose your language</h2><p>Makazi Go currently supports English. More languages can be added from this setting as the service grows.</p><button class="primary" id="closeLanguageSetting">Continue in English</button>');if(event.target.closest('#switchTenantRole'))(async()=>{try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/auth/active-role',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({role:'tenant'})});closeModal();await updateAuthControls((await apiJson('/api/auth/me')).user);await openOwnTenantProfile()}catch(error){showToast(error.message)}})()},true);
 apiJson('/api/auth/me').then(({user})=>{if(user?.roles?.includes('administrator')){document.querySelector('#agentProfileControl')?.setAttribute('hidden','');document.querySelector('#tenantProfileControl')?.setAttribute('hidden','')}}).catch(error=>console.warn('Makazi Go header role check unavailable:',error.message));

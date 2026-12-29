@@ -2576,6 +2576,53 @@ export async function getAgentDirectory(page = 1): Promise<{
   };
 }
 
+export type OwnerDirectoryItem = {
+  id: number;
+  firstName: string;
+  lastName: string;
+  city: string | null;
+  profileImageUrl: string | null;
+  bio: string | null;
+  organizationNames: string | null;
+  organizationCount: number;
+  propertyCount: number;
+};
+
+export async function getOwnerDirectory(
+  page = 1,
+  query = '',
+  sort = 'popular',
+): Promise<{ owners: OwnerDirectoryItem[]; page: number; limit: number; hasMore: boolean }> {
+  if (!Number.isInteger(page) || page < 1) throw new Error('Choose a valid results page.');
+  const normalizedQuery = query.trim().slice(0, 100);
+  const params = new URLSearchParams({ page: String(page), sort });
+  if (normalizedQuery) params.set('q', normalizedQuery);
+  const payload = await getJson(`/api/owners?${params.toString()}`);
+  if (!isRecord(payload) || !Array.isArray(payload.owners)) {
+    throw new Error('The server returned an invalid owner directory response.');
+  }
+  const responsePage = nullableNumber(payload.page, 'owner results page');
+  const limit = nullableNumber(payload.limit, 'owner results page size');
+  if (responsePage !== page || limit === null || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error('The server returned invalid owner directory pagination.');
+  }
+  const owners = payload.owners.map((value): OwnerDirectoryItem => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid owner profile.');
+    return {
+      id: requiredId(value.id),
+      firstName: nullableString(value.firstName, 'owner first name') ?? 'Makazi',
+      lastName: nullableString(value.lastName, 'owner last name') ?? 'Go',
+      city: nullableString(value.city, 'owner city'),
+      profileImageUrl: nullableString(value.profileImageUrl, 'owner photo'),
+      bio: nullableString(value.bio, 'owner biography'),
+      organizationNames: nullableString(value.organizationNames, 'public owner organizations'),
+      organizationCount: nullableNumber(value.organizationCount, 'public organization count') ?? 0,
+      propertyCount: nullableNumber(value.propertyCount, 'public property count') ?? 0,
+    };
+  });
+  return { owners, page: responsePage, limit, hasMore: owners.length === limit };
+}
+
 export async function searchMarketplace(query: string, type: MarketplaceSearchType): Promise<MarketplaceSearchResults> {
   const cleanQuery = query.trim();
   if (cleanQuery.length < 2) return { listings: [], agents: [] };
