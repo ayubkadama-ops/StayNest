@@ -322,11 +322,11 @@ const styles = StyleSheet.create({
   },
   listContent: {
     flexGrow: 1,
-    paddingBottom: 30,
+    paddingBottom: 120,
   },
   header: {
     paddingHorizontal: 20,
-    paddingTop: 22,
+    paddingTop: 64,
   },
   eyebrow: {
     color: '#087f5b',

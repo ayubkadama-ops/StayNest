@@ -376,7 +376,7 @@ export default function AgentProfileScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { padding: 18, paddingBottom: 36, gap: 14 },
+  content: { padding: 18, paddingTop: 64, paddingBottom: 120, gap: 14 },
   profileCard: { alignItems: 'flex-start', padding: 18, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df', gap: 8 },
   profileActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 },
   followButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15, borderWidth: 1, borderColor: '#087f5b', borderRadius: 11, backgroundColor: '#eef7f2' },

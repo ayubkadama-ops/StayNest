@@ -890,7 +890,7 @@ export default function PropertyBrowseScreen({ category, mode }: Props) {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f1f6f2' },
-  content: { paddingHorizontal: 16, paddingTop: 18, paddingBottom: 112 },
+  content: { paddingHorizontal: 16, paddingTop: 64, paddingBottom: 120 },
   addListingButton: { position: 'absolute', right: 20, bottom: 92, width: 58, height: 58, alignItems: 'center', justifyContent: 'center', borderRadius: 29, backgroundColor: '#087f5b', shadowColor: '#06372b', shadowOpacity: 0.28, shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 8, zIndex: 5 },
   addListingPlus: { color: '#fff', fontSize: 34, lineHeight: 40, fontWeight: '500' },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', backgroundColor: 'rgba(8,31,24,0.32)' },

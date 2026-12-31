@@ -843,8 +843,8 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 36,
+    paddingTop: 64,
+    paddingBottom: 120,
     backgroundColor: 'transparent',
   },
   backLink: {

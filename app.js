@@ -6,6 +6,15 @@ import { bedroomSummary } from './listing-presentation.js';
 import { prepareListingPhoto } from './listing-photo.js';
 import { publicListingsApiUrl, publicListingsRequestOptions } from './public-listings-api.js';
 import { redirectToDailySubscriptionPlans } from './daily-subscription-prompt.js';
+import './makazi-loaders.js';
+
+const appLoader=document.querySelector('#appLoader');
+if(appLoader){
+  const dismissAppLoader=()=>{appLoader.classList.add('is-hidden');window.setTimeout(()=>appLoader.remove(),260)};
+  if(document.readyState==='complete')dismissAppLoader();
+  else window.addEventListener('load',dismissAppLoader,{once:true});
+  window.setTimeout(dismissAppLoader,6000);
+}
 
 installLiveFormValidation();
 installImageFallbacks();
@@ -39,6 +48,11 @@ function mountPropertyCategories(){
   });
 }
 mountPropertyCategories();
+const homePeopleSection=document.createElement('section');
+homePeopleSection.className='section home-professional-section';
+homePeopleSection.hidden=true;
+homePeopleSection.innerHTML='<div class="section-heading"><div><p class="eyebrow">Local people to know</p><h2>Recommended agents and owners</h2></div></div><p class="home-professional-location" data-home-professional-location></p><div class="home-professional-grid" data-home-professional-grid></div><p class="home-professional-error" data-home-professional-error hidden></p>';
+document.querySelector('#explore')?.after(homePeopleSection);
 const DEFAULT_AGENT_AVATAR='/assets/default-avatar.svg';
 function applyMakaziBrand(){document.title='Makazi Go | Find your place. Make your move.';document.querySelector('meta[name="description"]')?.setAttribute('content','Discover homes, apartments, land, hotels, venues, and commercial property across Tanzania with Makazi Go.');document.querySelector('meta[name="theme-color"]')?.setAttribute('content','#062b22');document.querySelectorAll('.brand').forEach(brand=>{brand.setAttribute('aria-label','Makazi Go home');brand.innerHTML='<span class="brand-mark" aria-hidden="true">⌂</span><span>Makazi <span>Go</span></span>'});document.querySelector('.admin-shortcut')?.remove();const eyebrow=document.querySelector('.hero-copy .eyebrow'),heading=document.querySelector('.hero-copy h1'),lead=document.querySelector('.hero-lead');if(eyebrow)eyebrow.textContent='Find your place in Tanzania';if(heading)heading.innerHTML='Find your place.<br><em>Make your move.</em>';if(lead)lead.textContent='Discover homes, apartments, land, hotels, venues, and commercial spaces in one trusted marketplace';const footer=document.querySelector('footer .footer-brand p');if(footer)footer.textContent='Find your place. Make your move.';document.querySelectorAll('footer h4').forEach(heading=>{if(heading.textContent.trim()==='Makazi Go')heading.textContent='Makazi Go'})}
 applyMakaziBrand();
@@ -141,8 +155,34 @@ window.addEventListener('makazi:plan-limit',event=>{
   document.body.append(alert);
 });
 function render(filter='all'){const data=filter==='popular'?currentListings.filter(x=>Number(x.rating||0)>0||Number(x.reviewCount||0)>0):filter==='new'?currentListings.slice().sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||''))):filter==='short'?currentListings.filter(x=>x.rentalMode==='short_term'||x.rentalMode==='both'):filter==='long'?currentListings.filter(x=>x.rentalMode==='long_term'||x.rentalMode==='both'):filter==='venues'?currentListings.filter(x=>x.propertyType==='venue'||x.structureType==='venue'):currentListings;if(!grid)return;if(!data.length){grid.innerHTML='<div class="feed-empty">No published homes match these filters yet. Try another location or clear the filters.</div>';return}grid.innerHTML=data.map(x=>{const price=x.nightlyPrice?`${x.currency} ${Number(x.nightlyPrice).toLocaleString()} / night`:x.monthlyPrice?`${x.currency} ${Number(x.monthlyPrice).toLocaleString()} / month`:`${x.currency} ${Number(x.yearlyPrice||0).toLocaleString()} / year`;const image=safeMediaUrl(x.coverUrl||'/assets/ezgif-frame-018.jpg');const rating=Number(x.rating||0);return `<article class="listing-card reveal-on-scroll is-visible" data-listing-id="${escapeHtml(x.id)}"><div class="listing-photo"><img class="listing-card-image" src="${escapeHtml(image)}" alt="${escapeHtml(x.title)}" loading="lazy" data-image-fallback="/assets/ezgif-frame-018.jpg"><button class="heart ${x.saved?'saved':''}" data-id="${escapeHtml(x.id)}" aria-label="${x.saved?'Remove':'Save'} ${escapeHtml(x.title)}" aria-pressed="${Boolean(x.saved)}">${x.saved?'♥':'♡'}</button>${x.propertyType?`<span class="rating">${escapeHtml(x.propertyType)}</span>`:''}</div><div class="listing-info"><h3>${escapeHtml(x.title)}</h3><div class="listing-meta">${escapeHtml([x.neighborhood,x.city].filter(Boolean).join(', '))} · ${escapeHtml(x.propertyType||'Home')} · ${bedroomSummary(x)}</div><div class="listing-price"><strong>${escapeHtml(price)}</strong> <span class="listing-meta">${rating?` · ★ ${rating.toFixed(1)} (${x.reviewCount||0})`: ' · New listing'}</span></div></div></article>`}).join('');grid.querySelectorAll('.heart').forEach(btn=>btn.addEventListener('click',async event=>{event.stopPropagation();if(!requireAccount('save homes'))return;const saved=btn.classList.contains('saved');btn.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/listings/${encodeURIComponent(btn.dataset.id)}/save`,{method:saved?'DELETE':'POST',headers:{'X-CSRF-Token':csrf}});btn.classList.toggle('saved',!saved);btn.textContent=saved?'♡':'♥';btn.setAttribute('aria-pressed',String(!saved));btn.setAttribute('aria-label',`${saved?'Save':'Remove'} ${btn.getAttribute('aria-label').replace(/^(Save|Remove) /,'')}`);showToast(saved?'Removed from your wishlist':'Saved to your wishlist')}catch(error){showToast(error.message,'error')}finally{btn.disabled=false}}));grid.querySelectorAll('.listing-card').forEach(card=>card.addEventListener('click',e=>{if(e.target.closest('.heart'))return;void openListingDetails({id:card.dataset.listingId})}))}
+async function loadRecommendedProfessionals(){
+  const cards=homePeopleSection.querySelector('[data-home-professional-grid]');
+  const locationLabel=homePeopleSection.querySelector('[data-home-professional-location]');
+  const errorLabel=homePeopleSection.querySelector('[data-home-professional-error]');
+  if(!cards||!locationLabel||!errorLabel)return;
+  try{
+    const result=await apiJson('/api/recommendations/professionals');
+    const professionals=Array.isArray(result.professionals)?result.professionals:[];
+    if(!professionals.length){homePeopleSection.hidden=true;return}
+    homePeopleSection.hidden=false;
+    locationLabel.textContent=result.location?`Selected for ${result.location} using verified reviews, active listings, guest bookings, and local interest.`:'Ranked using verified reviews, active listings, guest bookings, and local search interest.';
+    cards.innerHTML=professionals.map(person=>{
+      const owner=person.role==='property_owner',name=`${person.firstName||''} ${person.lastName||''}`.trim()||'Makazi Go professional';
+      const rating=Number(person.rating||0),reviews=Number(person.reviewCount||0);
+      return `<button type="button" class="home-professional-card" data-home-professional-id="${escapeHtml(person.id)}"><img class="home-professional-avatar agent-story-avatar ${owner?'owner-story-avatar':''}" data-avatar-role="${owner?'property_owner':'agent'}" src="${escapeHtml(safeMediaUrl(person.profileImageUrl||DEFAULT_AGENT_AVATAR))}" alt="${escapeHtml(name)} profile photo" loading="lazy"><span class="home-professional-copy"><strong>${escapeHtml(name)}</strong><small>${owner?'Property owner':'Agent'}${person.identityVerified?' · Identity verified':''}</small><small>${escapeHtml(person.city||'Tanzania')} · ${Number(person.listingCount||0)} active listings</small><small>${rating?`★ ${rating.toFixed(1)} · ${reviews} verified reviews`:'Building a review history'}</small><small class="home-professional-reason">${escapeHtml(person.recommendationReason||'Recommended for you')}</small></span></button>`;
+    }).join('');
+    cards.querySelectorAll('[data-home-professional-id]').forEach(button=>button.addEventListener('click',()=>openAgentProfile(button.dataset.homeProfessionalId,false)));
+    errorLabel.hidden=true;
+  }catch(error){
+    homePeopleSection.hidden=false;
+    cards.replaceChildren();
+    errorLabel.hidden=false;
+    errorLabel.textContent='Local professional recommendations are temporarily unavailable.';
+    console.warn('Local professional recommendations could not be loaded:',error);
+  }
+}
 const initialHomeSearchParams=new URLSearchParams(location.search);
-const initialHomeFilters={};
+const initialHomeFilters={sort:'recommended'};
 for(const name of ['q','location','propertyType','rentalMode']){
   const value=initialHomeSearchParams.get(name);
   if(value)initialHomeFilters[name]=value;
@@ -167,7 +207,7 @@ async function loadListings(filters=initialHomeFilters,{silent=false}={}){
     const result=await apiJson(publicListingsApiUrl(`/api/listings/discover?${params}`),publicListingsRequestOptions({signal:controller.signal}));
     if(controller.signal.aborted)return;
     const live=Array.isArray(result.listings)?result.listings:[];
-    const hasFilters=Object.keys(filters).length>0;
+    const hasFilters=Object.entries(filters).some(([key,value])=>!['sort','page','limit'].includes(key)&&Boolean(value));
     const updatedListings=hasFilters?live:(live.length?live:listings).slice(0,8);
     const changed=JSON.stringify(updatedListings)!==JSON.stringify(currentListings);
     currentListings=updatedListings;
@@ -181,6 +221,74 @@ async function loadListings(filters=initialHomeFilters,{silent=false}={}){
   }finally{
     if(homeListingController===controller)homeListingRequestActive=false;
   }
+}
+function decorateRecommendationCards(){
+  if(!grid)return;
+  const canDismiss=['recommended','spotlight'].includes(activeHomeFilters.sort);
+  grid.querySelectorAll('.listing-card[data-listing-id]').forEach(card=>{
+    const listing=currentListings.find(item=>String(item.id)===card.dataset.listingId);
+    if(!listing)return;
+    if(listing.isFeatured&&!card.querySelector('.listing-sponsored-label')){
+      const sponsored=document.createElement('span');
+      sponsored.className='listing-sponsored-label';
+      sponsored.textContent='Sponsored';
+      card.querySelector('.listing-photo')?.append(sponsored);
+    }
+    if(listing.recommendationReason&&!card.querySelector('.listing-recommendation-reason')){
+      const label=document.createElement('small');
+      label.className='listing-recommendation-reason';
+      label.textContent=listing.recommendationReason;
+      card.querySelector('.listing-info')?.prepend(label);
+    }
+    if(!canDismiss)card.querySelector('.listing-not-interested')?.remove();
+    if(currentUser&&canDismiss&&!card.querySelector('.listing-not-interested')){
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='listing-not-interested';
+      button.textContent='Not for me';
+      button.setAttribute('aria-label',`Hide ${listing.title} from recommendations`);
+      button.addEventListener('click',async event=>{
+        event.stopPropagation();
+        if(button.disabled)return;
+        button.disabled=true;
+        try{
+          const csrf=(await apiJson('/api/auth/csrf')).token;
+          await apiJson('/api/recommendations/feedback',{
+            method:'POST',
+            headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+            body:JSON.stringify({listingId:listing.id,feedback:'not_interested'})
+          });
+          currentListings=currentListings.filter(item=>item.id!==listing.id);
+          card.remove();
+          showToast('We’ll show you fewer homes like this.');
+        }catch(error){
+          button.disabled=false;
+          showToast(`Recommendation feedback could not be saved: ${error.message}`,'error');
+        }
+      });
+      card.querySelector('.listing-info')?.append(button);
+    }
+  });
+}
+
+if(grid){
+  const spotlightChip=document.querySelector('.chip[data-filter="popular"]');
+  if(spotlightChip)spotlightChip.textContent='Spotlight';
+  const homeHeading=document.querySelector('#explore .section-heading h2');
+  if(homeHeading)homeHeading.textContent='Homes picked for you';
+  grid.closest('.section')?.querySelector('.section-heading .eyebrow')?.replaceChildren('Curated from your area and interests');
+  const recommendationCardObserver=new MutationObserver(decorateRecommendationCards);
+  recommendationCardObserver.observe(grid,{childList:true});
+  grid.closest('.section')?.addEventListener('click',event=>{
+    const chip=event.target.closest('.chip');
+    if(!chip)return;
+    const filter=chip.dataset.filter;
+    const sort=filter==='popular'?'spotlight':filter==='new'?'new':'recommended';
+    const nextFilters={...activeHomeFilters,sort};
+    setTimeout(()=>{
+      void loadListings(nextFilters,{silent:true}).then(()=>render(filter==='popular'?'all':filter));
+    },0);
+  });
 }
 if(grid){
   setInterval(()=>{if(!document.hidden&&!homeListingRequestActive)void loadListings(activeHomeFilters,{silent:true})},30_000);
@@ -1630,6 +1738,45 @@ async function openTenantNotificationPreferences(){
   }catch(error){showToast(error.message)}
 }
 function openAccountDeletionRequest(){openModal(`<p class="eyebrow">Account access</p><h2>Request account deletion</h2><p>We will close your active session and send this request to the Makazi Go administration team for review.</p><form id="deleteAccountForm"><label>Confirm with your password<input name="password" type="password" autocomplete="current-password" required></label><label>Reason (optional)<textarea name="reason" maxlength="500"></textarea></label><p class="form-error" role="alert"></p><button class="primary danger" type="submit">Submit deletion request</button></form>`);content.querySelector('#deleteAccountForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('[type="submit"]');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/account',{method:'DELETE',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({password:form.elements.password.value,reason:form.elements.reason.value})});currentUser=null;sessionStorage.removeItem('stayNest.tabUser');closeModal();showToast('Deletion request submitted. You have been signed out.');setTimeout(()=>location.assign('/'),500)}catch(error){form.querySelector('.form-error').textContent=error.message;button.disabled=false}}}
+async function openRecommendationSettings(){
+  let enabled=true;
+  try{
+    const preference=await apiJson('/api/me/recommendation-preferences');
+    if(typeof preference.enabled!=='boolean')throw new Error('The server returned invalid recommendation preferences.');
+    enabled=preference.enabled;
+  }catch(error){
+    showToast(`Recommendation preferences could not be loaded: ${error.message}`,'error');
+    return;
+  }
+  openModal(`<p class="eyebrow">Privacy and discovery</p><h2>Recommendation preferences</h2><p>When enabled, your saved homes, viewed homes, and search intent can personalize recommendations. When off, your home feed uses general signals and filters you choose.</p><label class="recommendation-setting-toggle"><input id="recommendationPersonalizationToggle" type="checkbox" ${enabled?'checked':''}><span>Use my activity for personalization</span></label><p class="professional-help">Clearing history removes viewed homes, search intent, and “Not for me” feedback. Your saved homes and bookings are not deleted.</p><button class="outline-btn" id="clearRecommendationHistory">Clear recommendation history</button><p class="form-error" id="recommendationSettingsError" role="alert"></p><p class="success-message" id="recommendationSettingsStatus" role="status"></p>`);
+  const toggle=content.querySelector('#recommendationPersonalizationToggle');
+  const errorNode=content.querySelector('#recommendationSettingsError');
+  const statusNode=content.querySelector('#recommendationSettingsStatus');
+  toggle.addEventListener('change',async()=>{
+    toggle.disabled=true;errorNode.textContent='';statusNode.textContent='';
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      const result=await apiJson('/api/me/recommendation-preferences',{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({enabled:toggle.checked})});
+      if(result.enabled!==toggle.checked)throw new Error('The server did not confirm the selected preference.');
+      statusNode.textContent=toggle.checked?'Personalized recommendations are on.':'Personalized recommendations are off.';
+      void loadListings(activeHomeFilters,{silent:true});
+      void loadRecommendedProfessionals();
+    }catch(error){toggle.checked=!toggle.checked;errorNode.textContent=error.message}
+    finally{toggle.disabled=false}
+  });
+  content.querySelector('#clearRecommendationHistory').addEventListener('click',async(event)=>{
+    if(!window.confirm('Clear your recommendation search, viewed-home history, and “Not for me” feedback? Saved homes and bookings will not be deleted.'))return;
+    const button=event.currentTarget;button.disabled=true;errorNode.textContent='';statusNode.textContent='';
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      await apiJson('/api/me/recommendation-history',{method:'DELETE',headers:{'X-CSRF-Token':csrf}});
+      statusNode.textContent='Recommendation search and browsing history cleared.';
+      void loadListings(activeHomeFilters,{silent:true});
+      void loadRecommendedProfessionals();
+    }catch(error){errorNode.textContent=error.message}
+    finally{button.disabled=false}
+  });
+}
 async function openSettings(){
   const me=(await apiJson('/api/auth/me')).user;
   if(me?.roles?.includes('agent')&&(me.activeRole==='agent'||!me.roles.includes('property_owner'))){
@@ -1642,7 +1789,7 @@ async function openSettings(){
   const switchRoleButton=canSwitchRoles
     ?`<button class="outline-btn" id="switchRoleAction" data-next-role="${nextRole}">Switch to ${nextRole==='agent'?'agent':'owner'}</button>`
     :'';
-  openModal(`<p class="eyebrow">Account settings</p><h2>Your Makazi Go settings</h2><p>Manage your ${isOwner?'owner':'tenant'} profile, notifications, and account access.</p><div class="settings-list">${switchRoleButton}<button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="tenantProfileSetting">Edit profile and photo</button>${isOwner?'<button class="outline-btn" id="ownerWorkspaceSetting">Owner workspace</button>':''}<button class="outline-btn" id="tenantNotificationsSetting">Notification center</button><button class="outline-btn" id="tenantNotificationPreferences">Notification preferences</button><button class="outline-btn" id="tenantBookingsSetting">Booking history and status</button><button class="outline-btn" id="tenantSearchesSetting">Saved searches</button><button class="outline-btn" id="tenantSecuritySetting">Change password</button><button class="outline-btn danger" id="tenantDeleteSetting">Delete account</button></div>`);
+  openModal(`<p class="eyebrow">Account settings</p><h2>Your Makazi Go settings</h2><p>Manage your ${isOwner?'owner':'tenant'} profile, notifications, and account access.</p><div class="settings-list">${switchRoleButton}<button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="tenantProfileSetting">Edit profile and photo</button>${isOwner?'<button class="outline-btn" id="ownerWorkspaceSetting">Owner workspace</button>':''}<button class="outline-btn" id="tenantNotificationsSetting">Notification center</button><button class="outline-btn" id="tenantNotificationPreferences">Notification preferences</button><button class="outline-btn" id="recommendationSettings">Recommendation privacy</button><button class="outline-btn" id="tenantBookingsSetting">Booking history and status</button><button class="outline-btn" id="tenantSearchesSetting">Saved searches</button><button class="outline-btn" id="tenantSecuritySetting">Change password</button><button class="outline-btn danger" id="tenantDeleteSetting">Delete account</button></div>`);
   content.querySelector('#switchRoleAction')?.addEventListener('click',async(event)=>{
     const button=event.currentTarget;
     button.disabled=true;
@@ -1660,6 +1807,7 @@ async function openSettings(){
   content.querySelector('#ownerWorkspaceSetting')?.addEventListener('click',()=>void openOwnerWorkspace());
   content.querySelector('#tenantNotificationsSetting').onclick=openNotifications;
   content.querySelector('#tenantNotificationPreferences').onclick=openTenantNotificationPreferences;
+  content.querySelector('#recommendationSettings').onclick=()=>void openRecommendationSettings();
   content.querySelector('#tenantBookingsSetting').onclick=loadTenantBookings;
   content.querySelector('#tenantSearchesSetting').onclick=openTenantSavedSearches;
   content.querySelector('#tenantSecuritySetting').onclick=openTenantSecurity;
@@ -1708,6 +1856,12 @@ async function openAgentSettings(){
   notificationButton.textContent='Notification preferences';
   notificationButton.addEventListener('click',()=>void openTenantNotificationPreferences());
   content.querySelector('.settings-list')?.prepend(notificationButton);
+  const recommendationButton=document.createElement('button');
+  recommendationButton.type='button';
+  recommendationButton.className='outline-btn';
+  recommendationButton.textContent='Recommendation privacy';
+  recommendationButton.addEventListener('click',()=>void openRecommendationSettings());
+  content.querySelector('.settings-list')?.append(recommendationButton);
   content.querySelector('#switchRoleAction')?.addEventListener('click',async(event)=>{
     const button=event.currentTarget;
     button.disabled=true;
@@ -2079,6 +2233,9 @@ updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.
         ? { ...result.user, impersonating: result.impersonating }
         : null,
     );
+    decorateRecommendationCards();
+    void loadRecommendedProfessionals();
+    if(result.user)void loadListings(activeHomeFilters,{silent:true});
     const pendingListingReturn=Number(sessionStorage.getItem('makazigo.pendingListingReturn'));
     if(result.user&&Number.isSafeInteger(pendingListingReturn)&&pendingListingReturn>0){
       sessionStorage.removeItem('makazigo.pendingListingReturn');
@@ -2690,7 +2847,7 @@ if(marketplaceNav){
 const listPropertyLink=document.querySelector('.host-nav-cta');
 if(listPropertyLink){listPropertyLink.textContent='List a property';listPropertyLink.setAttribute('aria-label','List a property on Makazi Go')}
 document.querySelector('#viewAll')?.addEventListener('click',event=>{event.preventDefault();location.href='/listings.html'} ,true);
-document.addEventListener('click',event=>{const card=event.target.closest('.listing-card');if(!card||event.target.closest('.heart'))return;event.preventDefault();event.stopImmediatePropagation();location.href=`/listing-detail.html?listing=${encodeURIComponent(card.dataset.listingId)}&returnTo=${encodeURIComponent('/listings.html')}`},true);
+document.addEventListener('click',event=>{const card=event.target.closest('.listing-card');if(!card||event.target.closest('.heart,.listing-not-interested'))return;event.preventDefault();event.stopImmediatePropagation();location.href=`/listing-detail.html?listing=${encodeURIComponent(card.dataset.listingId)}&returnTo=${encodeURIComponent('/listings.html')}`},true);
 
 openAgentProfile=async function(id,owner=false){
   if(owner&&!currentUser)return requireAccount('manage your agent profile');

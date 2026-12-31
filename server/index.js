@@ -24,7 +24,7 @@ import { startNotificationScheduler } from './notification-scheduler.js';
 import { getGa4Analytics } from './google-analytics.js';
 import { OAuth2Client } from 'google-auth-library';
 import { googleMobileRedirectUri, isValidGoogleMobileRedirectUri, verifyGoogleIdToken } from './google-oauth.js';
-import { professionalApprovalFailure, requiresProfessionalApproval } from './professional-approval.js';
+import { professionalApprovalFailure, requiresProfessionalApprovalForUser } from './professional-approval.js';
 import { canSelectActiveRole, resolveActiveRole } from './active-role.js';
 import { createProfessionalDirectoryPlan } from './professional-directory.js';
 import { ADMIN_ACCESS_FEATURES, canAccessAdminFeature } from './admin-access.js';
@@ -1296,9 +1296,7 @@ const requireAgentAccess = (permission) => (req, res, next) => {
     }
     return res.status(403).json({ error: `Your sub-agent account is not allowed to perform: ${permission}` });
   }
-  const verifiedOwner = req.session.user?.roles?.includes('property_owner')
-    && req.session.user.ownerIdentityApproved === true;
-  if (requiresProfessionalApproval(permission, req.method) && !verifiedOwner) {
+  if (requiresProfessionalApprovalForUser(permission, req.method, req.session.user)) {
     const approvalError = professionalApprovalFailure(
       req.session.user.professionalApprovalStatus || 'pending',
       approvalContact

@@ -232,7 +232,7 @@ export default function OwnersScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
-  heading: { paddingHorizontal: 16, paddingTop: 12, gap: 5 },
+  heading: { paddingHorizontal: 16, paddingTop: 64, gap: 5 },
   eyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 0.9 },
   title: { fontSize: 26, lineHeight: 32, fontWeight: '800' },
   bodyText: { fontSize: 14, lineHeight: 21 },

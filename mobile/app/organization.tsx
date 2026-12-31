@@ -109,7 +109,7 @@ export default function OrganizationScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f8f6' },
-  content: { padding: 18, paddingBottom: 36, gap: 20 },
+  content: { padding: 18, paddingTop: 64, paddingBottom: 120, gap: 20 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
   hero: { padding: 20, borderRadius: 18, backgroundColor: '#eaf3ed', gap: 9 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1 },

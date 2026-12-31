@@ -191,8 +191,8 @@ export default function AdminAgentVerificationsScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  listContent: { flexGrow: 1, paddingBottom: 30 },
-  header: { paddingHorizontal: 20, paddingTop: 22 },
+  listContent: { flexGrow: 1, paddingTop: 64, paddingBottom: 120 },
+  header: { paddingHorizontal: 20, paddingTop: 64 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
   title: { marginTop: 8, color: '#173222', fontSize: 28, lineHeight: 34, fontWeight: '800' },
   bodyText: { marginTop: 7, color: '#53665b', fontSize: 13, lineHeight: 19 },

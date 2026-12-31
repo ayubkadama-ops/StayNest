@@ -83,6 +83,24 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertEqual(policy['script-src'], "'self'")
         self.assertEqual(policy['script-src-attr'], "'none'")
         self.assertIn('strict-origin-when-cross-origin', response['Referrer-Policy'])
+
+    @patch('console.views.rows', return_value=[{
+        'id': 17, 'business_type': 'owner', 'legal_name': 'Asha Homes',
+        'registration_number': 'REG-1', 'status': 'verified', 'owner_user_id': 42,
+        'owner_name': 'Asha Mrema', 'email': 'owner@example.test',
+    }])
+    def test_organization_queue_includes_owners_and_filters_current_status(self, rows):
+        self.authenticate_admin()
+
+        response = self.client.get('/admin/?section=businesses&business_status=verified')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Asha Homes')
+        self.assertContains(response, '/admin/organizations/17/')
+        self.assertContains(response, 'name="business_status"')
+        query, parameters = rows.call_args.args
+        self.assertIn("b.business_type IN ('owner','agency','developer')", query)
+        self.assertEqual(parameters, ['verified', 'verified'])
         self.assertContains(response, 'console/dashboard.js')
         self.assertNotContains(response, 'onclick=')
 
@@ -275,7 +293,7 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertContains(response, 'Agent A')
         self.assertContains(response, 'Garden house')
         self.assertContains(response, '/admin/action/business-document/')
-        self.assertContains(response, 'Approve organization')
+        self.assertContains(response, 'Verify organization')
 
     @patch.dict(os.environ, {'MARKETPLACE_URL': 'https://makazigo.example'})
     @patch('console.views.audit')

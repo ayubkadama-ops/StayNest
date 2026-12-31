@@ -843,7 +843,7 @@ function Field({
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#eef5f1' },
-  content: { padding: 16, paddingBottom: 42, gap: 12 },
+  content: { padding: 16, paddingTop: 64, paddingBottom: 120, gap: 12 },
   hiddenSection: { display: 'none' },
   wizardProgress: { height: 6, overflow: 'hidden', borderRadius: 4, backgroundColor: '#dce8df' },
   wizardProgressFill: { height: '100%', backgroundColor: '#087f5b' },

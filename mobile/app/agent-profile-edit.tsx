@@ -205,7 +205,7 @@ function Field({
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#eef5f1' },
-  content: { padding: 18, paddingBottom: 44, gap: 12 },
+  content: { padding: 18, paddingTop: 64, paddingBottom: 120, gap: 12 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 10 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1 },
   title: { color: '#102b24', fontSize: 27, lineHeight: 33, fontWeight: '800' },

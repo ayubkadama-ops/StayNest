@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '@/components/AuthProvider';
 import GlassCard from '@/components/GlassCard';
 import GlassSurface from '@/components/GlassSurface';
+import MakaziLoadingIndicator from '@/components/MakaziLoadingIndicator';
 import { Text, View } from '@/components/Themed';
 import { useColorScheme } from '@/components/useColorScheme';
 import VerifiedBadge from '@/components/VerifiedBadge';
@@ -307,6 +308,8 @@ export default function ExploreScreen() {
   const selectedCategory = propertyCategories.find(
     (category) => category.value === draft.propertyType,
   ) ?? propertyCategories[0];
+  const featuredListings = listings.length > 3 ? listings.slice(0, 3) : [];
+  const verticalListings = featuredListings.length ? listings.slice(featuredListings.length) : listings;
 
   const listHeader = (
     <View>
@@ -802,6 +805,27 @@ export default function ExploreScreen() {
             </Pressable>
           </View>
         ) : null}
+        {featuredListings.length ? (
+          <View style={styles.featuredFeed}>
+            <Text style={[styles.featuredHeading, { color: theme.text }]}>Picked for you</Text>
+            <ScrollView
+              horizontal
+              contentContainerStyle={styles.featuredRow}
+              showsHorizontalScrollIndicator={false}>
+              {featuredListings.map((listing) => (
+                <View key={listing.id} style={styles.featuredCard}>
+                  <ListingCard
+                    canGiveFeedback={filters.sort === 'recommended' || filters.sort === 'spotlight'}
+                    listing={listing}
+                    user={user}
+                    onNotInterested={markNotInterested}
+                    onSavedChange={updateSavedState}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -809,28 +833,9 @@ export default function ExploreScreen() {
   return (
     <SafeAreaView style={StyleSheet.flatten([styles.safeArea, { backgroundColor: 'transparent' }])} edges={['top']}>
       <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
-      <GlassSurface intensity={38} style={[styles.siteHeader, {
-        backgroundColor: colorScheme === 'dark' ? 'rgba(8,26,20,0.78)' : 'rgba(255,255,255,0.72)',
-        borderColor: theme.surfaceBorder,
-      }]}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            listRef.current?.scrollToOffset({ offset: 0, animated: true });
-          }}
-          style={styles.brandLockup}>
-          <Image
-            source={require('../../assets/web/makazi-go-icon.png')}
-            style={styles.brandImage}
-          />
-          <Text style={[styles.brandName, { color: theme.text }]}>
-            Makazi <Text style={[styles.brandAccent, { color: theme.tint }]}>Go</Text>
-          </Text>
-        </Pressable>
-      </GlassSurface>
       <FlatList
         ref={listRef}
-        data={listings}
+        data={verticalListings}
         keyExtractor={(item) => String(item.id)}
         contentContainerStyle={[styles.listContent, { backgroundColor: 'transparent' }]}
         showsVerticalScrollIndicator={false}
@@ -842,7 +847,7 @@ export default function ExploreScreen() {
         ListEmptyComponent={
           loading ? (
             <View style={styles.emptyState}>
-              <ActivityIndicator color={theme.tint} size="large" />
+              <MakaziLoadingIndicator label="Finding available homes" size={52} />
               <Text style={[styles.emptyText, { color: theme.textMuted }]}>Finding available homes…</Text>
             </View>
           ) : !error ? (
@@ -862,7 +867,7 @@ export default function ExploreScreen() {
                 onPress={loadMoreListings}
                 style={({ pressed }) => [styles.loadMoreButton, pressed && styles.pressed]}>
                 {loadingMore ? (
-                  <ActivityIndicator color="#087f5b" />
+                  <MakaziLoadingIndicator label="Loading more properties" size={26} />
                 ) : (
                   <Text style={styles.loadMoreText}>Load more properties</Text>
                 )}
@@ -1313,34 +1318,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'transparent',
   },
-  siteHeader: {
-    minHeight: 64,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.62)',
-    backgroundColor: 'rgba(247,251,249,0.92)',
-  },
-  brandLockup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-  },
-  brandImage: {
-    width: 36,
-    height: 36,
-    borderRadius: 5,
-  },
-  brandName: {
-    color: '#062b22',
-    fontSize: 21,
-    fontWeight: '800',
-  },
-  brandAccent: {
-    color: '#20c98b',
-  },
   headerNavButton: {
     width: 48,
     height: 48,
@@ -1352,9 +1329,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#087f5b',
   },
   listContent: {
-    paddingBottom: 92,
+    paddingTop: 60,
+    paddingBottom: 120,
     backgroundColor: 'transparent',
   },
+  featuredFeed: { marginHorizontal: 0, marginTop: 8, marginBottom: 18 },
+  featuredHeading: { marginHorizontal: 16, marginBottom: 10, fontSize: 18, fontWeight: '800' },
+  featuredRow: { paddingHorizontal: 0 },
+  featuredCard: { width: 310 },
   quickNav: {
     minHeight: 68,
     justifyContent: 'center',

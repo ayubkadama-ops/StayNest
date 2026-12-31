@@ -559,7 +559,7 @@ function DetailRow({ label, value }: { label: string; value: string | null | und
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { padding: 18, paddingBottom: 42, gap: 12 },
+  content: { padding: 18, paddingTop: 64, paddingBottom: 120, gap: 12 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 26 },
   profileHeader: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 8 },
   profileCopy: { flex: 1 },

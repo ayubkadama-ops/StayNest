@@ -195,7 +195,7 @@ function OrganizationHeading({ invitation }: { invitation: OrganizationInvitatio
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f8f6' },
-  content: { padding: 18, paddingBottom: 42, gap: 16 },
+  content: { padding: 18, paddingTop: 64, paddingBottom: 120, gap: 16 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
   eyebrow: { color: '#087f5b', fontSize: 12, fontWeight: '800', letterSpacing: 1 },
   title: { color: '#16352b', fontSize: 26, fontWeight: '800' },

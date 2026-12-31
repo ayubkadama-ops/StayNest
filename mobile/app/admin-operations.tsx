@@ -350,7 +350,7 @@ function OrganizationsPanel() {
           {business.registrationNumber ? <Text style={styles.bodyText}>Registration: {business.registrationNumber}</Text> : null}
           {business.type === 'owner' ? (
             <Text style={styles.bodyText}>
-              Identity: {business.identityStatus || 'not submitted'} · Direct publishing: {business.directPublishEnabled ? 'enabled' : 'disabled'}
+              Identity: {business.identityStatus || 'not submitted'} · Public profile: {business.publicProfileEnabled ? 'visible' : 'private'} · Direct publishing: {business.directPublishEnabled ? 'enabled' : 'disabled'}
             </Text>
           ) : null}
           {business.documents.length ? (
@@ -379,12 +379,14 @@ function OrganizationsPanel() {
           />
           {busyId === business.id ? <ActivityIndicator color="#087f5b" style={styles.loader} /> : (
             <>
-              {business.status !== 'verified' ? (
-                <View style={styles.actionRow}>
+              <View style={styles.actionRow}>
+                {business.status !== 'verified' ? (
                   <ActionButton label="Verify" onPress={() => decide(business, 'verified')} />
+                ) : null}
+                {business.status !== 'rejected' ? (
                   <ActionButton label="Reject" destructive onPress={() => decide(business, 'rejected')} />
-                </View>
-              ) : null}
+                ) : null}
+              </View>
               {business.type === 'owner' && business.status === 'verified' ? (
                 <ActionButton
                   label={business.directPublishEnabled ? 'Disable direct publishing' : 'Enable direct publishing'}
@@ -1304,7 +1306,7 @@ function AccessRequired() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { paddingHorizontal: 18, paddingTop: 22, paddingBottom: 36 },
+  content: { paddingHorizontal: 18, paddingTop: 64, paddingBottom: 120 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
   title: { marginTop: 8, color: '#173222', fontSize: 28, lineHeight: 34, fontWeight: '800' },
   sectionTitle: { marginTop: 18, color: '#173222', fontSize: 19, fontWeight: '800' },

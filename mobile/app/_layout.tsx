@@ -5,13 +5,14 @@ import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, DeviceEventEmitter, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, DeviceEventEmitter, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
 import { AuthProvider, useAuth } from '@/components/AuthProvider';
 import GlassBackdrop from '@/components/GlassBackdrop';
 import GlassSurface from '@/components/GlassSurface';
+import MakaziLoadingIndicator from '@/components/MakaziLoadingIndicator';
 import PersistentNavigation from '@/components/PersistentNavigation';
 import TopBarActions from '@/components/TopBarActions';
 import ProfessionalApprovalModal from '@/components/ProfessionalApprovalModal';
@@ -192,7 +193,7 @@ function RootLayoutNav() {
   if (welcomeDismissed === null || loading) {
     return (
       <View style={StyleSheet.flatten([styles.loadingRoot, { backgroundColor: theme.background }])}>
-        <ActivityIndicator color={theme.tint} size="large" />
+        <MakaziLoadingIndicator label="Loading Makazi Go" size={76} />
       </View>
     );
   }

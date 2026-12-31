@@ -208,7 +208,7 @@ function ReviewAction({
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { padding: 20, paddingBottom: 36, gap: 14 },
+  content: { padding: 20, paddingTop: 64, paddingBottom: 120, gap: 14 },
   title: { color: '#173222', fontSize: 26, fontWeight: '800' },
   intro: { color: '#53665b', fontSize: 14, lineHeight: 21 },
   card: { padding: 16, borderRadius: 14, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 10 },

@@ -433,7 +433,7 @@ function WishlistRow({
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: 18, paddingBottom: 36, gap: 14 },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: 18, paddingTop: 64, paddingBottom: 120, gap: 14 },
   pageTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   backButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
   backButtonText: { color: '#173222', fontSize: 13, fontWeight: '700' },
@@ -556,7 +556,7 @@ const styles = StyleSheet.create({
   errorCard: { padding: 14, borderRadius: 14, borderWidth: 1, borderColor: '#f2b8b5', backgroundColor: '#fff7f6' },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
   editorSafeArea: { flex: 1, backgroundColor: '#fff' },
-  editorContent: { width: '100%', maxWidth: 620, alignSelf: 'center', padding: 22, paddingBottom: 40, gap: 12 },
+  editorContent: { width: '100%', maxWidth: 620, alignSelf: 'center', padding: 22, paddingTop: 64, paddingBottom: 120, gap: 12 },
   editorHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   editorTitle: { marginTop: 4, color: '#173222', fontSize: 24, fontWeight: '800' },
   closeButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20, backgroundColor: '#f2f6f3' },

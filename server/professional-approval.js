@@ -11,6 +11,17 @@ export function requiresProfessionalApproval(permission, method) {
     || (permission === 'listings.manage' && method !== 'GET');
 }
 
+export function requiresProfessionalApprovalForUser(permission, method, user) {
+  const roles = Array.isArray(user?.roles) ? user.roles : [];
+  if (roles.includes('administrator')) return false;
+  if (
+    roles.includes('property_owner')
+    && user.professionalApprovalStatus === 'approved'
+    && user.ownerIdentityApproved === true
+  ) return false;
+  return requiresProfessionalApproval(permission, method);
+}
+
 export function professionalApprovalFailure(status, contact) {
   if (status === 'approved') return null;
   const professionalApprovalStatus = status === 'rejected' ? 'rejected' : 'pending';

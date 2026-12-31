@@ -197,7 +197,7 @@ function SavedListingImage({ uri }: { uri: string | null }) {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 36 },
+  content: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 64, paddingBottom: 120 },
   title: { marginBottom: 8, color: '#173222', fontSize: 28, lineHeight: 34, fontWeight: '800' },
   intro: { marginTop: 5, color: '#53665b', fontSize: 14, lineHeight: 21 },
   card: { overflow: 'hidden', marginTop: 16, borderRadius: 16, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },

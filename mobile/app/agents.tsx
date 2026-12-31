@@ -278,7 +278,7 @@ export default function AgentsScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#eef5f1' },
-  pageIntro: { paddingHorizontal: 16, paddingTop: 12, gap: 5 },
+  pageIntro: { paddingHorizontal: 16, paddingTop: 64, gap: 5 },
   eyebrow: { color: '#087f5b', fontSize: 10, fontWeight: '800', letterSpacing: 0.9 },
   pageTitle: { color: '#173222', fontSize: 26, lineHeight: 32, fontWeight: '800' },
   ownerDirectoryButton: { alignSelf: 'flex-start', marginTop: 6, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: '#cde1d4', borderRadius: 12, backgroundColor: '#fff' },

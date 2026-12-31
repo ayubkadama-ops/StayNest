@@ -425,7 +425,7 @@ function UsageLine({ label, used, limit }: { label: string; used: number; limit:
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f3f6f2' },
-  content: { padding: 18, paddingBottom: 42, gap: 14 },
+  content: { padding: 18, paddingTop: 64, paddingBottom: 120, gap: 14 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
   eyebrow: { color: '#087f5b', fontSize: 12, fontWeight: '800', letterSpacing: 1.4 },
   title: { color: '#102d23', fontSize: 28, fontWeight: '800' },

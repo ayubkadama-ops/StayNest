@@ -188,7 +188,7 @@ export default function MessagesScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { padding: 18, paddingBottom: 36, gap: 12 },
+  content: { padding: 18, paddingTop: 64, paddingBottom: 120, gap: 12 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   headingCopy: { flex: 1, gap: 5 },
   title: { color: '#173222', fontSize: 26, lineHeight: 32, fontWeight: '800' },

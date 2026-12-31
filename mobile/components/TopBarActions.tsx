@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppState, Platform, StyleSheet } from 'react-native';
+import { AppState, Image, Platform, StyleSheet } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { usePathname, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -62,6 +62,23 @@ export default function TopBarActions() {
     <View pointerEvents="box-none" style={[styles.layer, { top: insets.top + 6 }]}>
       <GlassSurface
         intensity={42}
+        style={[styles.brandSurface, {
+          backgroundColor: colorScheme === 'dark' ? 'rgba(8,26,20,0.64)' : 'rgba(255,255,255,0.72)',
+          borderColor: theme.surfaceBorder,
+        }]}>
+        <AnimatedPressable
+          accessibilityLabel="Makazi Go home"
+          accessibilityRole="button"
+          onPress={() => router.replace('/')}
+          style={styles.brand}>
+          <Image source={require('../assets/web/makazi-go-icon.png')} style={styles.brandIcon} />
+          <Text style={[styles.brandName, { color: theme.text }]}>
+            Makazi <Text style={{ color: theme.tint }}>Go</Text>
+          </Text>
+        </AnimatedPressable>
+      </GlassSurface>
+      <GlassSurface
+        intensity={42}
         style={[styles.actions, {
           backgroundColor: colorScheme === 'dark' ? 'rgba(8,26,20,0.64)' : 'rgba(255,255,255,0.72)',
           borderColor: theme.surfaceBorder,
@@ -110,10 +127,26 @@ export default function TopBarActions() {
 const styles = StyleSheet.create({
   layer: {
     position: 'absolute',
+    left: 14,
     right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     zIndex: 100,
     elevation: 22,
   },
+  brandSurface: {
+    borderRadius: 18,
+  },
+  brand: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+  },
+  brandIcon: { width: 28, height: 28, borderRadius: 7 },
+  brandName: { fontSize: 14, fontWeight: '800' },
   actions: {
     minHeight: 46,
     flexDirection: 'row',

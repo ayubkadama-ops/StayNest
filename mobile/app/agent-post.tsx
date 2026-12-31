@@ -148,7 +148,7 @@ export default function AgentPostScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#eef5f1' },
-  content: { padding: 16, paddingBottom: 42, gap: 12 },
+  content: { padding: 16, paddingTop: 64, paddingBottom: 120, gap: 12 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1 },
   title: { color: '#102b24', fontSize: 27, lineHeight: 34, fontWeight: '800' },

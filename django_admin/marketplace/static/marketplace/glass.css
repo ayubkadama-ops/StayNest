@@ -1,0 +1,306 @@
+:root {
+  color-scheme: light dark;
+  --forest: #0b3025;
+  --green: #087f5b;
+  --mint: #29bd86;
+  --ink: #0b3025;
+  --muted: #687e73;
+  --line: rgba(16, 63, 47, 0.14);
+  --surface: rgba(255, 255, 255, 0.68);
+  --white: rgba(255, 255, 255, 0.84);
+  --bg: #f3f8f5;
+  --panel: rgba(255, 255, 255, 0.76);
+  --glass-border: rgba(255, 255, 255, 0.78);
+  --glass-shadow: 0 14px 38px rgba(6, 43, 34, 0.09);
+}
+
+body {
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse at 12% 3%, rgba(8, 127, 91, 0.08), transparent 36rem),
+    radial-gradient(ellipse at 88% 26%, rgba(148, 207, 179, 0.14), transparent 34rem),
+    var(--bg);
+}
+
+.site-header,
+.side {
+  background: rgba(250, 253, 251, 0.76);
+  border-color: var(--glass-border);
+  box-shadow: 0 8px 28px rgba(6, 43, 34, 0.06);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+
+.brand,
+.brand strong,
+.link,
+.nav a.active,
+.nav a:hover,
+.eyebrow {
+  color: var(--green);
+}
+
+.site-header {
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.category-quick-nav {
+  background: rgba(8, 61, 45, 0.92);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+}
+
+.hero-band {
+  background:
+    linear-gradient(115deg, rgba(6, 43, 34, 0.94), rgba(8, 91, 66, 0.82)),
+    var(--forest);
+}
+
+.hero-search,
+.listing-card,
+.agent-card,
+.account-panel,
+.detail-aside,
+.auth-card,
+.auth-prompt,
+.empty-state {
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--glass-shadow);
+}
+
+.hero-search,
+.site-header,
+.side,
+.auth-prompt {
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: blur(18px) saturate(145%);
+}
+
+.hero-search input,
+.hero-search select,
+.filter-bar input,
+.filter-bar select,
+.account-panel input,
+.account-panel select,
+.detail-aside input,
+.detail-aside textarea,
+.auth-card input,
+.auth-card select,
+.auth-card textarea {
+  border-color: var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.76);
+}
+
+.button,
+.account-link,
+.google-auth-link {
+  border-color: var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.68);
+}
+
+.button.primary {
+  border-color: transparent;
+  background: linear-gradient(135deg, #0b805c, #176b50);
+  box-shadow: 0 8px 20px rgba(8, 127, 91, 0.2);
+}
+
+.category-band {
+  background: linear-gradient(135deg, rgba(6, 43, 34, 0.94), rgba(8, 91, 66, 0.9));
+}
+
+.how-band {
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  background: rgba(255, 255, 255, 0.48);
+}
+
+.detail-gallery {
+  border-radius: 24px;
+}
+
+.site-footer {
+  background: rgba(6, 43, 34, 0.94);
+}
+
+.panel,
+.card {
+  border-color: var(--line);
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: var(--glass-shadow);
+}
+
+body > main:not(.card) {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: var(--glass-shadow);
+}
+
+body > main.card button {
+  background: linear-gradient(135deg, #0b805c, #176b50);
+  border-radius: 999px;
+  box-shadow: 0 8px 20px rgba(8, 127, 91, 0.2);
+}
+
+.stat,
+.fact,
+.setting,
+.feature-group summary,
+.notice.success,
+.status,
+.pill {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(8, 127, 91, 0.07);
+}
+
+.signout,
+.button {
+  min-height: 40px;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.signout:hover,
+.button:not(.primary):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px rgba(6, 43, 34, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --forest: #dff2e8;
+    --green: #46d6a0;
+    --mint: #46d6a0;
+    --ink: #edf7f1;
+    --muted: #a0b6aa;
+    --line: rgba(218, 242, 227, 0.14);
+    --surface: rgba(18, 42, 32, 0.7);
+    --white: rgba(18, 39, 30, 0.9);
+    --bg: #081a14;
+    --panel: rgba(15, 35, 27, 0.8);
+    --glass-border: rgba(220, 245, 230, 0.18);
+    --glass-shadow: 0 14px 38px rgba(0, 0, 0, 0.22);
+  }
+
+  body {
+    color: var(--ink);
+    background:
+      radial-gradient(ellipse at 12% 3%, rgba(8, 127, 91, 0.16), transparent 36rem),
+      radial-gradient(ellipse at 88% 26%, rgba(38, 113, 81, 0.12), transparent 34rem),
+      var(--bg);
+  }
+
+  .site-header,
+  .side {
+    background: rgba(10, 29, 21, 0.82);
+    border-color: var(--glass-border);
+  }
+
+  .main-nav,
+  .brand,
+  .brand strong,
+  .button,
+  .account-link,
+  .account-panel,
+  .auth-card,
+  .auth-prompt,
+  .listing-info h2,
+  .listing-price,
+  .agent-card h2,
+  .detail-copy h1,
+  .detail-copy h2,
+  .nav a,
+  .panel,
+  .card {
+    color: var(--ink);
+  }
+
+  .listing-card,
+  .agent-card,
+  .account-panel,
+  .detail-aside,
+  .auth-card,
+  .auth-prompt,
+  .empty-state,
+  .panel,
+  .card,
+  .how-band {
+    border-color: var(--glass-border);
+    background-color: var(--panel);
+  }
+
+  .hero-search,
+  .hero-search input,
+  .hero-search select,
+  .filter-bar input,
+  .filter-bar select,
+  .account-panel input,
+  .account-panel select,
+  .detail-aside input,
+  .detail-aside textarea,
+  .auth-card input,
+  .auth-card select,
+  .auth-card textarea,
+  .user-filters input,
+  .user-filters select,
+  .listing-filters input,
+  .listing-filters select {
+    border-color: var(--line);
+    background: rgba(8, 24, 18, 0.68);
+    color: var(--ink);
+  }
+
+  .hero-search input::placeholder,
+  .account-panel input::placeholder,
+  .auth-card input::placeholder,
+  .auth-card textarea::placeholder {
+    color: var(--muted);
+  }
+
+  .stat,
+  .fact,
+  .setting,
+  .feature-group summary,
+  .notice.success,
+  .status,
+  .pill {
+    border-color: var(--line);
+    background: rgba(52, 211, 153, 0.1);
+    color: var(--ink);
+  }
+
+  .site-footer {
+    background: rgba(4, 18, 13, 0.96);
+  }
+
+  .notice.error,
+  .warn,
+  .button.danger {
+    border-color: rgba(255, 156, 143, 0.3);
+    background: rgba(112, 38, 34, 0.24);
+    color: #ffb4a8;
+  }
+}
+
+@media (max-width: 620px) {
+  .site-header,
+  .side {
+    -webkit-backdrop-filter: blur(14px) saturate(145%);
+    backdrop-filter: blur(14px) saturate(145%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .signout,
+  .button:hover,
+  .signout:hover {
+    transform: none;
+  }
+}

@@ -840,8 +840,8 @@ const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
     paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 36,
+    paddingTop: 64,
+    paddingBottom: 120,
   },
   backLink: {
     alignSelf: 'flex-start',

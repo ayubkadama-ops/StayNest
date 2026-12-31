@@ -503,7 +503,7 @@ function AccessPill({ label, active }: { label: string; active: boolean }) {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f8f6' },
-  content: { padding: 18, paddingBottom: 44, gap: 14 },
+  content: { padding: 18, paddingTop: 64, paddingBottom: 120, gap: 14 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 13 },
   headingCopy: { flex: 1, gap: 4 },

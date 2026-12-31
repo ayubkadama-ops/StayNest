@@ -312,7 +312,7 @@ export default function SubscriptionPlansScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f3f8f5' },
-  content: { alignSelf: 'center', width: '100%', maxWidth: 820, padding: 18, paddingBottom: 48, gap: 16 },
+  content: { alignSelf: 'center', width: '100%', maxWidth: 820, padding: 18, paddingTop: 64, paddingBottom: 120, gap: 16 },
   hero: { alignItems: 'flex-start', backgroundColor: 'rgba(255,255,255,0.78)', borderColor: 'rgba(16,63,47,0.12)', borderRadius: 24, borderWidth: 1, gap: 12, padding: 22, shadowColor: '#06372b', shadowOpacity: 0.06, shadowRadius: 16, shadowOffset: { width: 0, height: 7 }, elevation: 2 },
   eyebrow: { color: '#087f5b', fontSize: 12, fontWeight: '800', letterSpacing: 1, textTransform: 'uppercase' },
   title: { color: '#16352b', fontSize: 30, fontWeight: '800', lineHeight: 36 },

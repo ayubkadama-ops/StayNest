@@ -41,6 +41,12 @@ test('agent organization invitations expose status history and accepted organiza
   assert.match(invitationRoute, /ownerProfile/);
   assert.match(server, /app\.get\('\/api\/agent\/organizations\/:id'/);
   assert.match(server, /invitation\.status='accepted'/);
+  const organizationRoute = server.slice(
+    server.indexOf("app.get('/api/agent/organizations/:id'"),
+    server.indexOf("app.post('/api/agent/organizations/:id/access-requests'"),
+  );
+  assert.match(organizationRoute, /listing\.agent_user_id assignedAgentId/);
+  assert.doesNotMatch(organizationRoute, /listing\.agent_id/);
   assert.match(mobileInvitations, /Invitation history/);
   assert.match(mobileInvitations, /Open organization workspace/);
   assert.match(mobileOrganization, /Your current access/);

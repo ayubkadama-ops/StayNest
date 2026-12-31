@@ -142,6 +142,8 @@ export default function PersistentNavigation() {
     || segments.some((segment) => segment === 'admin' || segment.startsWith('admin-'))
     || (pathname.startsWith('/notifications') && user?.roles.includes('administrator'));
 
+  if (pathname.startsWith('/conversation')) return null;
+
   if (isAdminRoute) {
     const activeAdminKey = activeAdminNavigationKey(segments[segments.length - 1], requestedSection);
     return (
@@ -265,9 +267,13 @@ export default function PersistentNavigation() {
 
 const styles = StyleSheet.create({
   safeArea: {
-    paddingTop: 7,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     paddingHorizontal: 12,
-    paddingBottom: 4,
+    paddingTop: 6,
+    paddingBottom: 0,
     backgroundColor: 'transparent',
   },
   bar: {
@@ -278,6 +284,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(203,216,208,0.72)',
     borderBottomWidth: 0,
+    borderBottomColor: 'transparent',
     backgroundColor: 'rgba(255,255,255,0.58)',
     shadowColor: '#06372b',
     shadowOpacity: 0.10,

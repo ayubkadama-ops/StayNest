@@ -1120,7 +1120,7 @@ function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { paddingHorizontal: 18, paddingTop: 22, paddingBottom: 36 },
+  content: { paddingHorizontal: 18, paddingTop: 64, paddingBottom: 120 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
   title: { marginTop: 8, color: '#173222', fontSize: 28, lineHeight: 34, fontWeight: '800' },
   sectionTitle: { marginTop: 18, marginBottom: 8, color: '#173222', fontSize: 17, fontWeight: '800' },

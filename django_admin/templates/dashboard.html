@@ -118,7 +118,31 @@ button:focus-visible,a:focus-visible{outline:3px solid #8abf98;outline-offset:3p
 {% elif section == 'agents' %}
 <section class="panel"><h2>Agent and sub-agent approvals</h2><table class="table"><tr><th>Applicant</th><th>Account</th><th>Parent agent</th><th>Status</th><th>Actions</th></tr>{% for row in agents %}<tr><td><a class="user-detail-link" href="/admin/users/{{ row.id }}/">{{ row.name }}</a><small>{{ row.email }}</small></td><td>{% if row.subaccount_id %}Sub-agent · {{ row.label }}{% else %}Agent{% endif %}</td><td>{{ row.main_agent|default:'—' }}</td><td>{{ row.user_status }}{% if row.subaccount_id %} · {{ row.subaccount_status }}{% endif %}</td><td>{% if row.user_status == 'pending' %}<div class="actions">{% for decision,label in agent_decisions %}<form method="post" action="/admin/action/agent-status/">{% csrf_token %}<input type="hidden" name="section" value="agents"><input type="hidden" name="id" value="{{ row.id }}"><input type="hidden" name="status" value="{{ decision }}"><button class="button {% if decision == 'approved' %}primary{% else %}danger{% endif %}">{{ label }}</button></form>{% endfor %}</div>{% else %}<span class="muted">No pending review</span>{% endif %}</td></tr>{% empty %}<tr><td colspan="5">No agent applications are awaiting review.</td></tr>{% endfor %}</table></section>
 {% elif section == 'businesses' %}
-<section class="panel"><h2>Agency and developer verification</h2><p class="role-help">Organization approval is separate from individual identity and property verification. Review submitted organization details before granting the corresponding account role.</p><table class="table"><tr><th>Organization</th><th>Applicant</th><th>Type</th><th>Registration</th><th>Status</th><th>Decision</th></tr>{% for row in businesses %}<tr><td>{{ row.legal_name }}</td><td><a class="user-detail-link" href="/admin/users/{{ row.owner_user_id }}/">{{ row.owner_name }}</a><small>{{ row.email }}</small></td><td>{{ row.business_type|title }}</td><td>{{ row.registration_number|default:'Not provided' }}</td><td><span class="pill">{{ row.status }}</span></td><td>{% if row.status == 'pending' %}<form method="post" action="/admin/action/business-status/">{% csrf_token %}<input type="hidden" name="section" value="businesses"><input type="hidden" name="id" value="{{ row.id }}"><label>Decision<select name="status"><option value="verified">Verify</option><option value="rejected">Reject</option></select></label><label>Reason when rejecting<input name="reason" maxlength="500"></label><button class="button primary">Save decision</button></form>{% else %}<span class="muted">Reviewed</span>{% endif %}</td></tr>{% empty %}<tr><td colspan="6">No organization applications are awaiting review.</td></tr>{% endfor %}</table></section>
+<section class="panel">
+  <h2>Organization approvals and status</h2>
+  <p class="role-help">Review owner, agency, and developer organizations. Open an organization to review its documents, owner identity, agents, properties, and current access controls.</p>
+  <form class="listing-filters" method="get" action="/admin/">
+    <input type="hidden" name="section" value="businesses">
+    <label for="business-status">Organization status</label>
+    <select id="business-status" name="business_status">
+      <option value="pending" {% if business_status == 'pending' %}selected{% endif %}>Pending</option>
+      <option value="verified" {% if business_status == 'verified' %}selected{% endif %}>Verified</option>
+      <option value="rejected" {% if business_status == 'rejected' %}selected{% endif %}>Rejected</option>
+      <option value="all" {% if business_status == 'all' %}selected{% endif %}>All</option>
+    </select>
+    <button class="button">Filter</button>
+  </form>
+  <table class="table"><tr><th>Organization</th><th>Applicant</th><th>Type</th><th>Registration</th><th>Status</th><th>Controls</th></tr>
+    {% for row in businesses %}<tr>
+      <td><a class="user-detail-link" href="/admin/organizations/{{ row.id }}/">{{ row.legal_name }}</a></td>
+      <td><a class="user-detail-link" href="/admin/users/{{ row.owner_user_id }}/">{{ row.owner_name }}</a><small>{{ row.email }}</small></td>
+      <td>{{ row.business_type|title }}</td>
+      <td>{{ row.registration_number|default:'Not provided' }}</td>
+      <td><span class="pill">{{ row.status }}</span></td>
+      <td><a class="button" href="/admin/organizations/{{ row.id }}/">Review and manage</a></td>
+    </tr>{% empty %}<tr><td colspan="6">No organizations match this status.</td></tr>{% endfor %}
+  </table>
+</section>
 {% elif section == 'listings' %}
 <section class="panel">
   <h2>Listings moderation</h2>

@@ -241,7 +241,7 @@ function TypeButton({
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f1f6f2' },
-  content: { flexGrow: 1, paddingHorizontal: 18, paddingTop: 24, paddingBottom: 36 },
+  content: { flexGrow: 1, paddingHorizontal: 18, paddingTop: 64, paddingBottom: 120 },
   eyebrow: { color: '#087f5b', fontSize: 11, fontWeight: '800', letterSpacing: 1.1 },
   title: { marginTop: 7, color: '#173222', fontSize: 27, lineHeight: 33, fontWeight: '800' },
   description: { marginTop: 7, color: '#52655a', fontSize: 14, lineHeight: 20 },

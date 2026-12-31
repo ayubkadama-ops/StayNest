@@ -1116,7 +1116,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#f5f7f5',
   },
   content: {
-    paddingBottom: 36,
+    paddingTop: 64,
+    paddingBottom: 120,
   },
   centered: {
     flex: 1,

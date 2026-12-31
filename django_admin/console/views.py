@@ -633,6 +633,10 @@ def dashboard(request):
     if section not in permissions:
         return redirect(f'/admin/?section={available_sections[0][0]}')
     data = {'section': section, 'sections': available_sections, 'is_founder': is_founder, 'can_manage_users': is_founder or 'users' in permissions, 'agent_decisions': [('approved', 'Approve'), ('rejected', 'Reject')], 'subscription_audiences': ['owners', 'agents'], 'stats': {}, 'rows': [], 'duplicate_candidates': [], 'duplicate_error': '', 'duplicate_decisions_available': True, 'access_rows': [], 'admin_rows': [], 'agents': [], 'businesses': [], 'badges': [], 'reports': [], 'reviews': [], 'recovery_requests': [], 'locked_accounts': [], 'settings': [], 'footer_settings': [], 'features': [], 'templates': [], 'rules': [], 'error': '', 'marketplace_url': os.getenv('MARKETPLACE_URL', 'http://127.0.0.1:8000').rstrip('/')}
+    business_status = request.GET.get('business_status', 'pending')
+    if business_status not in {'pending', 'verified', 'rejected', 'all'}:
+        business_status = 'pending'
+    data['business_status'] = business_status
     data['founder_name'] = request.session.get('admin_name') or request.session.get('admin_label') or 'Founder administrator'
     data['founder_username'] = request.session.get('admin_username') or request.session.get('admin_label') or ''
     try:
@@ -741,8 +745,10 @@ def dashboard(request):
                           COALESCE(p.display_name,CONCAT(p.first_name,' ',p.last_name),u.email) owner_name
                    FROM businesses b JOIN users u ON u.id=b.owner_user_id
                    LEFT JOIN user_profiles p ON p.user_id=u.id
-                   WHERE b.business_type IN ('agency','developer')
-                   ORDER BY b.status='pending' DESC,b.created_at DESC LIMIT 200"""
+                   WHERE b.business_type IN ('owner','agency','developer')
+                     AND (%s='all' OR b.status=%s)
+                   ORDER BY b.status='pending' DESC,b.created_at DESC LIMIT 200""",
+                [business_status, business_status],
             )
         elif section == 'listings':
             try:
@@ -1981,9 +1987,10 @@ def action(request, action):
                         raise ValueError('Approve the owner identity and review all required organization documents before verifying this organization')
                 execute(
                     """UPDATE businesses SET status=%s,
-                         direct_publish_enabled=IF(%s='rejected' AND business_type='owner',FALSE,direct_publish_enabled)
+                         direct_publish_enabled=IF(%s='rejected' AND business_type='owner',FALSE,direct_publish_enabled),
+                         public_profile_enabled=IF(%s='rejected' AND business_type='owner',FALSE,public_profile_enabled)
                        WHERE id=%s AND business_type IN ('owner','agency','developer')""",
-                    [status, status, business_id],
+                    [status, status, status, business_id],
                 )
                 audit(f'business_verification_{status}', 'business', business_id, {
                     'reason': reason or None,

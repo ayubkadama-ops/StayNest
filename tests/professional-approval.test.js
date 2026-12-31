@@ -7,7 +7,8 @@ import {
 } from '../server/google-oauth.js';
 import {
   professionalApprovalFailure,
-  requiresProfessionalApproval
+  requiresProfessionalApproval,
+  requiresProfessionalApprovalForUser
 } from '../server/professional-approval.js';
 
 test('professional approval gates sensitive actions but allows profile setup and moderated listing drafts', () => {
@@ -33,6 +34,31 @@ test('approval failures include actionable support details only until approved',
   assert.equal(professionalApprovalFailure('rejected', contact).professionalApprovalStatus, 'rejected');
 });
 
+test('identity-verified owners and administrators are not blocked by professional moderation gates', () => {
+  assert.equal(requiresProfessionalApprovalForUser('bookings.manage', 'POST', {
+    roles: ['property_owner'],
+    professionalApprovalStatus: 'approved',
+    ownerIdentityApproved: true
+  }), false);
+  assert.equal(requiresProfessionalApprovalForUser('bookings.manage', 'POST', {
+    roles: ['property_owner'],
+    professionalApprovalStatus: 'approved',
+    ownerIdentityApproved: false
+  }), true);
+  assert.equal(requiresProfessionalApprovalForUser('bookings.manage', 'POST', {
+    roles: ['property_owner'],
+    professionalApprovalStatus: 'pending',
+    ownerIdentityApproved: true
+  }), true);
+  assert.equal(requiresProfessionalApprovalForUser('bookings.manage', 'POST', {
+    roles: ['administrator']
+  }), false);
+  assert.equal(requiresProfessionalApprovalForUser('listings.manage', 'POST', {
+    roles: ['agent'],
+    professionalApprovalStatus: 'pending'
+  }), true);
+});
+
 test('Google mobile redirects allow app schemes and trusted Expo Go addresses only', () => {
   assert.equal(isValidGoogleMobileRedirectUri('makazigo://auth/google'), true);
   assert.equal(isValidGoogleMobileRedirectUri('makazigo-preview://auth/google'), true);
@@ -41,8 +67,10 @@ test('Google mobile redirects allow app schemes and trusted Expo Go addresses on
   assert.equal(isValidGoogleMobileRedirectUri('exp://[::1]:8081/--/auth/google'), true);
   assert.equal(isValidGoogleMobileRedirectUri('exp://u.expo.dev/project-id/--/auth/google'), true);
   assert.equal(isValidGoogleMobileRedirectUri('exp://exp.host/@makazigo/app/--/auth/google'), true);
+  assert.equal(isValidGoogleMobileRedirectUri('exp://mobile-preview.exp.direct/--/auth/google'), true);
   assert.equal(isValidGoogleMobileRedirectUri('https://attacker.example/callback'), false);
   assert.equal(isValidGoogleMobileRedirectUri('exp://attacker.example/--/auth/google'), false);
+  assert.equal(isValidGoogleMobileRedirectUri('exp://exp.direct.attacker.example/--/auth/google'), false);
   assert.equal(isValidGoogleMobileRedirectUri('makazigo://attacker/google'), false);
   assert.equal(
     googleMobileRedirectUri('makazigo://auth/google', { code: 'one-time-code' }),

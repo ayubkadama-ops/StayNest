@@ -105,7 +105,7 @@ export default function ComposeMessageScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { flexGrow: 1, padding: 18, paddingBottom: 36, gap: 14 },
+  content: { flexGrow: 1, padding: 18, paddingTop: 64, paddingBottom: 120, gap: 14 },
   title: { color: '#173222', fontSize: 26, lineHeight: 32, fontWeight: '800' },
   intro: { color: '#53665b', fontSize: 14, lineHeight: 21 },
   card: { padding: 18, borderRadius: 16, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 10 },

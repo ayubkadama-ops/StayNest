@@ -178,7 +178,7 @@ function featureRows(features: unknown) {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f8f6' },
-  content: { padding: 20, paddingBottom: 48, gap: 14 },
+  content: { padding: 20, paddingTop: 64, paddingBottom: 120, gap: 14 },
   eyebrow: { color: '#087f5b', fontSize: 12, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase' },
   title: { color: '#16352b', fontSize: 28, fontWeight: '800' },
   description: { color: '#63756e', fontSize: 15, lineHeight: 22 },
