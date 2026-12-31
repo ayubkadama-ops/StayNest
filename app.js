@@ -2999,6 +2999,7 @@ async function openOwnerOrganizationManager(businessId){
       </form>`}
       ${organization?`<section class="professional-workspace-section">
         <h3>Public profile</h3>
+        ${organization.status!=='verified'?'<p class="professional-help">Public sharing unlocks after Makazi Go administrators verify the submitted organization documents.</p>':''}
         <div class="owner-organization-profile-photo"><img src="${escapeHtml(safeMediaUrl(organization.profileImageUrl))}" alt="${escapeHtml(organization.legalName)} profile"><label>Organization profile photo<input id="ownerOrganizationProfileImage" type="file" accept="image/jpeg,image/png,image/webp,image/avif"></label><button type="button" class="outline-btn" id="ownerOrganizationProfileImageSave">Save profile photo</button></div>
         <label>Public description<textarea id="ownerOrganizationDescription" maxlength="500">${escapeHtml(organization.publicDescription||'')}</textarea></label>
         <button type="button" class="outline-btn" id="ownerOrganizationDescriptionSave">Save public description</button>
@@ -3063,7 +3064,6 @@ async function openOwnerOrganizationManager(businessId){
     content.querySelectorAll('[data-org-property]').forEach(input=>input.addEventListener('change',async()=>{
       input.disabled=true;
       try{
-        ${organization.status!=='verified'?'<p class="professional-help">Public sharing unlocks after Makazi Go administrators verify the submitted organization documents.</p>':''}
         const csrf=(await apiJson('/api/auth/csrf')).token;
         await apiJson(`/api/owner/organizations/${organization.id}/properties/${input.dataset.orgProperty}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({linked:input.checked})});
         showToast(input.checked?'Property linked.':'Property removed from organization.');
