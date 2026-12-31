@@ -32,7 +32,9 @@ export function isValidGoogleMobileRedirectUri(value) {
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     const expoGoPath = /^(?:\/[^/]+)*\/--\/auth\/google$/.test(path);
     if (!expoGoPath) return false;
-    if (host === 'u.expo.dev' || host === 'exp.host') return true;
+    if (host === 'u.expo.dev' || host === 'exp.host' || host === 'exp.direct' || host.endsWith('.exp.direct')) {
+      return true;
+    }
     if (path !== '/--/auth/google') return false;
     return host === 'localhost'
       || host === '::1'

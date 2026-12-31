@@ -21,6 +21,16 @@
         "APP_VARIANT": "preview"
       }
     },
+    "review-simulator": {
+      "distribution": "internal",
+      "environment": "preview",
+      "ios": {
+        "simulator": true
+      },
+      "env": {
+        "APP_VARIANT": "preview"
+      }
+    },
     "production": {
       "environment": "production",
       "autoIncrement": true,

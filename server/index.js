@@ -30,6 +30,8 @@ import { createProfessionalDirectoryPlan } from './professional-directory.js';
 import { ADMIN_ACCESS_FEATURES, canAccessAdminFeature } from './admin-access.js';
 import { applySchemaMigrations } from './schema-migrations.js';
 import { buildDiscoveryPaginationSql, createDiscoveryPlan, groupedDiscoveryPredicate } from './discovery.js';
+import { buildListingRanking, createSearchIntent, scoreProfessional } from './home-recommendations.js';
+import { startRecommendationSearchQueueWorker } from './recommendation-search-queue.js';
 import {
   buildLocationLandingPages,
   buildRobotsTxt,
@@ -2574,25 +2576,174 @@ app.get('/api/posts', async (req, res, next) => {
   }
 });
 
+async function recommendationPersonalizationEnabled(userId) {
+  if (!userId) return false;
+  const [[preference]] = await pool.query(
+    'SELECT is_enabled enabled FROM recommendation_preferences WHERE user_id=?',
+    [userId]
+  );
+  return preference ? Number(preference.enabled) === 1 : true;
+}
+
+app.get('/api/me/recommendation-preferences', requireAuth, async (req, res, next) => {
+  try {
+    res.json({
+      enabled: await recommendationPersonalizationEnabled(req.session.user.id)
+    });
+  } catch (error) { next(error); }
+});
+
+app.patch('/api/me/recommendation-preferences', requireAuth, async (req, res, next) => {
+  try {
+    if (typeof req.body.enabled !== 'boolean') {
+      return res.status(400).json({ error: 'Choose whether recommendations may use your activity.' });
+    }
+    await pool.execute(
+      `INSERT INTO recommendation_preferences (user_id,is_enabled)
+       VALUES (?,?)
+       ON DUPLICATE KEY UPDATE is_enabled=VALUES(is_enabled),updated_at=UTC_TIMESTAMP()`,
+      [req.session.user.id, req.body.enabled]
+    );
+    if (!req.body.enabled) {
+      await pool.execute(
+        'DELETE FROM recommendation_search_event_queue WHERE user_id=?',
+        [req.session.user.id]
+      );
+    }
+    res.json({ enabled: req.body.enabled });
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/me/recommendation-history', requireAuth, async (req, res, next) => {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute(
+      'DELETE FROM recommendation_search_event_queue WHERE user_id=?',
+      [req.session.user.id]
+    );
+    const [searches] = await connection.execute(
+      'DELETE FROM recommendation_search_events WHERE user_id=?',
+      [req.session.user.id]
+    );
+    const [views] = await connection.execute(
+      'DELETE FROM listing_views WHERE viewer_user_id=?',
+      [req.session.user.id]
+    );
+    const [feedback] = await connection.execute(
+      'DELETE FROM recommendation_listing_feedback WHERE user_id=?',
+      [req.session.user.id]
+    );
+    await connection.commit();
+    res.json({
+      cleared: true,
+      searches: searches.affectedRows,
+      views: views.affectedRows,
+      feedback: feedback.affectedRows
+    });
+  } catch (error) {
+    await connection.rollback();
+    next(error);
+  } finally { connection.release(); }
+});
+
+app.post('/api/recommendations/feedback', requireAuth, async (req, res, next) => {
+  try {
+    const listingId = Number(req.body.listingId);
+    if (!Number.isSafeInteger(listingId) || listingId < 1 || req.body.feedback !== 'not_interested') {
+      return res.status(400).json({ error: 'Choose a valid property and recommendation feedback.' });
+    }
+    const [[listing]] = await pool.execute(
+      `SELECT l.id FROM listings l
+       WHERE l.id=? AND l.status='published' AND l.deleted_at IS NULL
+         AND ${listingPlanVisibilitySql('l')}`,
+      [listingId]
+    );
+    if (!listing) return res.status(404).json({ error: 'This property is not available for recommendation feedback.' });
+    await pool.execute(
+      `INSERT INTO recommendation_listing_feedback (user_id,listing_id,feedback)
+       VALUES (?,?,'not_interested')
+       ON DUPLICATE KEY UPDATE feedback=VALUES(feedback),created_at=UTC_TIMESTAMP()`,
+      [req.session.user.id, listingId]
+    );
+    res.json({ listingId, feedback: 'not_interested' });
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/recommendations/feedback/:listingId', requireAuth, async (req, res, next) => {
+  try {
+    const listingId = Number(req.params.listingId);
+    if (!Number.isSafeInteger(listingId) || listingId < 1) {
+      return res.status(400).json({ error: 'Choose a valid property.' });
+    }
+    await pool.execute(
+      'DELETE FROM recommendation_listing_feedback WHERE user_id=? AND listing_id=?',
+      [req.session.user.id, listingId]
+    );
+    res.json({ listingId, feedback: null });
+  } catch (error) { next(error); }
+});
+
 app.get('/api/listings/discover', async (req, res, next) => {
   try {
     const plan = createDiscoveryPlan(req.query);
     if (plan.error) return res.status(400).json({ error: plan.error });
+    const userId = Number(req.session.user?.id) || 0;
+    const searchIntent = createSearchIntent(plan.filters);
+    const personalizationEnabled = userId
+      && (plan.filters.sort === 'recommended' || searchIntent)
+      ? await recommendationPersonalizationEnabled(userId)
+      : false;
+    if (personalizationEnabled && plan.filters.page === 1 && searchIntent) {
+      const intentKey = crypto.createHash('sha256')
+        .update([searchIntent.area || '', searchIntent.propertyType || '', searchIntent.transactionType || ''].join('\u001f'))
+        .digest('hex');
+      await pool.execute(
+        `INSERT INTO recommendation_search_event_queue
+          (user_id,intent_key,search_area,property_type,transaction_type,search_day)
+         VALUES (?,?,?,?,?,UTC_DATE())`,
+        [userId, intentKey, searchIntent.area, searchIntent.propertyType, searchIntent.transactionType]
+      );
+    }
+    let recommendationLocation = plan.filters.location
+      || plan.filters.neighborhood
+      || plan.filters.district
+      || plan.filters.ward
+      || plan.filters.region
+      || '';
+    if (personalizationEnabled && plan.filters.sort === 'recommended' && !recommendationLocation) {
+      const [[profile]] = await pool.query('SELECT city FROM user_profiles WHERE user_id=?', [userId]);
+      recommendationLocation = profile?.city || '';
+    }
+    const ranking = buildListingRanking(plan.filters.sort, {
+      userId: personalizationEnabled ? userId : 0,
+      location: personalizationEnabled ? recommendationLocation : plan.filters.location
+        || plan.filters.neighborhood || plan.filters.district || plan.filters.ward || plan.filters.region || '',
+      availabilityRequested: Boolean(plan.filters.availableFrom)
+    });
+    const feedbackPredicate = userId && ranking
+      ? `AND NOT EXISTS (
+          SELECT 1 FROM recommendation_listing_feedback feedback
+          WHERE feedback.user_id=? AND feedback.listing_id=l.id
+            AND feedback.feedback='not_interested'
+        )`
+      : '';
+    const feedbackParams = feedbackPredicate ? [userId] : [];
     const groupedPredicate = groupedDiscoveryPredicate(plan.whereSql);
     const [[count]] = await pool.execute(
       `SELECT COUNT(*) total
        FROM listings l JOIN property_types pt ON pt.id=l.property_type_id
        LEFT JOIN property_groups pg ON pg.id=l.property_group_id
        WHERE ${plan.whereSql} AND ${listingPlanVisibilitySql('l')}
-         AND ${groupedPredicate}`,
-      [...plan.params, ...plan.params]
+         AND ${groupedPredicate} ${feedbackPredicate}`,
+      [...plan.params, ...plan.params, ...feedbackParams]
     );
     const total = Number(count.total) || 0;
     const totalPages = Math.ceil(total / plan.limit);
     const page = totalPages ? Math.min(plan.filters.page, totalPages) : 1;
     const paginationSql = buildDiscoveryPaginationSql(plan.limit, page);
     plan.filters.page = page;
-    const savedUserId = Number(req.session.user?.id) || 0;
+    const savedUserId = userId;
     const [listingRows] = await pool.execute(
       `SELECT l.id, COALESCE(pg.name,l.title) title,
         COALESCE(pg.description,l.description) description,
@@ -2638,6 +2789,8 @@ app.get('/api/listings/discover', async (req, res, next) => {
           (SELECT lm.public_url FROM listing_media lm WHERE lm.listing_id=l.id
            ORDER BY lm.is_cover DESC, lm.sort_order ASC, lm.id ASC LIMIT 1)
         ) coverUrl
+        ${ranking ? `,${ranking.selectSql}` : ''}
+        ${ranking?.diversitySql ? `,${ranking.diversitySql}` : ''}
        FROM listings l
        JOIN property_types pt ON pt.id=l.property_type_id
        LEFT JOIN property_groups pg ON pg.id=l.property_group_id
@@ -2645,13 +2798,16 @@ app.get('/api/listings/discover', async (req, res, next) => {
        LEFT JOIN listing_verifications lv ON lv.listing_id=l.id
        LEFT JOIN user_profiles up ON up.user_id=l.agent_user_id
        LEFT JOIN agent_profiles ap ON ap.user_id=l.agent_user_id
+       ${ranking?.joinsSql || ''}
        WHERE ${plan.whereSql} AND ${listingPlanVisibilitySql('l')}
-         AND ${groupedPredicate}
-       ORDER BY isFeatured DESC, ${plan.orderBy}
+         AND ${groupedPredicate} ${feedbackPredicate}
+       ORDER BY isFeatured DESC, ${ranking?.orderBy || plan.orderBy}
        ${paginationSql}`,
-       [savedUserId, ...plan.params, ...plan.params, ...plan.orderParams]
+       [savedUserId, ...(ranking?.selectParams || []), ...plan.params, ...plan.params, ...feedbackParams, ...plan.orderParams]
     );
-    const listings = listingRows.map(withPublicListingCoordinates);
+    const listings = listingRows.map(({ recommendationOwnerRank, ...listing }) => (
+      withPublicListingCoordinates(listing)
+    ));
     res.json({
       listings,
       filters: plan.filters,
@@ -2663,6 +2819,191 @@ app.get('/api/listings/discover', async (req, res, next) => {
         hasPrevious: page > 1 && totalPages > 0,
         hasNext: page < totalPages
       }
+    });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/recommendations/professionals', async (req, res, next) => {
+  try {
+    const userId = Number(req.session.user?.id) || 0;
+    const personalizationEnabled = userId
+      ? await recommendationPersonalizationEnabled(userId)
+      : false;
+    let location = String(req.query.location || '').trim().slice(0, 100);
+    if (!location && personalizationEnabled) {
+      const [[profile]] = await pool.query('SELECT city FROM user_profiles WHERE user_id=?', [userId]);
+      location = profile?.city || '';
+    }
+
+    const [agents] = await pool.query(
+      `SELECT u.id,'agent' role,p.first_name firstName,p.last_name lastName,p.city,
+        COALESCE(NULLIF(ap.profile_image_url,''),NULLIF(p.avatar_url,'')) profileImageUrl,
+        COALESCE(agent_reviews.rating,0) rating,COALESCE(agent_reviews.reviewCount,0) reviewCount,
+        COALESCE(activity.listingCount,0) listingCount,COALESCE(activity.viewCount,0) viewCount,
+        COALESCE(activity.inquiryCount,0) inquiryCount,
+        COALESCE(activity.bookingCount,0) bookingCount,
+        COALESCE(activity.completedBookingCount,0) completedBookingCount,
+        (SELECT COALESCE(SUM(search.search_count),0) FROM recommendation_search_events search
+         WHERE search.last_searched_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 DAY)
+           AND search.search_area IS NOT NULL AND LOWER(search.search_area)=LOWER(p.city)
+           AND NOT EXISTS (SELECT 1 FROM recommendation_preferences disabled
+             WHERE disabled.user_id=search.user_id AND disabled.is_enabled=FALSE)) searchCount,
+        EXISTS(SELECT 1 FROM identity_verifications identity
+          WHERE identity.user_id=u.id AND identity.status='approved'
+            AND (identity.expires_at IS NULL OR identity.expires_at>=CURRENT_DATE())) identityVerified
+       FROM users u
+       JOIN user_profiles p ON p.user_id=u.id
+       JOIN user_roles ur ON ur.user_id=u.id
+       JOIN roles r ON r.id=ur.role_id
+       LEFT JOIN agent_profiles ap ON ap.user_id=u.id
+       LEFT JOIN (
+         SELECT agent_user_id,AVG(rating) rating,COUNT(*) reviewCount
+         FROM agent_reviews WHERE status='published' GROUP BY agent_user_id
+       ) agent_reviews ON agent_reviews.agent_user_id=u.id
+       LEFT JOIN (
+         SELECT l.agent_user_id userId,COUNT(DISTINCT l.id) listingCount,
+           SUM(COALESCE(views.viewCount,0)) viewCount,
+           SUM(COALESCE(bookings.inquiryCount,0)) inquiryCount,
+           SUM(COALESCE(bookings.bookingCount,0)) bookingCount,
+           SUM(COALESCE(bookings.completedBookingCount,0)) completedBookingCount
+         FROM listings l
+         LEFT JOIN (SELECT listing_id,COUNT(*) viewCount FROM listing_views
+           WHERE viewed_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY) GROUP BY listing_id) views
+           ON views.listing_id=l.id
+         LEFT JOIN (
+           SELECT listing_id,
+             SUM(CASE WHEN status IN ('pending','payment_pending','confirmed','completed')
+               AND created_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 90 DAY) THEN 1 ELSE 0 END) inquiryCount,
+             SUM(CASE WHEN status IN ('confirmed','completed')
+               AND confirmed_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 180 DAY) THEN 1 ELSE 0 END) bookingCount,
+             SUM(CASE WHEN status='completed'
+               AND updated_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 180 DAY) THEN 1 ELSE 0 END) completedBookingCount
+           FROM bookings
+           WHERE (status IN ('pending','payment_pending','confirmed','completed')
+               AND created_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 90 DAY))
+             OR (status='completed' AND updated_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 180 DAY))
+           GROUP BY listing_id
+         ) bookings
+           ON bookings.listing_id=l.id
+         WHERE l.status='published' AND l.deleted_at IS NULL
+           AND ${listingPlanVisibilitySql('l')}
+         GROUP BY l.agent_user_id
+       ) activity ON activity.userId=u.id
+       WHERE u.status='active' AND r.name='agent' AND COALESCE(activity.listingCount,0)>0
+       GROUP BY u.id,p.first_name,p.last_name,p.city,p.avatar_url,ap.profile_image_url,
+         agent_reviews.rating,agent_reviews.reviewCount,activity.listingCount,activity.viewCount,
+         activity.inquiryCount,activity.bookingCount,activity.completedBookingCount
+       ORDER BY completedBookingCount DESC,bookingCount DESC,inquiryCount DESC,reviewCount DESC,listingCount DESC,u.id DESC LIMIT 100`
+    );
+    const [owners] = await pool.query(
+      `SELECT u.id,'property_owner' role,p.first_name firstName,p.last_name lastName,p.city,
+        COALESCE(NULLIF(ap.profile_image_url,''),NULLIF(p.avatar_url,'')) profileImageUrl,
+        COALESCE(owner_reviews.rating,0) rating,COALESCE(owner_reviews.reviewCount,0) reviewCount,
+        COALESCE(activity.listingCount,0) listingCount,COALESCE(activity.viewCount,0) viewCount,
+        COALESCE(activity.inquiryCount,0) inquiryCount,
+        COALESCE(activity.bookingCount,0) bookingCount,
+        COALESCE(activity.completedBookingCount,0) completedBookingCount,
+        (SELECT COALESCE(SUM(search.search_count),0) FROM recommendation_search_events search
+         WHERE search.last_searched_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 DAY)
+           AND search.search_area IS NOT NULL AND LOWER(search.search_area)=LOWER(p.city)
+           AND NOT EXISTS (SELECT 1 FROM recommendation_preferences disabled
+             WHERE disabled.user_id=search.user_id AND disabled.is_enabled=FALSE)) searchCount,
+        EXISTS(SELECT 1 FROM identity_verifications identity
+          WHERE identity.user_id=u.id AND identity.status='approved'
+            AND (identity.expires_at IS NULL OR identity.expires_at>=CURRENT_DATE())) identityVerified
+       FROM users u
+       JOIN user_profiles p ON p.user_id=u.id AND p.owner_profile_enabled=TRUE
+       JOIN user_roles ur ON ur.user_id=u.id
+       JOIN roles r ON r.id=ur.role_id
+       LEFT JOIN agent_profiles ap ON ap.user_id=u.id
+       LEFT JOIN (
+         SELECT l.owner_user_id,AVG(reviews.rating) rating,COUNT(reviews.id) reviewCount
+         FROM listings l JOIN reviews ON reviews.listing_id=l.id AND reviews.status='published'
+         GROUP BY l.owner_user_id
+       ) owner_reviews ON owner_reviews.owner_user_id=u.id
+       LEFT JOIN (
+         SELECT l.owner_user_id userId,COUNT(DISTINCT l.id) listingCount,
+           SUM(COALESCE(views.viewCount,0)) viewCount,
+           SUM(COALESCE(bookings.inquiryCount,0)) inquiryCount,
+           SUM(COALESCE(bookings.bookingCount,0)) bookingCount,
+           SUM(COALESCE(bookings.completedBookingCount,0)) completedBookingCount
+         FROM listings l
+         LEFT JOIN (SELECT listing_id,COUNT(*) viewCount FROM listing_views
+           WHERE viewed_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 30 DAY) GROUP BY listing_id) views
+           ON views.listing_id=l.id
+         LEFT JOIN (
+           SELECT listing_id,
+             SUM(CASE WHEN status IN ('pending','payment_pending','confirmed','completed')
+               AND created_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 90 DAY) THEN 1 ELSE 0 END) inquiryCount,
+             SUM(CASE WHEN status IN ('confirmed','completed')
+               AND confirmed_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 180 DAY) THEN 1 ELSE 0 END) bookingCount,
+             SUM(CASE WHEN status='completed'
+               AND updated_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 180 DAY) THEN 1 ELSE 0 END) completedBookingCount
+           FROM bookings
+           WHERE (status IN ('pending','payment_pending','confirmed','completed')
+               AND created_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 90 DAY))
+             OR (status='completed' AND updated_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 180 DAY))
+           GROUP BY listing_id
+         ) bookings
+           ON bookings.listing_id=l.id
+         WHERE l.status='published' AND l.deleted_at IS NULL
+           AND ${listingPlanVisibilitySql('l')}
+         GROUP BY l.owner_user_id
+       ) activity ON activity.userId=u.id
+       WHERE u.status='active' AND r.name='property_owner' AND COALESCE(activity.listingCount,0)>0
+       GROUP BY u.id,p.first_name,p.last_name,p.city,p.avatar_url,ap.profile_image_url,
+         owner_reviews.rating,owner_reviews.reviewCount,activity.listingCount,activity.viewCount,
+         activity.inquiryCount,activity.bookingCount,activity.completedBookingCount
+       ORDER BY completedBookingCount DESC,bookingCount DESC,inquiryCount DESC,reviewCount DESC,listingCount DESC,u.id DESC LIMIT 100`
+    );
+
+    const byUser = new Map();
+    for (const candidate of [...agents, ...owners]) {
+      const ranked = scoreProfessional(candidate, location);
+      const professional = {
+        id: Number(candidate.id),
+        role: candidate.role,
+        firstName: candidate.firstName || '',
+        lastName: candidate.lastName || '',
+        city: candidate.city || null,
+        profileImageUrl: candidate.profileImageUrl || null,
+        rating: Number(candidate.rating) || 0,
+        reviewCount: Number(candidate.reviewCount) || 0,
+        listingCount: Number(candidate.listingCount) || 0,
+        identityVerified: Boolean(candidate.identityVerified),
+        rankScore: ranked.score,
+        recommendationReason: ranked.recommendationReason
+      };
+      const existing = byUser.get(professional.id);
+      if (!existing || professional.role === 'property_owner') byUser.set(professional.id, professional);
+    }
+    const rankedProfessionals = [...byUser.values()]
+      .sort((left, right) => right.rankScore - left.rankScore || left.id - right.id)
+      ;
+    const hasAgents = rankedProfessionals.some(person => person.role === 'agent');
+    const hasOwners = rankedProfessionals.some(person => person.role === 'property_owner');
+    const roleCounts = new Map();
+    let professionals = hasAgents && hasOwners
+      ? rankedProfessionals.filter(person => {
+        const roleCount = roleCounts.get(person.role) || 0;
+        if (roleCount >= 6) return false;
+        roleCounts.set(person.role, roleCount + 1);
+        return true;
+      }).slice(0, 12)
+      : rankedProfessionals.slice(0, 12);
+    if (professionals.length < 12 && hasAgents && hasOwners) {
+      const selectedIds = new Set(professionals.map(person => person.id));
+      professionals = [
+        ...professionals,
+        ...rankedProfessionals.filter(person => !selectedIds.has(person.id))
+          .slice(0, 12 - professionals.length)
+      ].sort((left, right) => right.rankScore - left.rankScore || left.id - right.id);
+    }
+    res.json({
+      professionals,
+      location: location || null,
+      personalized: personalizationEnabled,
+      algorithm: 'bayesian-reviews+completed-bookings+qualified-requests+local-demand+role-diversity-v2'
     });
   } catch (error) { next(error); }
 });
@@ -4059,11 +4400,11 @@ app.get('/api/agent/organizations/:id', requireAuth, requireRole('agent'), async
     const [properties] = await pool.execute(
       `SELECT listing.id, listing.title, listing.city, listing.status,
          listing.transaction_type transactionType, listing.booking_mode bookingMode,
-         listing.agent_id assignedAgentId, propertyType.name propertyType
+         listing.agent_user_id assignedAgentId, propertyType.name propertyType
        FROM listings listing
        JOIN property_types propertyType ON propertyType.id=listing.property_type_id
        WHERE listing.business_id=? AND listing.deleted_at IS NULL
-         AND (?=1 OR listing.agent_id=?)
+         AND (?=1 OR listing.agent_user_id=?)
        ORDER BY listing.updated_at DESC`,
       [businessId, canManageProperties ? 1 : 0, req.session.user.id],
     );
@@ -7655,6 +7996,7 @@ app.get('/api/admin/businesses', requireAuth, requireAdminAccess('businesses'), 
     const [rows] = await pool.query(`
       SELECT b.id, b.business_type, b.legal_name, b.registration_number, b.license_number,
              b.tax_identifier, b.country_code, b.status, b.direct_publish_enabled directPublishEnabled,
+             b.public_profile_enabled publicProfileEnabled,
              b.created_at, b.updated_at,
              u.id owner_user_id, u.email,
              COALESCE(p.display_name, CONCAT(p.first_name, ' ', p.last_name), u.email) owner_name,
@@ -7681,6 +8023,7 @@ app.get('/api/admin/businesses', requireAuth, requireAdminAccess('businesses'), 
       businesses: rows.map(business => ({
         ...business,
         directPublishEnabled: business.directPublishEnabled === true || business.directPublishEnabled === 1,
+        publicProfileEnabled: business.publicProfileEnabled === true || business.publicProfileEnabled === 1,
         documents: documents.filter(document => Number(document.business_id) === Number(business.id)).map(document => ({
           id: Number(document.id),
           documentType: document.document_type,
@@ -7727,8 +8070,11 @@ app.post('/api/admin/businesses/:id/decision', requireAuth, requireAdminAccess('
       }
     }
     await connection.execute(
-      "UPDATE businesses SET status=?, direct_publish_enabled=IF(?='rejected', FALSE, direct_publish_enabled) WHERE id=? AND business_type IN ('owner','agency','developer')",
-      [status, status, businessId]
+      `UPDATE businesses SET status=?,
+         direct_publish_enabled=IF(?='rejected' AND business_type='owner', FALSE, direct_publish_enabled),
+         public_profile_enabled=IF(?='rejected' AND business_type='owner', FALSE, public_profile_enabled)
+       WHERE id=? AND business_type IN ('owner','agency','developer')`,
+      [status, status, status, businessId]
     );
     await audit(req, `business_verification_${status}`, 'business', businessId, {
       reason: reason || null,
@@ -9590,6 +9936,7 @@ assertDatabaseConnection()
     }));
     startNotificationWorker();
     startNotificationScheduler();
+    startRecommendationSearchQueueWorker(pool);
     setInterval(async () => {
       try {
         const [rows] = await pool.query('SELECT id, title, body, audience FROM announcements WHERE status="scheduled" AND scheduled_for IS NOT NULL AND scheduled_for<=UTC_TIMESTAMP() LIMIT 20');

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { StatusBar } from 'expo-status-bar';
-import { Link, useRouter, type Href } from 'expo-router';
+import { Link, useFocusEffect, useRouter, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
@@ -21,14 +21,18 @@ import GlassSurface from '@/components/GlassSurface';
 import { Text, View } from '@/components/Themed';
 import { useColorScheme } from '@/components/useColorScheme';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import RoleAvatar from '@/components/RoleAvatar';
 import Colors from '@/constants/Colors';
 import {
   createSearchAlert,
   discoverListings,
+  getRecommendedProfessionals,
   resolveMediaUrl,
+  setListingNotInterested,
   type DiscoveryFilters,
   type DiscoveryResult,
   type ListingSummary,
+  type RecommendedProfessional,
   type SessionUser,
   setListingSaved,
 } from '@/constants/marketplaceApi';
@@ -49,7 +53,7 @@ const initialFilters: DiscoveryFilters = {
   propertyType: '',
   transactionType: '',
   rentalMode: '',
-  sort: 'new',
+  sort: 'recommended',
   region: '',
   district: '',
   ward: '',
@@ -82,6 +86,8 @@ export default function ExploreScreen() {
   const [filters, setFilters] = useState(initialFilters);
   const [refreshKey, setRefreshKey] = useState(0);
   const [listings, setListings] = useState<ListingSummary[]>([]);
+  const [recommendedProfessionals, setRecommendedProfessionals] = useState<RecommendedProfessional[]>([]);
+  const [professionalRecommendationError, setProfessionalRecommendationError] = useState<string | null>(null);
   const [pagination, setPagination] = useState<DiscoveryResult['pagination']>({
     page: 1,
     limit: 24,
@@ -99,6 +105,10 @@ export default function ExploreScreen() {
   const [showFilters, setShowFilters] = useState(false);
   const [typePickerOpen, setTypePickerOpen] = useState(false);
   const loadingMoreRef = useRef(false);
+
+  useFocusEffect(useCallback(() => {
+    setRefreshKey((key) => key + 1);
+  }, []));
 
   useEffect(() => {
     let active = true;
@@ -135,6 +145,26 @@ export default function ExploreScreen() {
       active = false;
     };
   }, [filters, refreshKey, user?.id]);
+
+  useEffect(() => {
+    let active = true;
+    setProfessionalRecommendationError(null);
+    void getRecommendedProfessionals()
+      .then((professionals) => {
+        if (active) setRecommendedProfessionals(professionals);
+      })
+      .catch((requestError: unknown) => {
+        if (!active) return;
+        setProfessionalRecommendationError(
+          requestError instanceof Error
+            ? requestError.message
+            : 'Local professionals could not be recommended.',
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshKey, user?.id]);
 
   const scrollToResults = () => {
     listRef.current?.scrollToOffset({ offset: resultsOffset.current, animated: true });
@@ -258,6 +288,21 @@ export default function ExploreScreen() {
     setListings((current) => current.map((listing) => (
       listing.id === listingId ? { ...listing, saved } : listing
     )));
+  };
+  const markNotInterested = async (listingId: number) => {
+    try {
+      await setListingNotInterested(listingId);
+      setListings((current) => current.filter((listing) => listing.id !== listingId));
+      setPagination((current) => ({
+        ...current,
+        total: Math.max(0, current.total - 1),
+      }));
+    } catch (requestError: unknown) {
+      Alert.alert(
+        'Feedback could not be saved',
+        requestError instanceof Error ? requestError.message : 'Please try again.',
+      );
+    }
   };
   const selectedCategory = propertyCategories.find(
     (category) => category.value === draft.propertyType,
@@ -587,8 +632,18 @@ export default function ExploreScreen() {
                 onChangeText={(availableTo) => setDraft((current) => ({ ...current, availableTo }))}
                 placeholder="YYYY-MM-DD"
               />
-              <Text style={[styles.fieldLabel, styles.sortLabel]}>Sort</Text>
+              <Text style={[styles.fieldLabel, styles.sortLabel]}>Curate listings</Text>
               <View style={styles.chipRow}>
+                <FilterChip
+                  label="For you"
+                  selected={draft.sort === 'recommended'}
+                  onPress={() => setDraft((current) => ({ ...current, sort: 'recommended' }))}
+                />
+                <FilterChip
+                  label="Spotlight"
+                  selected={draft.sort === 'spotlight'}
+                  onPress={() => setDraft((current) => ({ ...current, sort: 'spotlight' }))}
+                />
                 <FilterChip
                   label="Newest"
                   selected={draft.sort === 'new'}
@@ -668,6 +723,48 @@ export default function ExploreScreen() {
         </View>
       </View>
 
+      {(!user || user.roles.includes('tenant')) ? (
+        <View style={styles.professionalRecommendations}>
+          <Text style={styles.eyebrow}>LOCAL PEOPLE TO KNOW</Text>
+          <Text accessibilityRole="header" style={styles.professionalHeading}>Recommended agents and owners</Text>
+          {professionalRecommendationError ? (
+            <Text accessibilityRole="alert" style={styles.professionalError}>{professionalRecommendationError}</Text>
+          ) : null}
+          {recommendedProfessionals.length ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.professionalRow}>
+              {recommendedProfessionals.map((professional) => {
+                const name = `${professional.firstName} ${professional.lastName}`.trim() || 'Makazi Go professional';
+                return (
+                  <Pressable
+                    accessibilityRole="link"
+                    key={`${professional.role}-${professional.id}`}
+                    onPress={() => router.push({ pathname: '/agent-profile', params: { id: String(professional.id) } })}
+                    style={({ pressed }) => [styles.professionalCard, pressed && styles.cardPressed]}>
+                    <RoleAvatar
+                      imageUrl={resolveMediaUrl(professional.profileImageUrl, 120)}
+                      name={name}
+                      roles={[professional.role]}
+                      size={46}
+                    />
+                    <Text numberOfLines={1} style={styles.professionalName}>{name}</Text>
+                    <Text style={styles.professionalRole}>
+                      {professional.role === 'property_owner' ? 'Property owner' : 'Agent'}
+                      {professional.identityVerified ? ' · Verified' : ''}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.professionalMeta}>
+                      {professional.city || 'Tanzania'} · {professional.rating ? `★ ${professional.rating.toFixed(1)} (${professional.reviewCount})` : `${professional.listingCount} listings`}
+                    </Text>
+                    <Text numberOfLines={2} style={styles.professionalReason}>{professional.recommendationReason}</Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : !professionalRecommendationError ? (
+            <Text style={styles.professionalMeta}>We’ll show active local professionals as they join.</Text>
+          ) : null}
+        </View>
+      ) : null}
+
       <View
         onLayout={(event) => {
           resultsOffset.current = event.nativeEvent.layout.y;
@@ -675,9 +772,11 @@ export default function ExploreScreen() {
         style={styles.contentSection}>
         <View style={styles.sectionHeading}>
           <View>
-            <Text style={styles.eyebrow}>Current availability</Text>
+            <Text style={styles.eyebrow}>
+              {filters.sort === 'spotlight' ? 'Popular with home seekers' : filters.sort === 'recommended' ? 'Curated for your area and interests' : 'Current availability'}
+            </Text>
             <Text accessibilityRole="header" style={styles.sectionTitle}>
-              Recently listed properties
+              {filters.sort === 'spotlight' ? 'Spotlight properties' : filters.sort === 'new' ? 'Recently listed properties' : 'Homes picked for you'}
             </Text>
           </View>
           <Pressable accessibilityRole="button" onPress={() => router.push('/listings' as Href)}>
@@ -785,7 +884,13 @@ export default function ExploreScreen() {
           />
         }
         renderItem={({ item }) => (
-          <ListingCard listing={item} user={user} onSavedChange={updateSavedState} />
+          <ListingCard
+            canGiveFeedback={filters.sort === 'recommended' || filters.sort === 'spotlight'}
+            listing={item}
+            user={user}
+            onNotInterested={markNotInterested}
+            onSavedChange={updateSavedState}
+          />
         )}
       />
     </SafeAreaView>
@@ -903,10 +1008,14 @@ function FilterChip({
 function ListingCard({
   listing,
   user,
+  canGiveFeedback,
+  onNotInterested,
   onSavedChange,
 }: {
   listing: ListingSummary;
   user: SessionUser | null;
+  canGiveFeedback: boolean;
+  onNotInterested: (listingId: number) => Promise<void>;
   onSavedChange: (listingId: number, saved: boolean) => void;
 }) {
   const router = useRouter();
@@ -914,6 +1023,7 @@ function ListingCard({
   const theme = Colors[colorScheme];
   const [saved, setSaved] = useState(listing.saved === true);
   const [saving, setSaving] = useState(false);
+  const [feedbackSaving, setFeedbackSaving] = useState(false);
   useEffect(() => {
     setSaved(listing.saved === true);
   }, [listing.saved]);
@@ -959,6 +1069,19 @@ function ListingCard({
       setSaving(false);
     }
   };
+  const submitNotInterested = async () => {
+    if (!user) {
+      Alert.alert('Sign in to personalize recommendations', 'Your feedback is saved to your Makazi Go account.');
+      return;
+    }
+    if (feedbackSaving) return;
+    setFeedbackSaving(true);
+    try {
+      await onNotInterested(listing.id);
+    } finally {
+      setFeedbackSaving(false);
+    }
+  };
 
   return (
     <View style={[styles.card, {
@@ -979,6 +1102,7 @@ function ListingCard({
               </View>
             )}
             <Text style={styles.typeLabel}>{propertyLabel.toUpperCase()}</Text>
+            {listing.isFeatured ? <Text style={styles.sponsoredLabel}>Sponsored</Text> : null}
           </View>
           <View style={styles.cardBody}>
             <View style={styles.locationRow}>
@@ -992,6 +1116,11 @@ function ListingCard({
               </Text>
             </View>
             <Text numberOfLines={2} style={[styles.cardTitle, { color: theme.text }]}>{listing.title}</Text>
+            {listing.recommendationReason ? (
+              <Text numberOfLines={1} style={[styles.recommendationReason, { color: theme.tint, backgroundColor: theme.tintSoft }]}>
+                {listing.recommendationReason}
+              </Text>
+            ) : null}
             <View style={styles.factsRow}>
               <Text numberOfLines={1} style={[styles.facts, { color: theme.textMuted }]}>
                 {[listing.structureType, listing.bedrooms ? `${listing.bedrooms} bedrooms` : null]
@@ -1011,6 +1140,17 @@ function ListingCard({
           </View>
         </Pressable>
       </Link>
+      {user && canGiveFeedback ? (
+        <Pressable
+          accessibilityRole="button"
+          disabled={feedbackSaving}
+          onPress={() => void submitNotInterested()}
+          style={styles.feedbackButton}>
+          <Text style={styles.feedbackButtonText}>
+            {feedbackSaving ? 'Saving feedback…' : 'Not for me'}
+          </Text>
+        </Pressable>
+      ) : null}
       <Pressable
         accessibilityLabel={saved ? 'Remove property from saved' : 'Save property'}
         accessibilityRole="button"
@@ -1516,6 +1656,65 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     fontWeight: '700',
   },
+  professionalRecommendations: {
+    paddingTop: 26,
+    paddingBottom: 8,
+    backgroundColor: '#eef5f1',
+  },
+  professionalHeading: {
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 12,
+    color: '#102b24',
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '800',
+  },
+  professionalRow: {
+    paddingHorizontal: 16,
+    paddingBottom: 4,
+    gap: 12,
+  },
+  professionalCard: {
+    width: 205,
+    minHeight: 190,
+    alignItems: 'flex-start',
+    padding: 15,
+    borderWidth: 1,
+    borderColor: '#dce8e1',
+    borderRadius: 22,
+    backgroundColor: '#ffffff',
+  },
+  professionalName: {
+    width: '100%',
+    marginTop: 9,
+    color: '#102b24',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  professionalRole: {
+    marginTop: 3,
+    color: '#087f5b',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  professionalMeta: {
+    marginTop: 4,
+    color: '#61736c',
+    fontSize: 11,
+  },
+  professionalReason: {
+    marginTop: 8,
+    color: '#60766b',
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  professionalError: {
+    marginHorizontal: 16,
+    marginBottom: 10,
+    color: '#9e2929',
+    fontSize: 12,
+  },
   contentSection: {
     paddingHorizontal: 16,
     paddingTop: 34,
@@ -1689,6 +1888,19 @@ const styles = StyleSheet.create({
     letterSpacing: 0.7,
     fontWeight: '800',
   },
+  sponsoredLabel: {
+    position: 'absolute',
+    top: 13,
+    left: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+    color: '#ffffff',
+    backgroundColor: 'rgba(27,39,35,0.82)',
+    fontSize: 10,
+    fontWeight: '800',
+  },
   cardBody: {
     paddingHorizontal: 16,
     paddingTop: 14,
@@ -1715,6 +1927,16 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     fontWeight: '800',
   },
+  recommendationReason: {
+    alignSelf: 'flex-start',
+    overflow: 'hidden',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    marginBottom: 9,
+    borderRadius: 999,
+    fontSize: 10,
+    fontWeight: '700',
+  },
   factsRow: {
     minHeight: 24,
     flexDirection: 'row',
@@ -1733,6 +1955,19 @@ const styles = StyleSheet.create({
     alignItems: 'baseline',
     gap: 6,
     marginTop: 12,
+  },
+  feedbackButton: {
+    alignSelf: 'flex-start',
+    marginHorizontal: 16,
+    marginTop: -7,
+    marginBottom: 10,
+    paddingVertical: 5,
+    paddingHorizontal: 2,
+  },
+  feedbackButtonText: {
+    color: '#60766b',
+    fontSize: 12,
+    fontWeight: '700',
   },
   price: {
     flexShrink: 1,

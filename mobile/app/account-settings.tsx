@@ -17,10 +17,13 @@ import { Text, View } from '@/components/Themed';
 import {
   changeAccountPassword,
   beginTwoFactorSetup,
+  clearRecommendationHistory,
   disableTwoFactor,
   enableTwoFactor,
+  getRecommendationPreferences,
   getNotificationPreferences,
   requestAccountDeletion,
+  setRecommendationPersonalization,
   updateNotificationPreferences,
   type NotificationPreferences,
 } from '@/constants/marketplaceApi';
@@ -45,6 +48,12 @@ export default function AccountSettingsScreen() {
   const [preferencesSaving, setPreferencesSaving] = useState(false);
   const [preferencesError, setPreferencesError] = useState<string | null>(null);
   const [preferencesMessage, setPreferencesMessage] = useState<string | null>(null);
+  const [recommendationsEnabled, setRecommendationsEnabled] = useState<boolean | null>(null);
+  const [recommendationsLoading, setRecommendationsLoading] = useState(true);
+  const [recommendationsBusy, setRecommendationsBusy] = useState(false);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [recommendationsError, setRecommendationsError] = useState<string | null>(null);
+  const [recommendationsMessage, setRecommendationsMessage] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -75,14 +84,34 @@ export default function AccountSettingsScreen() {
     }
   }, []);
 
+  const loadRecommendationPreferences = useCallback(async () => {
+    setRecommendationsLoading(true);
+    setRecommendationsError(null);
+    try {
+      const result = await getRecommendationPreferences();
+      setRecommendationsEnabled(result.enabled);
+    } catch (requestError: unknown) {
+      setRecommendationsError(
+        requestError instanceof Error ? requestError.message : 'Recommendation preferences could not be loaded.',
+      );
+    } finally {
+      setRecommendationsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (sessionLoading) return;
-    if (user) void loadPreferences();
+    if (user) {
+      void loadPreferences();
+      void loadRecommendationPreferences();
+    }
     else {
       setPreferences(null);
       setPreferencesLoading(false);
+      setRecommendationsEnabled(null);
+      setRecommendationsLoading(false);
     }
-  }, [loadPreferences, sessionLoading, user?.id, user?.roles]);
+  }, [loadPreferences, loadRecommendationPreferences, sessionLoading, user?.id, user?.roles]);
 
   const savePreferences = async () => {
     if (!preferences || preferencesSaving) return;
@@ -99,6 +128,54 @@ export default function AccountSettingsScreen() {
     } finally {
       setPreferencesSaving(false);
     }
+  };
+
+  const updateRecommendationsEnabled = async (enabled: boolean) => {
+    if (recommendationsBusy) return;
+    setRecommendationsBusy(true);
+    setRecommendationsError(null);
+    setRecommendationsMessage(null);
+    try {
+      setRecommendationsEnabled(await setRecommendationPersonalization(enabled));
+      setRecommendationsMessage(enabled
+        ? 'Personalized recommendations are on.'
+        : 'Personalized recommendations are off.');
+    } catch (requestError: unknown) {
+      setRecommendationsError(
+        requestError instanceof Error ? requestError.message : 'Recommendation preferences could not be saved.',
+      );
+    } finally {
+      setRecommendationsBusy(false);
+    }
+  };
+
+  const confirmClearRecommendationHistory = () => {
+    Alert.alert(
+      'Clear recommendation history?',
+      'This deletes saved search intent, viewed-home history, and homes you marked “Not for me”. Your saved homes and bookings are not deleted.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear history',
+          style: 'destructive',
+          onPress: () => void (async () => {
+            setHistoryBusy(true);
+            setRecommendationsError(null);
+            setRecommendationsMessage(null);
+            try {
+              await clearRecommendationHistory();
+              setRecommendationsMessage('Recommendation search and browsing history cleared.');
+            } catch (requestError: unknown) {
+              setRecommendationsError(
+                requestError instanceof Error ? requestError.message : 'Recommendation history could not be cleared.',
+              );
+            } finally {
+              setHistoryBusy(false);
+            }
+          })(),
+        },
+      ],
+    );
   };
 
   const savePassword = async () => {
@@ -287,6 +364,49 @@ export default function AccountSettingsScreen() {
                   </Pressable>
                 )}
                 {preferencesError ? <Text accessibilityRole="alert" style={styles.error}>{preferencesError}</Text> : null}
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Home recommendations</Text>
+              <Text style={styles.intro}>
+                When enabled, saved homes, browsing, and search activity can help rank homes and local professionals. Turning it off uses general popularity and any filters you choose.
+              </Text>
+              {recommendationsLoading ? (
+                <ActivityIndicator color="#087f5b" style={styles.preferenceLoader} />
+              ) : recommendationsEnabled !== null ? (
+                <View style={styles.preferenceRow}>
+                  <Text style={styles.preferenceLabel}>Use my activity for personalization</Text>
+                  <Switch
+                    accessibilityLabel="Use my activity for personalized recommendations"
+                    disabled={recommendationsBusy}
+                    onValueChange={(enabled) => void updateRecommendationsEnabled(enabled)}
+                    trackColor={{ false: '#cbd5ce', true: '#8ac9a5' }}
+                    value={recommendationsEnabled}
+                  />
+                </View>
+              ) : (
+                <Pressable accessibilityRole="button" onPress={() => void loadRecommendationPreferences()} style={styles.secondaryButton}>
+                  <Text style={styles.secondaryText}>Retry loading recommendation preferences</Text>
+                </Pressable>
+              )}
+              <Text style={styles.setupInstructions}>
+                Clearing history removes search intent, viewed-home records, and “Not for me” feedback. Saved homes remain in your wishlist.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={historyBusy || recommendationsLoading}
+                onPress={confirmClearRecommendationHistory}
+                style={[styles.secondaryButton, (historyBusy || recommendationsLoading) && styles.disabled]}>
+                <Text style={styles.secondaryText}>
+                  {historyBusy ? 'Clearing history…' : 'Clear recommendation history'}
+                </Text>
+              </Pressable>
+              {recommendationsMessage ? (
+                <Text accessibilityRole="status" style={styles.success}>{recommendationsMessage}</Text>
+              ) : null}
+              {recommendationsError ? (
+                <Text accessibilityRole="alert" style={styles.error}>{recommendationsError}</Text>
+              ) : null}
             </View>
 
             <View style={styles.card}>

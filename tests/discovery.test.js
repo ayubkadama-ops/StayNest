@@ -68,6 +68,14 @@ test('venue is a supported property type in discovery filters', () => {
   assert.ok(plan.params.includes('venue'));
 });
 
+test('recommended and spotlight are valid discovery sort orders', () => {
+  for (const sort of ['recommended', 'spotlight']) {
+    const plan = createDiscoveryPlan({ sort });
+    assert.equal(plan.error, undefined);
+    assert.equal(plan.filters.sort, sort);
+  }
+});
+
 test('discovery rejects invalid ranges, units, and incomplete availability dates', () => {
   assert.match(createDiscoveryPlan({ minPrice: '20', maxPrice: '10', pricePeriod: 'monthly' }).error, /Minimum price/);
   assert.match(createDiscoveryPlan({ transactionType: 'stay', pricePeriod: 'monthly' }).error, /nightly/);

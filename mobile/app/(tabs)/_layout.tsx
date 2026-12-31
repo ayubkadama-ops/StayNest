@@ -110,7 +110,6 @@ export default function TabLayout() {
         name="settings"
         options={{
           title: 'Settings',
-          href: null,
           headerShown: false,
         }}
       />
@@ -135,7 +134,6 @@ export default function TabLayout() {
         options={{
           title: 'Workspace',
           headerShown: false,
-          href: null,
           tabBarIcon: ({ color }) => (
             <SymbolView
               name={{

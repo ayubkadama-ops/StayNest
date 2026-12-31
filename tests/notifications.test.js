@@ -47,6 +47,11 @@ test('notification inbox uses top actions instead of a bottom navigation item', 
   assert.match(topActions, /router\.push\('\/notifications'\)/);
   assert.match(topActions, /getSystemNotificationUnreadCount/);
   assert.match(topActions, /unreadNotifications > 0/);
+  assert.doesNotMatch(topActions, /if \(Platform\.OS === 'web'\) return null/);
+  assert.match(topActions, /accessibilityLabel=\{unreadNotifications > 0/);
+  assert.doesNotMatch(topActions, /\{user \? \(/);
+  assert.match(topActions, /accessibilityLabel="Settings"/);
+  assert.match(topActions, /router\.navigate\('\/settings'/);
   assert.match(web, /async function openNotifications\(\)/);
 });
 

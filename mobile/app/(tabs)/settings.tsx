@@ -111,7 +111,12 @@ export default function SettingsTabScreen() {
           { label: workspaceName, href: workspaceHref, icon: activeRole === 'property_owner' ? icons.owner : icons.agent },
           ...(activeRole === 'agent'
             ? [{ label: 'Organizations and invitations', href: '/agent-organization-invitations' as Href, icon: icons.organization }]
-            : []),
+            : activeRole === 'property_owner'
+              ? [
+                { label: 'Organization registration', href: '/owner-organization' as Href, icon: icons.owner },
+                { label: 'Manage organization agents', href: '/owner-organization-agents' as Href, icon: icons.organization },
+              ]
+              : []),
           { label: 'Plans and subscriptions', href: '/subscription-plans', icon: icons.security },
         ],
       }] : []),

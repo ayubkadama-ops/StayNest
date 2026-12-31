@@ -416,7 +416,8 @@ CREATE TABLE listing_likes (
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (user_id, listing_id),
   CONSTRAINT fk_like_user FOREIGN KEY (user_id) REFERENCES users(id),
-  CONSTRAINT fk_like_listing FOREIGN KEY (listing_id) REFERENCES listings(id)
+  CONSTRAINT fk_like_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
+  INDEX idx_likes_recency_listing (created_at,listing_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS listing_duplicate_reviews (
@@ -441,7 +442,9 @@ CREATE TABLE listing_views (
   viewed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_view_listing FOREIGN KEY (listing_id) REFERENCES listings(id),
   CONSTRAINT fk_view_user FOREIGN KEY (viewer_user_id) REFERENCES users(id),
-  INDEX idx_views_listing (listing_id, viewed_at)
+  INDEX idx_views_listing (listing_id, viewed_at),
+  INDEX idx_views_recency_listing (viewed_at,listing_id),
+  INDEX idx_views_viewer_recency_listing (viewer_user_id,viewed_at,listing_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE posts (
@@ -507,6 +510,55 @@ CREATE TABLE search_alerts (
   INDEX idx_alerts_delivery (is_active, frequency, last_sent_at)
 ) ENGINE=InnoDB;
 
+CREATE TABLE recommendation_search_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  intent_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  search_area VARCHAR(120) NULL,
+  property_type VARCHAR(50) NULL,
+  transaction_type VARCHAR(20) NULL,
+  search_day DATE NOT NULL,
+  search_count SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+  last_searched_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_recommendation_search_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  UNIQUE KEY uq_recommendation_search_intent (user_id,intent_key,search_day),
+  INDEX idx_recommendation_search_user_time (user_id,last_searched_at),
+  INDEX idx_recommendation_search_area_time (search_area,last_searched_at),
+  INDEX idx_recommendation_search_type_time (property_type,transaction_type,last_searched_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE recommendation_search_event_queue (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT UNSIGNED NOT NULL,
+  intent_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  search_area VARCHAR(120) NULL,
+  property_type VARCHAR(50) NULL,
+  transaction_type VARCHAR(20) NULL,
+  search_day DATE NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_recommendation_search_queue_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_recommendation_search_queue_created (created_at,id),
+  INDEX idx_recommendation_search_queue_user (user_id,id)
+) ENGINE=InnoDB;
+
+CREATE TABLE recommendation_preferences (
+  user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_recommendation_preferences_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE recommendation_listing_feedback (
+  user_id BIGINT UNSIGNED NOT NULL,
+  listing_id BIGINT UNSIGNED NOT NULL,
+  feedback ENUM('not_interested') NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id,listing_id),
+  CONSTRAINT fk_recommendation_feedback_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_recommendation_feedback_listing FOREIGN KEY (listing_id) REFERENCES listings(id) ON DELETE CASCADE,
+  INDEX idx_recommendation_feedback_listing (listing_id,feedback)
+) ENGINE=InnoDB;
+
 CREATE TABLE bookings (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   booking_code CHAR(12) NOT NULL UNIQUE,
@@ -537,7 +589,9 @@ CREATE TABLE bookings (
   CONSTRAINT chk_booking_total CHECK (total_amount >= 0),
   INDEX idx_booking_listing_dates (listing_id, check_in, check_out, status),
   INDEX idx_booking_guest (guest_user_id, created_at),
-  INDEX idx_booking_host (host_user_id, status)
+  INDEX idx_booking_host (host_user_id, status),
+  INDEX idx_bookings_confirmed_discovery (status,confirmed_at,listing_id),
+  INDEX idx_bookings_discovery_requests (status,created_at,listing_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE booking_date_locks (

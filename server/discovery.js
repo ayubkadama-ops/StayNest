@@ -98,7 +98,7 @@ export function createDiscoveryPlan(input, { defaultLimit = 24, maxLimit = MAX_D
   if (filters.currency && !/^[A-Z]{3}$/.test(filters.currency)) {
     return { error: 'Choose a valid currency' };
   }
-  if (!['new', 'price_low', 'price_high', 'popular', 'relevance'].includes(filters.sort)) {
+  if (!['new', 'price_low', 'price_high', 'popular', 'relevance', 'recommended', 'spotlight'].includes(filters.sort)) {
     return { error: 'Choose a valid sort order' };
   }
 

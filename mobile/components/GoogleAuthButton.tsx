@@ -32,11 +32,7 @@ export default function GoogleAuthButton({ label, disabled = false, onCode, onEr
       if (error) throw new Error(error);
       const code = callback.searchParams.get('code');
       if (!code) throw new Error('Google sign-in did not return a valid sign-in code.');
-      if (process.env.EXPO_OS === 'web') {
-        await onCode(code);
-      } else {
-        await Linking.openURL(result.url);
-      }
+      await onCode(code);
     } catch (requestError: unknown) {
       onError(requestError instanceof Error ? requestError.message : 'Google sign-in could not be completed.');
     } finally {

@@ -4,7 +4,7 @@ import { emitProfessionalApprovalNotice, type ApprovalContact } from '@/constant
 
 export type RentalMode = '' | 'short_term' | 'long_term';
 export type ListingTransaction = '' | 'sale' | 'rent' | 'stay';
-export type ListingSort = 'new' | 'price_low' | 'price_high' | 'popular' | 'relevance';
+export type ListingSort = 'new' | 'price_low' | 'price_high' | 'popular' | 'relevance' | 'recommended' | 'spotlight';
 
 export type DiscoveryFilters = {
   q: string;
@@ -88,8 +88,10 @@ export type ListingSummary = {
   propertyGroupName: string | null;
   propertyGroupUnitCount: number | null;
   propertyGroupOwnerName: string | null;
+  isFeatured: boolean;
   saved: boolean | null;
   liked: boolean | null;
+  recommendationReason: string | null;
 };
 
 export type ListingMedia = {
@@ -97,6 +99,24 @@ export type ListingMedia = {
   mediaType: string | null;
   mediaUrl: string;
   caption: string | null;
+};
+
+export type RecommendedProfessional = {
+  id: number;
+  role: 'agent' | 'property_owner';
+  firstName: string;
+  lastName: string;
+  city: string | null;
+  profileImageUrl: string | null;
+  rating: number;
+  reviewCount: number;
+  listingCount: number;
+  identityVerified: boolean;
+  recommendationReason: string;
+};
+
+export type RecommendationPreferences = {
+  enabled: boolean;
 };
 
 export type SavedListing = {
@@ -1148,6 +1168,7 @@ export type AdminBusiness = {
   email: string;
   createdAt: string | null;
   directPublishEnabled: boolean;
+  publicProfileEnabled: boolean;
   identityStatus: string | null;
   documents: OwnerBusinessDocument[];
 };
@@ -1664,8 +1685,10 @@ function parseListing(value: unknown): ListingSummary {
     propertyGroupName: nullableString(value.propertyGroupName, 'property group name'),
     propertyGroupUnitCount: nullableNumber(value.propertyGroupUnitCount, 'property group unit count'),
     propertyGroupOwnerName: nullableString(value.propertyGroupOwnerName, 'property group owner name'),
+    isFeatured: nullableBoolean(value.isFeatured, 'sponsored placement') ?? false,
     saved: nullableBoolean(value.saved, 'saved state'),
     liked: nullableBoolean(value.liked, 'liked state'),
+    recommendationReason: nullableString(value.recommendationReason, 'recommendation reason'),
   };
 }
 
@@ -3638,6 +3661,125 @@ export async function createAgentPost(input: {
   }
 }
 
+export async function getRecommendedProfessionals(location = ''): Promise<RecommendedProfessional[]> {
+  const params = new URLSearchParams();
+  if (location.trim()) params.set('location', location.trim().slice(0, 100));
+  const suffix = params.size ? `?${params.toString()}` : '';
+  let payload: unknown;
+  try {
+    payload = await getJson(`/api/recommendations/professionals${suffix}`);
+  } catch (error) {
+    if (
+      !(error instanceof MarketplaceApiError)
+      || error.status !== 404
+      || !error.message.includes('Makazi Go API route not found')
+    ) {
+      throw error;
+    }
+
+    const [agentDirectory, ownerDirectory] = await Promise.all([
+      getAgentDirectory(1, '', 'popular'),
+      getOwnerDirectory(1, '', 'popular'),
+    ]);
+    const agents = agentDirectory.agents.map((agent): RecommendedProfessional => ({
+      id: agent.id,
+      role: 'agent',
+      firstName: agent.firstName,
+      lastName: agent.lastName,
+      city: agent.city,
+      profileImageUrl: agent.profileImageUrl,
+      rating: agent.rating,
+      reviewCount: agent.reviewCount,
+      listingCount: agent.listings,
+      identityVerified: false,
+      recommendationReason: 'Popular agent',
+    }));
+    const owners = ownerDirectory.owners.map((owner): RecommendedProfessional => ({
+      id: owner.id,
+      role: 'property_owner',
+      firstName: owner.firstName,
+      lastName: owner.lastName,
+      city: owner.city,
+      profileImageUrl: owner.profileImageUrl,
+      rating: 0,
+      reviewCount: 0,
+      listingCount: owner.propertyCount,
+      identityVerified: false,
+      recommendationReason: 'Active property owner',
+    }));
+    const professionals: RecommendedProfessional[] = [];
+    for (let index = 0; index < Math.max(agents.length, owners.length); index += 1) {
+      if (agents[index]) professionals.push(agents[index]);
+      if (owners[index]) professionals.push(owners[index]);
+      if (professionals.length >= 12) break;
+    }
+    return professionals;
+  }
+  if (!isRecord(payload) || !Array.isArray(payload.professionals)) {
+    throw new Error('The server returned invalid professional recommendations.');
+  }
+  return payload.professionals.map((value): RecommendedProfessional => {
+    if (!isRecord(value)) {
+      throw new Error('The server returned an invalid recommended professional.');
+    }
+    const role = nullableString(value.role, 'professional role');
+    if (role !== 'agent' && role !== 'property_owner') {
+      throw new Error('The server returned an unsupported professional role.');
+    }
+    const reason = nullableString(value.recommendationReason, 'recommendation reason');
+    if (!reason) {
+      throw new Error('The server returned a recommended professional without a reason.');
+    }
+    return {
+      id: requiredId(value.id),
+      role,
+      firstName: nullableString(value.firstName, 'professional first name') || '',
+      lastName: nullableString(value.lastName, 'professional last name') || '',
+      city: nullableString(value.city, 'professional city'),
+      profileImageUrl: nullableString(value.profileImageUrl, 'professional photo'),
+      rating: nullableNumber(value.rating, 'professional rating') || 0,
+      reviewCount: nullableNumber(value.reviewCount, 'professional review count') || 0,
+      listingCount: nullableNumber(value.listingCount, 'professional listing count') || 0,
+      identityVerified: value.identityVerified === true || value.identityVerified === 1,
+      recommendationReason: reason,
+    };
+  });
+}
+
+export async function getRecommendationPreferences(): Promise<RecommendationPreferences> {
+  const payload = await getJson('/api/me/recommendation-preferences');
+  if (!isRecord(payload) || typeof payload.enabled !== 'boolean') {
+    throw new Error('The server returned invalid recommendation preferences.');
+  }
+  return { enabled: payload.enabled };
+}
+
+export async function setRecommendationPersonalization(enabled: boolean): Promise<boolean> {
+  const payload = await csrfProtectedJson('/api/me/recommendation-preferences', 'PATCH', { enabled });
+  if (!isRecord(payload) || payload.enabled !== enabled) {
+    throw new Error('The server did not confirm the recommendation preference.');
+  }
+  return enabled;
+}
+
+export async function clearRecommendationHistory(): Promise<void> {
+  const payload = await csrfProtectedJson('/api/me/recommendation-history', 'DELETE');
+  if (!isRecord(payload) || payload.cleared !== true) {
+    throw new Error('The server did not confirm that recommendation history was cleared.');
+  }
+}
+
+export async function setListingNotInterested(listingId: number): Promise<void> {
+  const payload = await csrfProtectedJson('/api/recommendations/feedback', 'POST', {
+    listingId,
+    feedback: 'not_interested',
+  });
+  if (!isRecord(payload) || requiredId(payload.listingId) !== listingId
+    || payload.feedback !== 'not_interested') {
+    throw new Error('The server did not confirm recommendation feedback.');
+  }
+}
+
 export async function getSavedListings(): Promise<SavedListing[]> {
   const payload = await getJson('/api/account/saved-listings');
   if (!isRecord(payload) || !Array.isArray(payload.listings)) {
@@ -4464,7 +4606,8 @@ export async function getAdminBusinesses(status?: AdminBusinessStatus): Promise<
       ownerName: nullableString(value.owner_name, 'organization owner') || 'Unknown owner',
       email: nullableString(value.email, 'organization email') || '',
       createdAt: nullableString(value.created_at, 'organization creation time'),
-      directPublishEnabled: value.directPublishEnabled === true,
+      directPublishEnabled: value.directPublishEnabled === true || value.directPublishEnabled === 1,
+      publicProfileEnabled: value.publicProfileEnabled === true || value.publicProfileEnabled === 1,
       identityStatus: nullableString(value.identityStatus, 'owner identity status'),
       documents: Array.isArray(value.documents) ? value.documents.map((item): OwnerBusinessDocument => {
         if (!isRecord(item)) throw new Error('The server returned an invalid organization document.');
@@ -5449,7 +5592,21 @@ export async function discoverListings(filters: DiscoveryFilters, page = 1): Pro
   }
   params.set('sort', filters.sort);
 
-  const payload = await getJson(`/api/listings/discover?${params.toString()}`);
+  let payload: unknown;
+  try {
+    payload = await getJson(`/api/listings/discover?${params.toString()}`);
+  } catch (error) {
+    if (
+      !['recommended', 'spotlight'].includes(filters.sort)
+      || !(error instanceof MarketplaceApiError)
+      || error.status !== 400
+      || error.message !== 'Choose a valid sort order'
+    ) {
+      throw error;
+    }
+    params.set('sort', 'popular');
+    payload = await getJson(`/api/listings/discover?${params.toString()}`);
+  }
   if (!isRecord(payload) || !Array.isArray(payload.listings) || !isRecord(payload.pagination)) {
     throw new Error('The server returned an invalid listings response.');
   }

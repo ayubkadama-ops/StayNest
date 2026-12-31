@@ -24,7 +24,7 @@ export default function TopBarActions() {
   useEffect(() => {
     let active = true;
     let requestInFlight = false;
-    if (Platform.OS === 'web' || !user) {
+    if (!user) {
       setUnreadNotifications(0);
       return () => { active = false; };
     }
@@ -44,19 +44,19 @@ export default function TopBarActions() {
 
     void refreshCount();
     const interval = setInterval(() => {
-      if (AppState.currentState === 'active') void refreshCount();
+      if (Platform.OS === 'web' || AppState.currentState === 'active') void refreshCount();
     }, 10_000);
-    const appState = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refreshCount();
-    });
+    const appState = Platform.OS === 'web'
+      ? null
+      : AppState.addEventListener('change', (state) => {
+        if (state === 'active') void refreshCount();
+      });
     return () => {
       active = false;
       clearInterval(interval);
-      appState.remove();
+      appState?.remove();
     };
   }, [user?.id]);
-
-  if (Platform.OS === 'web') return null;
 
   return (
     <View pointerEvents="box-none" style={[styles.layer, { top: insets.top + 6 }]}>
@@ -66,33 +66,34 @@ export default function TopBarActions() {
           backgroundColor: colorScheme === 'dark' ? 'rgba(8,26,20,0.64)' : 'rgba(255,255,255,0.72)',
           borderColor: theme.surfaceBorder,
         }]}>
-        {user ? (
-          <AnimatedPressable
-            accessibilityLabel={unreadNotifications > 0
-              ? `Notifications, ${unreadNotifications} unread`
-              : 'Notifications'}
-            accessibilityRole="button"
-            onPress={() => {
-              if (!pathname.startsWith('/notifications')) router.push('/notifications');
-            }}
-            style={styles.action}>
-            <SymbolView
-              name={{ ios: 'bell', android: 'notifications', web: 'notifications' }}
-              size={21}
-              tintColor={theme.text}
-            />
-            {unreadNotifications > 0 ? (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
-              </View>
-            ) : null}
-          </AnimatedPressable>
-        ) : null}
         <AnimatedPressable
-          accessibilityLabel="Settings"
+          accessibilityLabel={unreadNotifications > 0
+            ? `Notifications, ${unreadNotifications} unread`
+            : 'Notifications'}
           accessibilityRole="button"
           onPress={() => {
-            if (pathname !== '/settings') router.push('/settings' as Href);
+            if (!pathname.startsWith('/notifications')) router.push('/notifications');
+          }}
+          style={styles.action}>
+          <SymbolView
+            name={{ ios: 'bell', android: 'notifications', web: 'notifications' }}
+            size={21}
+            tintColor={theme.text}
+          />
+          {unreadNotifications > 0 ? (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
+            </View>
+          ) : null}
+        </AnimatedPressable>
+        <AnimatedPressable
+          accessibilityLabel="Settings"
+          accessibilityHint="Open account and app settings"
+          accessibilityRole="button"
+          onPress={() => {
+            if (pathname !== '/settings') {
+              router.navigate('/settings' as Href);
+            }
           }}
           style={styles.action}>
           <SymbolView
