@@ -248,7 +248,17 @@ const safeMarkup=value=>{
 const setSafeMarkup=(element,markup)=>nativeInnerHTML.set.call(element,safeMarkup(markup));
 if(pageMain&&nativeInnerHTML)Object.defineProperty(pageMain,'innerHTML',{configurable:true,get:()=>nativeInnerHTML.get.call(pageMain),set:value=>setSafeMarkup(pageMain,value)});
 function stopLiveDialogRefresh(){clearInterval(window.stayNestDialogRefreshTimer);window.stayNestDialogRefreshTimer=null;window.stayNestOpenConversationId=null}
-function closeModal(){stopLiveDialogRefresh();modal.classList.remove('open');modal.querySelector('.modal')?.classList.remove('professional-workspace-modal');document.body.classList.remove('modal-open');currentListingDetailId=null}
+const ownerWorkspaceScreen=document.createElement('main');
+ownerWorkspaceScreen.id='ownerWorkspaceScreen';
+ownerWorkspaceScreen.className='owner-workspace-screen';
+ownerWorkspaceScreen.hidden=true;
+document.body.append(ownerWorkspaceScreen);
+function hideOwnerWorkspaceScreen(){
+  if(ownerWorkspaceScreen.contains(content))modalContentParent.append(content);
+  ownerWorkspaceScreen.hidden=true;
+  document.body.classList.remove('owner-workspace-page-open');
+}
+function closeModal(){stopLiveDialogRefresh();hideOwnerWorkspaceScreen();modal.classList.remove('open','owner-management-page');modal.querySelector('.modal')?.classList.remove('professional-workspace-modal','owner-management-screen');document.body.classList.remove('modal-open');currentListingDetailId=null}
 const identityRegistrationFields=`<fieldset class="identity-registration-fields" data-identity-fields hidden disabled><legend>Identity verification (required for owners and agents)</legend><p class="search-note">Submit the front and back of your NIDA or passport and a selfie holding the same document. Files are submitted securely for admin review.</p><div class="form-grid"><label>ID type<select name="documentType" data-identity-required><option value="national_id">Tanzanian NIDA</option><option value="passport">Passport</option></select></label><label>ID number<input name="idNumber" maxlength="40" data-identity-required></label><label>Full name as shown on ID<input name="fullName" maxlength="160" data-identity-required></label><label>Date of birth<input name="dateOfBirth" type="date" data-identity-required></label><label><span data-front-document-label>Front of NIDA (photo or PDF)</span><input name="document" type="file" accept="image/jpeg,image/png,application/pdf"></label><label><span data-back-document-label>Back of NIDA (photo or PDF)</span><input name="backDocument" type="file" accept="image/jpeg,image/png,application/pdf"></label><label>Capture front with camera<input name="documentCamera" type="file" accept="image/jpeg,image/png" capture="environment"></label><label>Capture back with camera<input name="backDocumentCamera" type="file" accept="image/jpeg,image/png" capture="environment"></label><label><span data-selfie-label>Selfie holding the NIDA</span><input name="selfie" type="file" accept="image/jpeg,image/png"></label><label>Take selfie with camera<input name="selfieCamera" type="file" accept="image/jpeg,image/png" capture="user"></label><label class="check-row form-wide"><input name="consent" type="checkbox" value="true" data-identity-required> I consent to secure identity processing and admin review.</label></div></fieldset>`;
 function setupIdentityRegistrationFields(form){
   const fieldset=form.querySelector('[data-identity-fields]');
@@ -311,7 +321,10 @@ function validateIdentityRegistration(form){
 }
 function openModal(html){
   stopLiveDialogRefresh();
+  hideOwnerWorkspaceScreen();
+  modal.classList.remove('owner-management-page');
   modal.querySelector('.modal')?.classList.remove('professional-workspace-modal');
+  modal.querySelector('.modal')?.classList.remove('owner-management-screen');
   setSafeMarkup(content,html);
   modal.classList.add('open');
   document.body.classList.add('modal-open');
@@ -338,6 +351,17 @@ function openModal(html){
     form.after(recovery);
   }
   if(content.querySelector('.message-list,.conversation-list,.live-notification-list'))startLiveDialogRefresh();
+}
+function openOwnerPage(html,onBack,backLabel='owner workspace'){
+  stopLiveDialogRefresh();
+  modal.classList.remove('open','owner-management-page');
+  modal.querySelector('.modal')?.classList.remove('professional-workspace-modal','owner-management-screen');
+  document.body.classList.remove('modal-open');
+  ownerWorkspaceScreen.hidden=false;
+  ownerWorkspaceScreen.append(content);
+  setSafeMarkup(content,`<div class="owner-management-content"><button type="button" class="outline-btn owner-page-back" data-owner-page-back>← Back to ${escapeHtml(backLabel)}</button>${html}</div>`);
+  document.body.classList.add('owner-workspace-page-open');
+  content.querySelector('[data-owner-page-back]')?.addEventListener('click',()=>onBack());
 }
 function liveMessageMarkup(message){
   const isMine=Number(message.senderId)===Number(currentUser?.id);
@@ -2417,7 +2441,7 @@ openAgentProfile=async function(id,owner=false){
     :`<span><strong>★ ${Number(profile.agentRating).toFixed(1)}</strong>rating</span><span><strong>${Number(profile.agentReviewCount||0)}</strong>verified reviews</span>`;
   const propertyOwnerProfile=Boolean(propertyOwner||Number(profile.isOwner)===1);
   const listingMarkup=listings.length?listings.map(listing=>`<article class="agent-listing-card ${listing.status==='pending_review'?'agent-listing-pending':''}" data-agent-listing-id="${escapeHtml(listing.id)}"><button type="button" class="agent-listing-cover"><img src="${escapeHtml(safeMediaUrl(listing.coverUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(listing.title)}" loading="lazy"><span>${listing.status==='pending_review'?'Pending review':'View listing'}</span></button><div><h3>${escapeHtml(listing.title)}</h3><p>${escapeHtml(listing.city||'Tanzania')} · ${escapeHtml(listing.currency||'TZS')} ${Number(listing.nightlyPrice||listing.monthlyPrice||listing.yearlyPrice||0).toLocaleString()}</p></div></article>`).join(''):'<div class="agent-post-empty">No listings available yet.</div>';
-  pageMain.innerHTML=`<section class="agent-page"><div class="agent-page-top"><button class="outline-btn" id="backHome">← Explore Makazi Go</button><span class="eyebrow">Makazi Go agent</span></div><div class="agent-page-hero"><img class="agent-page-avatar" src="${avatar}" alt="${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`)}"><div class="agent-page-copy"><p class="eyebrow">Verified property professional</p><h1>${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`)}${profile.badgeLabel?` ${agentBadge(profile.badgeLabel)}`:''}</h1><p class="agent-page-bio">${profile.agencyName?`${escapeHtml(profile.agencyName)} · `:''}${escapeHtml(profile.bio||'Curating places that feel like home.')}</p><div class="agent-page-stats">${ratingMarkup}<span><strong>${listings.length}</strong>listings</span><button class="profile-stat-link" id="followersStat"><strong>${profile.followers||0}</strong>followers</button><button class="profile-stat-link" id="followingStat"><strong>${profile.following||0}</strong>following</button></div><p class="agent-page-contact">${escapeHtml(profile.phone||'Phone not provided')} ${profile.email?`· ${escapeHtml(profile.email)}`:''}</p><div class="agent-profile-actions">${owner?'<button class="primary" id="createProfileListing">Create listing <span>→</span></button><button class="outline-btn" id="editProfileAction">Edit profile</button>':`<button class="primary" id="messageAgentAction">Message agent</button><button class="outline-btn" id="followAgentAction">${isFollowing?'Unfollow':'Follow agent'}</button>`}</div></div></div><section class="agent-page-reviews" aria-label="Verified guest reviews"><div class="agent-page-toolbar"><h2>Guest reviews</h2><span>${Number(profile.agentReviewCount||0)} published</span></div>${reviewMarkup}</section><div class="agent-page-toolbar"><h2>Listings</h2><span>${listings.length} ${listings.length===1?'home':'homes'}</span></div><div class="agent-listing-grid">${listingMarkup}</div></section>`;
+  pageMain.innerHTML=`<section class="agent-page"><div class="agent-page-top"><button class="outline-btn" id="backHome">← Explore Makazi Go</button><span class="eyebrow">Makazi Go agent</span></div><div class="agent-page-hero"><img class="agent-page-avatar ${propertyOwnerProfile?'owner-story-avatar':''}" src="${avatar}" alt="${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`)}"><div class="agent-page-copy"><p class="eyebrow">${propertyOwnerProfile?'Property owner':'Verified property professional'}</p><h1>${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`)}${propertyOwnerProfile?'<span class="owner-profile-indicator">Property owner</span>':''}${profile.badgeLabel?` ${agentBadge(profile.badgeLabel)}`:''}</h1><p class="agent-page-bio">${profile.agencyName?`${escapeHtml(profile.agencyName)} · `:''}${escapeHtml(profile.bio||'Curating places that feel like home.')}</p><div class="agent-page-stats">${ratingMarkup}<span><strong>${listings.length}</strong>listings</span><button class="profile-stat-link" id="followersStat"><strong>${profile.followers||0}</strong>followers</button><button class="profile-stat-link" id="followingStat"><strong>${profile.following||0}</strong>following</button></div><p class="agent-page-contact">${escapeHtml(profile.phone||'Phone not provided')} ${profile.email?`· ${escapeHtml(profile.email)}`:''}</p><div class="agent-profile-actions">${owner?'<button class="primary" id="createProfileListing">Create listing <span>→</span></button><button class="outline-btn" id="editProfileAction">Edit profile</button>':propertyOwnerProfile?'<button class="primary" id="messageAgentAction">Message owner</button>':`<button class="primary" id="messageAgentAction">Message agent</button><button class="outline-btn" id="followAgentAction">${isFollowing?'Unfollow':'Follow agent'}</button>`}</div></div></div><section class="agent-page-reviews" aria-label="Verified guest reviews"><div class="agent-page-toolbar"><h2>Guest reviews</h2><span>${Number(profile.agentReviewCount||0)} published</span></div>${reviewMarkup}</section><div class="agent-page-toolbar"><h2>Listings</h2><span>${listings.length} ${listings.length===1?'home':'homes'}</span></div><div class="agent-listing-grid">${listingMarkup}</div></section>`;
   if(propertyOwnerProfile){
     const publicOrganizations=Array.isArray(result.organizations)?result.organizations:[];
     if(publicOrganizations.length){
@@ -2804,8 +2828,7 @@ function openOwnerPropertyGroupCreator(organizations=[]){
 }
 
 async function openOwnerWorkspace(){
-  openModal('<section class="professional-workspace" role="status"><p class="eyebrow">Property owner workspace</p><h2>Loading your workspace…</h2><p class="professional-workspace-intro">Loading your properties, organizations, and owner plan.</p></section>');
-  modal.querySelector('.modal')?.classList.add('professional-workspace-modal');
+  openOwnerPage('<section class="professional-workspace" role="status"><p class="eyebrow">Property owner workspace</p><h2>Loading your workspace…</h2><p class="professional-workspace-intro">Loading your properties, organizations, and owner plan.</p></section>',()=>closeModal());
   try{
     const [dashboard,catalog,propertyGroupResult,entitlementResponse,accessRequestResponse]=await Promise.all([
       apiJson('/api/owner/dashboard'),
@@ -2923,7 +2946,7 @@ async function openOwnerWorkspace(){
       }catch(error){showToast(error.message,'error');button.disabled=false}
     }));
   }catch(error){
-    openModal(`<p class="eyebrow">Property owner workspace</p><h2>Workspace unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message)}</p><button class="primary" id="retryOwnerWorkspace">Try again</button>`);
+    openOwnerPage(`<p class="eyebrow">Property owner workspace</p><h2>Workspace unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message)}</p><button class="primary" id="retryOwnerWorkspace">Try again</button>`,()=>closeModal());
     content.querySelector('#retryOwnerWorkspace')?.addEventListener('click',()=>void openOwnerWorkspace());
   }
 }
@@ -2954,17 +2977,26 @@ async function openOwnerOrganizationManager(businessId){
     </article>`).join('')||'<p class="professional-empty">No agents are currently assigned.</p>':'';
     openModal(`<p class="eyebrow">Owner workspace</p><h2>${organization?'Manage organization':'Register an organization'}</h2>
       <p class="modal-intro">${organization?`${escapeHtml(organization.legalName)} · ${escapeHtml(organization.status.replaceAll('_',' '))}`:`${catalog.organizations.length} of ${catalog.organizationLimit} organizations used on ${escapeHtml(catalog.subscription?.planName||'your current owner plan')}.`}</p>
-      <form id="ownerOrganizationForm" enctype="multipart/form-data">
-        <label>Registered organization name<input name="legalName" maxlength="190" required value="${escapeHtml(organization?.legalName||'')}"></label>
-        <label>Registration number<input name="registrationNumber" maxlength="100" required value="${escapeHtml(organization?.registrationNumber||'')}"></label>
-        <label>Business license number<input name="licenseNumber" maxlength="100" required value="${escapeHtml(organization?.licenseNumber||'')}"></label>
-        <label>TRA / tax identifier<input name="taxIdentifier" maxlength="100" required value="${escapeHtml(organization?.taxIdentifier||'')}"></label>
-        <label>Country code<input name="countryCode" maxlength="2" required value="${escapeHtml(organization?.countryCode||'TZ')}"></label>
+      ${organization?`<section class="professional-workspace-section" aria-label="Submitted registration details">
+        <h3>Submitted registration · view only</h3>
+        <p><strong>Registered name:</strong> ${escapeHtml(organization.legalName)}</p>
+        <p><strong>Registration number:</strong> ${escapeHtml(organization.registrationNumber||'Not provided')}</p>
+        <p><strong>Business license:</strong> ${escapeHtml(organization.licenseNumber||'Not provided')}</p>
+        <p><strong>TRA / tax identifier:</strong> ${escapeHtml(organization.taxIdentifier||'Not provided')}</p>
+        <p><strong>Country:</strong> ${escapeHtml(organization.countryCode||'Not provided')}</p>
+        <p class="professional-help">Submitted registration details and documents are locked while this application is under review.</p>
+        <ul class="owner-submitted-documents">${(organization.documents||[]).map(document=>`<li>${escapeHtml(document.documentType.replaceAll('_',' '))} · ${escapeHtml(document.filename)}</li>`).join('')||'<li>Submitted documents are being processed.</li>'}</ul>
+      </section>`:`<form id="ownerOrganizationForm" enctype="multipart/form-data">
+        <label>Registered organization name<input name="legalName" maxlength="190" required></label>
+        <label>Registration number<input name="registrationNumber" maxlength="100" required></label>
+        <label>Business license number<input name="licenseNumber" maxlength="100" required></label>
+        <label>TRA / tax identifier<input name="taxIdentifier" maxlength="100" required></label>
+        <label>Country code<input name="countryCode" maxlength="2" required value="TZ"></label>
         ${ownerDocumentFields.map(([key,label])=>`<label>${escapeHtml(label)}<input name="${key}" type="file" accept="application/pdf,image/jpeg,image/png" required></label>`).join('')}
-        <p class="professional-help">Registration documents are stored privately and reviewed by authorized administrators. Updating documents returns the organization to review.</p>
+        <p class="professional-help">Registration documents are stored privately and reviewed by authorized administrators. Submitted details cannot be edited.</p>
         <p class="form-error" role="alert"></p>
-        <button type="submit" class="primary">${organization?'Update registration documents':'Submit organization for review'}</button>
-      </form>
+        <button type="submit" class="primary">Submit organization for review</button>
+      </form>`}
       ${organization?`<section class="professional-workspace-section">
         <h3>Public profile</h3>
         <div class="owner-organization-profile-photo"><img src="${escapeHtml(safeMediaUrl(organization.profileImageUrl))}" alt="${escapeHtml(organization.legalName)} profile"><label>Organization profile photo<input id="ownerOrganizationProfileImage" type="file" accept="image/jpeg,image/png,image/webp,image/avif"></label><button type="button" class="outline-btn" id="ownerOrganizationProfileImageSave">Save profile photo</button></div>
@@ -3031,6 +3063,7 @@ async function openOwnerOrganizationManager(businessId){
     content.querySelectorAll('[data-org-property]').forEach(input=>input.addEventListener('change',async()=>{
       input.disabled=true;
       try{
+        ${organization.status!=='verified'?'<p class="professional-help">Public sharing unlocks after Makazi Go administrators verify the submitted organization documents.</p>':''}
         const csrf=(await apiJson('/api/auth/csrf')).token;
         await apiJson(`/api/owner/organizations/${organization.id}/properties/${input.dataset.orgProperty}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({linked:input.checked})});
         showToast(input.checked?'Property linked.':'Property removed from organization.');

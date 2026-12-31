@@ -13,6 +13,9 @@ test('owner directory bounds search and accepts only known sort orders', () => {
   assert.equal(plan.query.length, 100);
   assert.equal(plan.like, `%${plan.query}%`);
   assert.equal(plan.orderBy, 'organizationCount DESC, rankScore DESC, u.id DESC');
+  for (const sort of ['popular', 'name', 'newest', 'organizations']) {
+    assert.equal(createProfessionalDirectoryPlan({ sort }).sort, sort);
+  }
   assert.match(createProfessionalDirectoryPlan({ sort: 'unknown; DROP TABLE users' }).error, /sort order/);
 });
 

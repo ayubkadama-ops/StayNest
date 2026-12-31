@@ -107,6 +107,9 @@ export default function PersistentNavigation() {
   const [unreadMessages, setUnreadMessages] = useState(0);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 96);
+  const accountRoleColor = user?.roles.includes('property_owner')
+    ? '#22c777'
+    : user?.roles.includes('agent') ? '#e2aa32' : '#4d8cf0';
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -261,7 +264,10 @@ export default function PersistentNavigation() {
                     accessible={false}
                     onError={() => setAvatarFailed(true)}
                     source={{ uri: avatarUrl }}
-                    style={[styles.accountAvatar, { borderColor: theme.surfaceBorder }]}
+                    style={[styles.accountAvatar, {
+                      borderColor: accountRoleColor,
+                      shadowColor: accountRoleColor,
+                    }]}
                   />
                 ) : (
                   <SymbolView
@@ -327,9 +333,13 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    borderWidth: 2,
+    borderWidth: 2.5,
     borderColor: '#ffffff',
     backgroundColor: '#e5eee8',
+    shadowOpacity: 0.65,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 5,
   },
   navIconWrap: { position: 'relative', alignItems: 'center', justifyContent: 'center' },
   unreadBadge: {

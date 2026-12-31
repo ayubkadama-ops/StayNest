@@ -168,23 +168,25 @@ export default function AgentProfileScreen() {
       ) : profile ? (
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.profileCard}>
-            {profile.profileImageUrl && !avatarFailed ? (
-              <Image
-                onError={() => setAvatarFailed(true)}
-                source={{ uri: resolveMediaUrl(profile.profileImageUrl, 320) ?? undefined }}
-                style={styles.avatar}
-              />
-            ) : (
-              <View style={styles.avatarFallback}>
-                <Text style={styles.avatarInitials}>
-                  {[profile.firstName, profile.lastName].filter(Boolean).map((part) => part[0]).join('').toUpperCase() || 'MG'}
-                </Text>
-              </View>
-            )}
+            <View style={[styles.storyAvatarRing, profile.isOwner ? styles.ownerStoryAvatarRing : styles.agentStoryAvatarRing]}>
+              {profile.profileImageUrl && !avatarFailed ? (
+                <Image
+                  onError={() => setAvatarFailed(true)}
+                  source={{ uri: resolveMediaUrl(profile.profileImageUrl, 320) ?? undefined }}
+                  style={styles.avatar}
+                />
+              ) : (
+                <View style={[styles.avatarFallback, profile.isOwner && styles.ownerAvatarFallback]}>
+                  <Text style={styles.avatarInitials}>
+                    {[profile.firstName, profile.lastName].filter(Boolean).map((part) => part[0]).join('').toUpperCase() || 'MG'}
+                  </Text>
+                </View>
+              )}
+            </View>
             <Text accessibilityRole="header" style={styles.name}>
               {[profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Makazi Go professional'}
             </Text>
-            <Text style={styles.roleLabel}>{profile.isOwner ? 'Property owner' : 'Property professional'}</Text>
+            <Text style={[styles.roleLabel, profile.isOwner && styles.ownerRoleLabel]}>{profile.isOwner ? 'Property owner' : 'Property professional'}</Text>
             {profile.agencyName ? <Text style={styles.bodyText}>{profile.agencyName}</Text> : null}
             {profile.badgeLabel ? (
               <VerifiedBadge label={profile.badgeLabel} />
@@ -196,8 +198,8 @@ export default function AgentProfileScreen() {
             )}
             <View style={styles.profileStats}>
               <Text style={styles.stat}>{profile.listings.length} listings</Text>
-              <Text style={styles.stat}>{profile.followers} followers</Text>
-              <Text style={styles.stat}>{profile.followingCount} following</Text>
+              {!profile.isOwner ? <Text style={styles.stat}>{profile.followers} followers</Text> : null}
+              {!profile.isOwner ? <Text style={styles.stat}>{profile.followingCount} following</Text> : null}
             </View>
             {profile.city ? <Text style={styles.bodyText}>{profile.city}</Text> : null}
             {profile.bio ? <Text style={styles.bodyText}>{profile.bio}</Text> : null}
@@ -242,16 +244,18 @@ export default function AgentProfileScreen() {
               </View>
             ) : user?.id !== profile.id ? (
               <View style={styles.profileActions}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: profile.following, disabled: updatingFollow }}
-                  disabled={updatingFollow}
-                  onPress={() => void toggleFollow()}
-                  style={styles.followButton}>
-                  <Text style={styles.followButtonText}>
-                    {updatingFollow ? 'Saving…' : profile.following ? 'Following' : 'Follow agent'}
-                  </Text>
-                </Pressable>
+                {!profile.isOwner ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: profile.following, disabled: updatingFollow }}
+                    disabled={updatingFollow}
+                    onPress={() => void toggleFollow()}
+                    style={styles.followButton}>
+                    <Text style={styles.followButtonText}>
+                      {updatingFollow ? 'Saving…' : profile.following ? 'Following' : 'Follow agent'}
+                    </Text>
+                  </Pressable>
+                ) : null}
                 <Link
                   href={{
                     pathname: '/compose-message',
@@ -392,11 +396,16 @@ const styles = StyleSheet.create({
   followButtonText: { color: '#087f5b', fontSize: 14, fontWeight: '700' },
   messageButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 6, paddingHorizontal: 15, borderRadius: 11, backgroundColor: '#087f5b' },
   messageButtonText: { color: '#fff', fontSize: 14, fontWeight: '700' },
+  storyAvatarRing: { width: 88, height: 88, alignItems: 'center', justifyContent: 'center', borderRadius: 44, borderWidth: 3, padding: 3 },
+  ownerStoryAvatarRing: { borderColor: '#20c779', shadowColor: '#20c779', shadowOpacity: 0.62, shadowRadius: 11, shadowOffset: { width: 0, height: 0 }, elevation: 7 },
+  agentStoryAvatarRing: { borderColor: '#d5a530', shadowColor: '#d5a530', shadowOpacity: 0.4, shadowRadius: 8, shadowOffset: { width: 0, height: 0 }, elevation: 4 },
   avatar: { width: 76, height: 76, borderRadius: 38, backgroundColor: '#e8f3ec' },
   avatarFallback: { width: 76, height: 76, alignItems: 'center', justifyContent: 'center', borderRadius: 38, backgroundColor: '#d9eee2' },
+  ownerAvatarFallback: { backgroundColor: '#d9f6e5' },
   avatarInitials: { color: '#087f5b', fontSize: 24, fontWeight: '800' },
   name: { color: '#173222', fontSize: 24, fontWeight: '800' },
-  roleLabel: { color: '#087f5b', fontSize: 13, fontWeight: '700' },
+  roleLabel: { overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, color: '#8a6211', backgroundColor: '#fff5d8', fontSize: 13, fontWeight: '800' },
+  ownerRoleLabel: { color: '#087f5b', backgroundColor: '#e0f8e9', borderWidth: 1, borderColor: '#91e5b3' },
   profileStats: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 4 },
   stat: { color: '#53665b', fontSize: 13, fontWeight: '700' },
   contactButton: { minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 13, borderRadius: 10, backgroundColor: '#eaf3ed' },

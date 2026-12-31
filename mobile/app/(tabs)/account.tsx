@@ -82,6 +82,9 @@ export default function AccountScreen() {
     .filter(Boolean)
     .join('')
     .toUpperCase() || 'MG';
+  const accountRoleColor = user?.roles.includes('property_owner')
+    ? '#22c777'
+    : user?.roles.includes('agent') ? '#e2aa32' : '#4d8cf0';
 
   const finishSignIn = async (signedInUser: SessionUser) => {
     void playHaptic('success');
@@ -392,18 +395,20 @@ export default function AccountScreen() {
               </View>
             ) : null}
             <View style={styles.identityRow}>
-              {avatarUrl && !avatarFailed ? (
-                <Image
-                  accessibilityLabel="Account profile photo"
-                  onError={() => setAvatarFailed(true)}
-                  source={{ uri: avatarUrl }}
-                  style={styles.accountAvatar}
-                />
-              ) : (
-                <View accessibilityLabel="Account avatar fallback" style={styles.avatarFallback}>
-                  <Text style={styles.avatarInitials}>{initials}</Text>
-                </View>
-              )}
+              <View style={[styles.accountStoryRing, { borderColor: accountRoleColor, shadowColor: accountRoleColor }]}>
+                {avatarUrl && !avatarFailed ? (
+                  <Image
+                    accessibilityLabel="Account profile photo"
+                    onError={() => setAvatarFailed(true)}
+                    source={{ uri: avatarUrl }}
+                    style={styles.accountAvatar}
+                  />
+                ) : (
+                  <View accessibilityLabel="Account avatar fallback" style={[styles.avatarFallback, { borderColor: accountRoleColor }]}>
+                    <Text style={styles.avatarInitials}>{initials}</Text>
+                  </View>
+                )}
+              </View>
               <View style={styles.identityCopy}>
                 <Text style={styles.name}>
                   {[user.firstName, user.lastName].filter(Boolean).join(' ') || 'Makazi Go account'}
@@ -845,8 +850,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
-  accountAvatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: '#e5eee8' },
-  avatarFallback: { width: 58, height: 58, alignItems: 'center', justifyContent: 'center', borderRadius: 29, backgroundColor: '#e5eee8' },
+  accountStoryRing: { width: 66, height: 66, alignItems: 'center', justifyContent: 'center', borderRadius: 33, borderWidth: 3, padding: 2, shadowOpacity: 0.62, shadowRadius: 11, shadowOffset: { width: 0, height: 0 }, elevation: 6 },
+  accountAvatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#e5eee8' },
+  avatarFallback: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, borderWidth: 2, backgroundColor: '#e5eee8' },
   avatarInitials: { color: '#087f5b', fontSize: 16, fontWeight: '800' },
   identityCopy: { flex: 1 },
   adminAccessNotice: { marginTop: 8, color: '#705714', fontSize: 12, lineHeight: 18 },

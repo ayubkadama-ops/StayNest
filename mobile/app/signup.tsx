@@ -502,7 +502,7 @@ export default function SignupScreen() {
                   accessibilityRole="radio"
                   accessibilityState={{ checked: form.role === 'tenant' }}
                   onPress={() => setForm((current) => ({ ...current, role: 'tenant' }))}
-                  style={[styles.roleOption, form.role === 'tenant' && styles.roleOptionSelected]}>
+                  style={[styles.roleOption, styles.tenantRoleOption, form.role === 'tenant' && styles.tenantRoleOptionSelected]}>
                   <Text style={styles.roleTitle}>Tenant</Text>
                   <Text style={styles.roleDescription}>
                     Find a place, request a stay, and contact agents.
@@ -512,7 +512,7 @@ export default function SignupScreen() {
                   accessibilityRole="radio"
                   accessibilityState={{ checked: form.role === 'agent' }}
                   onPress={() => setForm((current) => ({ ...current, role: 'agent' }))}
-                  style={[styles.roleOption, form.role === 'agent' && styles.roleOptionSelected]}>
+                  style={[styles.roleOption, styles.agentRoleOption, form.role === 'agent' && styles.agentRoleOptionSelected]}>
                   <Text style={styles.roleTitle}>Property agent</Text>
                   <Text style={styles.roleDescription}>
                     Share listings and respond to customer enquiries.
@@ -522,7 +522,7 @@ export default function SignupScreen() {
                   accessibilityRole="radio"
                   accessibilityState={{ checked: form.role === 'property_owner' }}
                   onPress={() => setForm((current) => ({ ...current, role: 'property_owner' }))}
-                  style={[styles.roleOption, form.role === 'property_owner' && styles.roleOptionSelected]}>
+                  style={[styles.roleOption, styles.ownerRoleOption, form.role === 'property_owner' && styles.ownerRoleOptionSelected]}>
                   <Text style={styles.roleTitle}>Property owner</Text>
                   <Text style={styles.roleDescription}>
                     Advertise your own property and manage enquiries.
@@ -911,15 +911,17 @@ const styles = StyleSheet.create({
   roleOption: {
     marginTop: 8,
     padding: 14,
-    borderRadius: 12,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: '#aebdb4',
     backgroundColor: '#ffffff',
   },
-  roleOptionSelected: {
-    borderColor: '#087f5b',
-    backgroundColor: '#e8f3ec',
-  },
+  tenantRoleOption: { borderColor: '#98b7ed' },
+  agentRoleOption: { borderColor: '#e6c46b' },
+  ownerRoleOption: { borderColor: '#85d6a5' },
+  tenantRoleOptionSelected: { borderWidth: 2, borderColor: '#4d8cf0', backgroundColor: '#eef5ff', shadowColor: '#4d8cf0', shadowOpacity: 0.24, shadowRadius: 8, elevation: 3 },
+  agentRoleOptionSelected: { borderWidth: 2, borderColor: '#d49b20', backgroundColor: '#fff8e6', shadowColor: '#d49b20', shadowOpacity: 0.24, shadowRadius: 8, elevation: 3 },
+  ownerRoleOptionSelected: { borderWidth: 2, borderColor: '#20b96e', backgroundColor: '#eafbf1', shadowColor: '#20b96e', shadowOpacity: 0.3, shadowRadius: 9, elevation: 4 },
   roleTitle: {
     color: '#102b20',
     fontSize: 15,

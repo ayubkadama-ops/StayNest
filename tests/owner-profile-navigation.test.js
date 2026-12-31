@@ -33,17 +33,18 @@ test('web navigation opens the public owner directory and owner profiles survive
   assert.match(source, /view=owner&owner=\$\{encodeURIComponent\(id\)\}/);
 });
 
-test('owner workspace opens a wide loading dialog before fetching data', () => {
+test('owner workspace opens a full-page loading screen before fetching data', () => {
   const workspace = source.slice(
     source.indexOf('async function openOwnerWorkspace(){'),
     source.indexOf('async function openOwnerOrganizationManager'),
   );
-  const loadingDialog = workspace.indexOf('openModal(');
+  const loadingScreen = workspace.indexOf('openOwnerPage(');
   const firstRequest = workspace.indexOf("apiJson('/api/owner/dashboard')");
 
-  assert.notEqual(loadingDialog, -1);
-  assert.ok(loadingDialog < firstRequest);
-  assert.match(workspace, /classList\.add\('professional-workspace-modal'\)/);
+  assert.notEqual(loadingScreen, -1);
+  assert.ok(loadingScreen < firstRequest);
+  assert.match(source, /ownerWorkspaceScreen\.append\(content\)/);
+  assert.match(source, /document\.body\.classList\.add\('owner-workspace-page-open'\)/);
 });
 
 test('private owners can open their own profile while public visitors remain blocked', () => {

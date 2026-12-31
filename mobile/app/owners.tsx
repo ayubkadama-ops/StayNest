@@ -14,6 +14,7 @@ import { Link } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -31,8 +32,10 @@ const directorySorts = [
 ] as const;
 
 export default function OwnersScreen() {
+  const { user } = useAuth();
   const colorScheme = useColorScheme();
   const isDark = colorScheme === 'dark';
+  const isOwner = user?.roles.includes('property_owner') === true;
   const baseTheme = Colors[colorScheme];
   const theme = {
     text: baseTheme.text,
@@ -181,8 +184,21 @@ export default function OwnersScreen() {
           refreshControl={<RefreshControl onRefresh={() => { setRefreshing(true); setRetryKey((key) => key + 1); }} refreshing={refreshing} tintColor={theme.tint} />}
           ListEmptyComponent={(
             <View style={styles.centered}>
-              <Text style={[styles.emptyTitle, { color: theme.text }]}>No public owners match</Text>
-              <Text style={[styles.bodyText, { color: theme.textMuted }]}>Try a different name, city, or organization.</Text>
+              <Text style={[styles.emptyTitle, { color: theme.text }]}>
+                {query.trim() ? 'No public owners match' : 'No public owner profiles yet'}
+              </Text>
+              <Text style={[styles.bodyText, { color: theme.textMuted }]}>
+                {query.trim()
+                  ? 'Try a different name, city, or organization.'
+                  : 'Property owners appear here after they enable their public profile. Private profiles stay hidden.'}
+              </Text>
+              {!query.trim() && isOwner ? (
+                <Link href="/owner-workspace" asChild>
+                  <Pressable accessibilityRole="link" style={StyleSheet.flatten([styles.emptyAction, { backgroundColor: theme.surface, borderColor: theme.surfaceBorder }])}>
+                    <Text style={[styles.emptyActionText, { color: theme.tint }]}>Manage public profile</Text>
+                  </Pressable>
+                </Link>
+              ) : null}
             </View>
           )}
           renderItem={({ item }) => (
@@ -245,6 +261,8 @@ const styles = StyleSheet.create({
   retryButton: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 11 },
   retryText: { fontWeight: '700' },
   emptyTitle: { fontSize: 17, fontWeight: '800' },
+  emptyAction: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 14, borderWidth: 1, borderRadius: 12 },
+  emptyActionText: { fontSize: 13, fontWeight: '800' },
   footer: { paddingVertical: 16, gap: 8 },
   loadMoreButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderRadius: 13 },
   loadMoreText: { fontSize: 14, fontWeight: '700' },

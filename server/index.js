@@ -3419,31 +3419,9 @@ const saveOwnerOrganization = async (req, res, next) => {
       await connection.rollback();
       return res.status(404).json({ error: 'Organization not found.' });
     }
-    if (!existing) {
-      await assertPlanLimit(
-        connection,
-        entitlements,
-        'max_organizations',
-        entitlements.usage.organizations,
-      );
-    }
-    let businessId;
     if (existing) {
-      businessId = Number(existing.id);
-      await connection.execute(
-        `UPDATE businesses SET legal_name=?, registration_number=?, license_number=?, tax_identifier=?,
-         country_code=?, status='pending', direct_publish_enabled=FALSE,
-         public_profile_enabled=FALSE WHERE id=?`,
-        [legalName, registrationNumber, licenseNumber, taxIdentifier, countryCode, businessId]
-      );
-    } else {
-      const [created] = await connection.execute(
-        `INSERT INTO businesses
-         (business_type, owner_user_id, legal_name, registration_number, license_number, tax_identifier, country_code, status)
-         VALUES ('owner', ?, ?, ?, ?, ?, ?, 'pending')`,
-        [req.session.user.id, legalName, registrationNumber, licenseNumber, taxIdentifier, countryCode]
-      );
-      businessId = Number(created.insertId);
+      await connection.rollback();
+      return res.status(409).json({ error: 'Submitted organization registration details and documents are view-only. Contact Makazi Go support if a correction is required.' });
     }
     for (const documentType of OWNER_BUSINESS_DOCUMENT_TYPES) {
       const stored = await storePrivateDocument(files[documentType], req.session.user.id);
@@ -3498,6 +3476,19 @@ app.patch('/api/owner/organizations/:id', requireAuth, requireRole('property_own
     const [[business]] = await pool.execute(
       "SELECT id, status FROM businesses WHERE id=? AND owner_user_id=? AND business_type='owner'",
       [businessId, req.session.user.id]
+    await assertPlanLimit(
+      connection,
+      entitlements,
+      'max_organizations',
+      entitlements.usage.organizations,
+    );
+    const [created] = await connection.execute(
+      `INSERT INTO businesses
+       (business_type, owner_user_id, legal_name, registration_number, license_number, tax_identifier, country_code, status)
+       VALUES ('owner', ?, ?, ?, ?, ?, ?, 'pending')`,
+      [req.session.user.id, legalName, registrationNumber, licenseNumber, taxIdentifier, countryCode]
+    );
+    const businessId = Number(created.insertId);
     );
     if (!business) return res.status(404).json({ error: 'Organization not found.' });
     if (req.body.publicProfileEnabled && business.status !== 'verified') {

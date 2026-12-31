@@ -402,45 +402,60 @@ export default function OwnerOrganizationScreen() {
           </View>
         ) : null}
 
-        {registrationMode ? <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Registration and verification</Text>
-          {organization?.documents.map((document) => (
-            <Text key={document.id} style={styles.meta}>✓ {document.documentType.replace(/_/g, ' ')} · {document.filename}</Text>
-          ))}
-          {([
-            ['Registered organization name', 'legalName'],
-            ['Registration number', 'registrationNumber'],
-            ['Business license number', 'licenseNumber'],
-            ['TRA / tax identifier', 'taxIdentifier'],
-            ['Country code', 'countryCode'],
-          ] as const).map(([label, key]) => (
-            <Field
-              key={key}
-              label={label}
-              value={form[key as keyof typeof form]}
-              onChangeText={(value) => setForm((current) => ({ ...current, [key]: key === 'countryCode' ? value.toUpperCase().slice(0, 2) : value }))}
-            />
-          ))}
-          <Text style={styles.note}>Upload current, legible copies. Updating a verified application sends it back for review and hides its public profile until re-approved.</Text>
-          {requiredDocuments.map(({ key, label }) => (
-            <Pressable accessibilityRole="button" key={key} onPress={() => void pickDocument(key)} style={styles.secondaryButton}>
-              <Text style={styles.secondaryText}>{documents[key]?.filename || `Choose ${label}`}</Text>
+        {registrationMode ? organization ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Submitted registration · view only</Text>
+            <Text style={styles.meta}>Registered name: {organization.legalName}</Text>
+            <Text style={styles.meta}>Registration number: {organization.registrationNumber || 'Not provided'}</Text>
+            <Text style={styles.meta}>Business license: {organization.licenseNumber || 'Not provided'}</Text>
+            <Text style={styles.meta}>TRA / tax identifier: {organization.taxIdentifier || 'Not provided'}</Text>
+            <Text style={styles.meta}>Country: {organization.countryCode || 'Not provided'}</Text>
+            {organization.documents.map((document) => (
+              <Text key={document.id} style={styles.meta}>✓ {document.documentType.replace(/_/g, ' ')} · {document.filename}</Text>
+            ))}
+            <Text style={styles.note}>Submitted registration details and documents are locked while this application is under review.</Text>
+            <Link href={`/owner-organization?businessId=${organization.id}` as Href} asChild>
+              <Pressable accessibilityRole="link" style={styles.secondaryButton}>
+                <Text style={styles.secondaryText}>Back to organization settings</Text>
+              </Pressable>
+            </Link>
+          </View>
+        ) : (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Registration and verification</Text>
+            {([
+              ['Registered organization name', 'legalName'],
+              ['Registration number', 'registrationNumber'],
+              ['Business license number', 'licenseNumber'],
+              ['TRA / tax identifier', 'taxIdentifier'],
+              ['Country code', 'countryCode'],
+            ] as const).map(([label, key]) => (
+              <Field
+                key={key}
+                label={label}
+                value={form[key as keyof typeof form]}
+                onChangeText={(value) => setForm((current) => ({ ...current, [key]: key === 'countryCode' ? value.toUpperCase().slice(0, 2) : value }))}
+              />
+            ))}
+            <Text style={styles.note}>Upload current, legible copies. Submitted organization details cannot be edited.</Text>
+            {requiredDocuments.map(({ key, label }) => (
+              <Pressable accessibilityRole="button" key={key} onPress={() => void pickDocument(key)} style={styles.secondaryButton}>
+                <Text style={styles.secondaryText}>{documents[key]?.filename || `Choose ${label}`}</Text>
+              </Pressable>
+            ))}
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy || organizations.length >= organizationLimit}
+              onPress={() => void saveOrganization()}
+              style={[styles.primaryButton, (busy || organizations.length >= organizationLimit) && styles.disabled]}>
+              {busy
+                ? <ActivityIndicator color="#fff" />
+                : <Text style={styles.primaryText}>
+                  {organizations.length >= organizationLimit ? 'Organization plan limit reached' : 'Submit organization registration'}
+                </Text>}
             </Pressable>
-          ))}
-          <Pressable
-            accessibilityRole="button"
-            disabled={busy || (!organization && organizations.length >= organizationLimit)}
-            onPress={() => void saveOrganization()}
-            style={[styles.primaryButton, (busy || (!organization && organizations.length >= organizationLimit)) && styles.disabled]}>
-            {busy
-              ? <ActivityIndicator color="#fff" />
-              : <Text style={styles.primaryText}>
-                {organization
-                  ? 'Update registration documents'
-                  : organizations.length >= organizationLimit ? 'Organization plan limit reached' : 'Submit organization registration'}
-              </Text>}
-          </Pressable>
-        </View> : null}
+          </View>
+        ) : null}
 
         {organization && !registrationMode ? (
           <>
@@ -471,7 +486,7 @@ export default function OwnerOrganizationScreen() {
               <Text style={styles.bodyText}>
                 {organization.status === 'verified'
                   ? 'Only verified organizations can be public. The public view shows published properties and agents who have accepted an invitation.'
-                  : 'Visibility becomes available after your registration documents are verified.'}
+                  : `The organization is ${organization.status.replace(/_/g, ' ')}. Public sharing unlocks after Makazi Go administrators verify the submitted registration documents.`}
               </Text>
               <Field label="Public description" value={form.publicDescription} onChangeText={(publicDescription) => setForm((current) => ({ ...current, publicDescription }))} multiline />
               <Pressable accessibilityRole="button" disabled={busy} onPress={() => void savePublicDescription()} style={[styles.secondaryButton, busy && styles.disabled]}>
@@ -479,6 +494,9 @@ export default function OwnerOrganizationScreen() {
               </Pressable>
               <Pressable
                 accessibilityRole="switch"
+                accessibilityHint={organization.status === 'verified'
+                  ? 'Controls whether this verified organization appears on your public owner profile.'
+                  : 'Organization visibility is locked until the submitted documents are verified.'}
                 accessibilityState={{ checked: organization.publicProfileEnabled }}
                 disabled={busy || organization.status !== 'verified'}
                 onPress={() => void toggleVisibility()}

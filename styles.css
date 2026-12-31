@@ -2555,6 +2555,164 @@ body.agent-marketplace-view .topbar .header-actions .profile-chip {
   padding: 40px;
 }
 
+.owner-workspace-screen {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  display: block;
+  overflow-y: auto;
+  padding: max(24px, env(safe-area-inset-top)) clamp(16px, 5vw, 56px) max(28px, env(safe-area-inset-bottom));
+  background: #f7faf8;
+  color: #173222;
+}
+
+.owner-workspace-screen[hidden] {
+  display: none;
+}
+
+body.owner-workspace-page-open {
+  overflow: hidden;
+}
+
+body.owner-workspace-page-open > header,
+body.owner-workspace-page-open > main:not(#ownerWorkspaceScreen),
+body.owner-workspace-page-open > footer {
+  display: none;
+}
+
+.modal-backdrop.owner-management-page {
+  display: none;
+  padding: 0;
+  place-items: stretch;
+  background: #f7faf8;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.modal-backdrop.owner-management-page.open {
+  display: grid;
+}
+
+.modal-backdrop.owner-management-page > .modal.owner-management-screen {
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: max(24px, env(safe-area-inset-top)) clamp(16px, 5vw, 56px) max(28px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+
+.owner-management-content {
+  width: min(1120px, 100%);
+  margin: 0 auto;
+}
+
+.agent-page-avatar.owner-story-avatar {
+  box-sizing: content-box;
+  padding: 5px;
+  border: 3px solid #21c779;
+  box-shadow: 0 0 0 3px rgba(33, 199, 121, 0.18), 0 0 22px rgba(33, 199, 121, 0.48);
+}
+
+.owner-profile-indicator {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 10px;
+  padding: 5px 11px;
+  border: 1px solid rgba(32, 185, 110, 0.45);
+  border-radius: 999px;
+  background: #eafbf1;
+  color: #087f5b;
+  font-size: 0.38em;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
+.owner-page-back {
+  margin: 0 0 18px;
+}
+
+.owner-management-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 8px 0 20px;
+  padding: 18px;
+  border: 1px solid var(--hairline);
+  border-radius: 18px;
+  background: #fff;
+}
+
+.owner-management-profile-head img {
+  width: 76px;
+  height: 76px;
+  flex: 0 0 auto;
+  object-fit: cover;
+  border-radius: 50%;
+  background: var(--surface-soft);
+}
+
+.owner-management-profile-head h2,
+.owner-management-profile-head p {
+  margin: 0;
+}
+
+.owner-management-card-action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.owner-management-card-action > img {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+  object-fit: cover;
+  border-radius: 50%;
+  background: var(--surface-soft);
+}
+
+.owner-management-card-action > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.owner-management-card-action small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+}
+
+.owner-organization-agent-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+
+.owner-organization-agent-preview .owner-agent-avatar {
+  width: 46px;
+  height: 46px;
+  flex-basis: 46px;
+}
+
+.owner-management-page .owner-organization-list,
+.owner-management-page .owner-team-list {
+  gap: 12px;
+}
+
+.owner-management-page .owner-organization-card {
+  margin: 0;
+}
+
 .professional-workspace {
   display: grid;
   gap: 20px;

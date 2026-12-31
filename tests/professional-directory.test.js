@@ -31,10 +31,11 @@ test('public owner discovery searches only owners who enabled their public profi
 });
 
 test('web and mobile directories expose public owners and search their public organizations', async () => {
-  const [webSource, mobileAgents, mobileOwners] = await Promise.all([
+  const [webSource, mobileAgents, mobileOwners, mobileApi] = await Promise.all([
     readFile(new URL('../app.js', import.meta.url), 'utf8'),
     readFile(new URL('../mobile/app/agents.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../mobile/app/owners.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../mobile/constants/marketplaceApi.ts', import.meta.url), 'utf8'),
   ]);
 
   assert.match(webSource, /Browse public owners/);
@@ -42,4 +43,8 @@ test('web and mobile directories expose public owners and search their public or
   assert.match(mobileAgents, /Browse public owners/);
   assert.match(mobileOwners, /public organization/);
   assert.match(mobileOwners, /getOwnerDirectory/);
+  for (const sort of ['popular', 'name', 'newest', 'organizations']) {
+    assert.match(mobileOwners, new RegExp(`value: '${sort}'`));
+  }
+  assert.match(mobileApi, /new URLSearchParams\(\{ page: String\(page\), sort \}\)/);
 });
