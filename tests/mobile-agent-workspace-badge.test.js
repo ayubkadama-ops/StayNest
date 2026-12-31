@@ -26,9 +26,13 @@ const badgeSource = await readFile(
 
 test('professional accounts have a direct persistent-navigation path to their agent workspace', () => {
   assert.match(navigationSource, /pathname === '\/agent' && hasProfessionalWorkspace/);
-  assert.match(navigationSource, /router\.replace\(hasProfessionalWorkspace \? '\/agent' : '\/agents'\)/);
+  assert.match(
+    navigationSource,
+    /router\.replace\(hasProfessionalWorkspace[\s\S]*user\?\.activeRole === 'property_owner'[\s\S]*'\/owner-workspace'[\s\S]*'\/agent'[\s\S]*'\/agents'/,
+  );
   assert.match(navigationSource, /workspaceItem \? workspaceLabel/);
-  assert.match(navigationSource, /user\?\.roles\.includes\('agent'\)[\s\S]*'Agent workspace'/);
+  assert.match(navigationSource, /user\?\.activeRole === 'agent'[\s\S]*'Agent workspace'/);
+  assert.match(navigationSource, /user\?\.activeRole === 'property_owner'[\s\S]*'Owner workspace'/);
   assert.match(workspaceSource, /Browse agent directory/);
   assert.match(workspaceSource, /professionalAudiences\.includes\('agents'\) \? 'agents'/);
 });

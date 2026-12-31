@@ -1,27 +1,26 @@
 import { useEffect, useState } from 'react';
 import { SymbolView } from 'expo-symbols';
 import { Href, useLocalSearchParams, usePathname, useRouter, useSegments } from 'expo-router';
-import { AppState, Image, StyleSheet, Text, View } from 'react-native';
+import { AppState, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import AnimatedPressable from '@/components/AnimatedPressable';
 import GlassSurface from '@/components/GlassSurface';
+import RoleAvatar from '@/components/RoleAvatar';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import {
-  getSystemNotificationUnreadCount,
   getUnreadMessageCount,
   resolveMediaUrl,
 } from '@/constants/marketplaceApi';
 
-type NavigationKey = 'home' | 'messages' | 'notifications' | 'search' | 'agents' | 'listings' | 'account';
+type NavigationKey = 'home' | 'messages' | 'search' | 'agents' | 'listings' | 'account';
 const professionalRoles: readonly string[] = ['agent', 'property_owner', 'agency', 'developer'];
 
 const navigationItems = [
   { key: 'home', label: 'Home', icon: { ios: 'house.fill', android: 'home', web: 'home' } },
   { key: 'messages', label: 'Messages', icon: { ios: 'bubble.left.and.bubble.right.fill', android: 'chat', web: 'chat' } },
-  { key: 'notifications', label: 'Notifications', icon: { ios: 'bell.fill', android: 'notifications', web: 'notifications' } },
   { key: 'search', label: 'Search', icon: { ios: 'magnifyingglass', android: 'search', web: 'search' } },
   { key: 'agents', label: 'Agents', icon: { ios: 'person.2.fill', android: 'groups', web: 'groups' } },
   { key: 'listings', label: 'Listings', icon: { ios: 'list.bullet.rectangle', android: 'view_list', web: 'view_list' } },
@@ -30,7 +29,6 @@ const navigationItems = [
 
 const adminNavigationItems = [
   { key: 'dashboard', label: 'Founder dashboard', icon: { ios: 'square.grid.2x2.fill', android: 'dashboard', web: 'dashboard' }, href: '/admin?section=dashboard' as Href },
-  { key: 'notifications', label: 'Notifications', icon: { ios: 'bell.fill', android: 'notifications', web: 'notifications' }, href: '/notifications' as Href },
   { key: 'users', label: 'People and access', icon: { ios: 'person.3.fill', android: 'groups', web: 'groups' }, href: '/admin-users' as Href },
   { key: 'roles', label: 'Role and security', icon: { ios: 'lock.shield.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }, href: '/admin-settings?section=permissions' as Href },
   { key: 'agents', label: 'Agent approval', icon: { ios: 'checkmark.shield.fill', android: 'verified_user', web: 'verified_user' }, href: '/admin-agent-verifications' as Href },
@@ -39,8 +37,8 @@ const adminNavigationItems = [
   { key: 'identity', label: 'Identity checks and accounts', icon: { ios: 'person.text.rectangle.fill', android: 'badge', web: 'badge' }, href: '/admin-operations?section=verifications' as Href },
 ] as const;
 
-function activeAdminNavigationKey(routeName: string | undefined, section: string | undefined): string {
-  if (routeName === 'notifications') return 'notifications';
+function activeAdminNavigationKey(routeName: string | undefined, section: string | undefined): string | null {
+  if (routeName === 'notifications') return null;
   if (routeName === 'admin-users' || routeName === 'admin-user-detail') return 'users';
   if (routeName === 'admin-agent-verifications') return 'agents';
   if (routeName === 'admin-posts') return 'identity';
@@ -51,11 +49,12 @@ function activeAdminNavigationKey(routeName: string | undefined, section: string
   return 'dashboard';
 }
 
-function activeNavigationKey(pathname: string, hasProfessionalWorkspace: boolean): NavigationKey {
+function activeNavigationKey(pathname: string, hasProfessionalWorkspace: boolean): NavigationKey | null {
   if (/^\/(messages|conversation|compose-message)(\/|$)/.test(pathname)) return 'messages';
-  if (pathname === '/notifications' || pathname.startsWith('/notifications/')) return 'notifications';
+  if (pathname === '/notifications' || pathname.startsWith('/notifications/')) return null;
   if (pathname === '/search' || pathname.startsWith('/search/')) return 'search';
   if (pathname === '/agent' && hasProfessionalWorkspace) return 'agents';
+  if (pathname === '/owner-workspace' && hasProfessionalWorkspace) return 'agents';
   if (pathname === '/agents' || pathname.startsWith('/agents/') || pathname.startsWith('/agent-profile')) {
     if (pathname.startsWith('/agent-profile-edit')) return 'account';
     return 'agents';
@@ -78,7 +77,6 @@ function activeNavigationKey(pathname: string, hasProfessionalWorkspace: boolean
     || pathname.startsWith('/saved')
     || pathname.startsWith('/reviews')
     || pathname.startsWith('/search-alerts')
-    || pathname.startsWith('/notifications')
     || pathname.startsWith('/agent-team')
     || pathname.startsWith('/agent-post')
     || pathname.startsWith('/owner-workspace')
@@ -97,30 +95,19 @@ export default function PersistentNavigation() {
   const colorScheme = useColorScheme();
   const theme = Colors[colorScheme];
   const hasProfessionalWorkspace = user?.roles.some((role) => professionalRoles.includes(role)) === true;
-  const workspaceLabel = user?.roles.includes('agent')
+  const workspaceLabel = user?.activeRole === 'agent'
     ? 'Agent workspace'
-    : user?.roles.includes('property_owner') ? 'Property workspace' : 'Professional workspace';
+    : user?.activeRole === 'property_owner' ? 'Owner workspace' : 'Professional workspace';
   const params = useLocalSearchParams<{ section?: string | string[] }>();
   const requestedSection = Array.isArray(params.section) ? params.section[0] : params.section;
   const activeKey = activeNavigationKey(pathname, hasProfessionalWorkspace);
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const [unreadMessages, setUnreadMessages] = useState(0);
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 96);
-  const accountRoleColor = user?.roles.includes('property_owner')
-    ? '#22c777'
-    : user?.roles.includes('agent') ? '#e2aa32' : '#4d8cf0';
-
-  useEffect(() => {
-    setAvatarFailed(false);
-  }, [user?.avatarUrl, user?.profileImageUrl]);
-
   useEffect(() => {
     let active = true;
     let requestInFlight = false;
     if (!user) {
       setUnreadMessages(0);
-      setUnreadNotifications(0);
       return () => { active = false; };
     }
 
@@ -131,13 +118,8 @@ export default function PersistentNavigation() {
         console.warn('Unread message count could not be refreshed:', error);
         return null;
       });
-      const notificationCount = await getSystemNotificationUnreadCount().catch((error: unknown) => {
-        console.warn('Unread notification count could not be refreshed:', error);
-        return null;
-      });
       if (active) {
         if (messageCount !== null) setUnreadMessages(messageCount);
-        if (notificationCount !== null) setUnreadNotifications(notificationCount);
       }
       requestInFlight = false;
     };
@@ -176,9 +158,7 @@ export default function PersistentNavigation() {
             const selected = activeAdminKey === item.key;
             return (
               <AnimatedPressable
-                accessibilityLabel={item.key === 'notifications' && unreadNotifications > 0
-                  ? `${item.label}, ${unreadNotifications} unread`
-                  : item.label}
+                accessibilityLabel={item.label}
                 accessibilityRole="tab"
                 accessibilityState={{ selected }}
                 key={item.key}
@@ -190,11 +170,6 @@ export default function PersistentNavigation() {
                 }]}>
                 <View style={styles.navIconWrap}>
                   <SymbolView name={item.icon} size={24} tintColor={selected ? theme.tint : theme.tabIconDefault} />
-                  {item.key === 'notifications' && unreadNotifications > 0 ? (
-                    <View style={styles.unreadBadge}>
-                      <Text style={styles.unreadBadgeText}>{unreadNotifications > 99 ? '99+' : unreadNotifications}</Text>
-                    </View>
-                  ) : null}
                 </View>
               </AnimatedPressable>
             );
@@ -212,14 +187,13 @@ export default function PersistentNavigation() {
       case 'messages':
         router.replace('/messages');
         break;
-      case 'notifications':
-        router.replace('/notifications');
-        break;
       case 'search':
         router.replace('/search' as Href);
         break;
       case 'agents':
-        router.replace(hasProfessionalWorkspace ? '/agent' : '/agents');
+        router.replace(hasProfessionalWorkspace
+          ? user?.activeRole === 'property_owner' ? '/owner-workspace' : '/agent'
+          : '/agents');
         break;
       case 'listings':
         router.replace('/listings' as Href);
@@ -238,14 +212,13 @@ export default function PersistentNavigation() {
         style={[styles.bar, {
           backgroundColor: colorScheme === 'dark' ? 'rgba(8,26,20,0.56)' : 'rgba(255,255,255,0.58)',
           borderColor: theme.surfaceBorder,
+          borderBottomWidth: 0,
           shadowColor: colorScheme === 'dark' ? '#000000' : '#06372b',
         }]}>
         {navigationItems.map((item) => {
           const selected = activeKey === item.key;
           const workspaceItem = item.key === 'agents' && hasProfessionalWorkspace;
-          const badgeCount = item.key === 'messages'
-            ? unreadMessages
-            : item.key === 'notifications' ? unreadNotifications : 0;
+          const badgeCount = item.key === 'messages' ? unreadMessages : 0;
           return (
             <AnimatedPressable
               accessibilityLabel={badgeCount > 0 ? `${item.label}, ${badgeCount} unread` : workspaceItem ? workspaceLabel : item.label}
@@ -259,15 +232,13 @@ export default function PersistentNavigation() {
                 borderWidth: 1,
               }]}>
               <View style={styles.navIconWrap}>
-                {item.key === 'account' && avatarUrl && !avatarFailed ? (
-                  <Image
-                    accessible={false}
-                    onError={() => setAvatarFailed(true)}
-                    source={{ uri: avatarUrl }}
-                    style={[styles.accountAvatar, {
-                      borderColor: accountRoleColor,
-                      shadowColor: accountRoleColor,
-                    }]}
+                {item.key === 'account' && user ? (
+                  <RoleAvatar
+                    imageUrl={avatarUrl}
+                    name={[user.firstName, user.lastName].filter(Boolean).join(' ')}
+                    roles={user.roles}
+                    activeRole={user.activeRole}
+                    size={28}
                   />
                 ) : (
                   <SymbolView
@@ -306,6 +277,7 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     borderWidth: 1,
     borderColor: 'rgba(203,216,208,0.72)',
+    borderBottomWidth: 0,
     backgroundColor: 'rgba(255,255,255,0.58)',
     shadowColor: '#06372b',
     shadowOpacity: 0.10,
@@ -328,18 +300,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 18,
-  },
-  accountAvatar: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 2.5,
-    borderColor: '#ffffff',
-    backgroundColor: '#e5eee8',
-    shadowOpacity: 0.65,
-    shadowRadius: 7,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 5,
   },
   navIconWrap: { position: 'relative', alignItems: 'center', justifyContent: 'center' },
   unreadBadge: {

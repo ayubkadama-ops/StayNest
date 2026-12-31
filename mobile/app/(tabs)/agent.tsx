@@ -339,6 +339,13 @@ export default function AgentWorkspaceScreen() {
                 </Pressable>
               </Link>
             ) : null}
+            {user.roles.includes('agent') ? (
+              <Link href={'/agent-organization-invitations' as Href} asChild>
+                <Pressable accessibilityRole="button" style={styles.workspaceLink}>
+                  <Text style={styles.workspaceLinkText}>Organizations &amp; invitations</Text>
+                </Pressable>
+              </Link>
+            ) : null}
             {(!user.isSubAgent || user.permissions.includes('profile.manage')) ? (
               <Link href={'/agent-profile-edit' as Href} asChild>
                 <Pressable accessibilityRole="button" style={styles.workspaceLink}>

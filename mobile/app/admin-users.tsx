@@ -17,6 +17,7 @@ import { StatusBar } from 'expo-status-bar';
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
 import AdminImagePreview from '@/components/AdminImagePreview';
+import RoleAvatar from '@/components/RoleAvatar';
 import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
 import {
   getAdminUsers,
@@ -388,12 +389,10 @@ function AdminUserCard({
       <View style={styles.identityRow}>
         {avatar ? (
           <AdminImagePreview title={`${name || 'User'} profile photo`} imageUrl={avatar}>
-            <Image accessibilityLabel={`${name || 'User'} profile photo`} source={{ uri: avatar }} style={styles.avatar} />
+            <RoleAvatar imageUrl={avatar} name={name} roles={account.roles} size={44} />
           </AdminImagePreview>
         ) : (
-          <View style={styles.avatarFallback}>
-            <Text style={styles.avatarText}>{`${account.firstName[0] || ''}${account.lastName[0] || ''}`.toUpperCase() || 'U'}</Text>
-          </View>
+          <RoleAvatar name={name} roles={account.roles} size={44} />
         )}
         <View style={styles.identityCopy}>
           <Text style={[styles.cardTitle, styles.identityTitle]}>{name || account.email || 'Unnamed account'}</Text>

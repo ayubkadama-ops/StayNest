@@ -728,21 +728,6 @@ export default function ExploreScreen() {
             Makazi <Text style={[styles.brandAccent, { color: theme.tint }]}>Go</Text>
           </Text>
         </Pressable>
-        <Link href="/account-settings" asChild>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Settings"
-            style={StyleSheet.flatten([styles.headerNavButton, {
-              backgroundColor: theme.tintSoft,
-              borderColor: theme.surfaceBorder,
-            }])}>
-            <SymbolView
-              name={{ ios: 'gearshape.fill', android: 'settings', web: 'settings' }}
-              tintColor={theme.tint}
-              size={24}
-            />
-          </Pressable>
-        </Link>
       </GlassSurface>
       <FlatList
         ref={listRef}

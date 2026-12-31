@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
+import RoleAvatar from '@/components/RoleAvatar';
 import { Text, View } from '@/components/Themed';
 import {
   getAgentProfessionalDetails,
@@ -42,7 +42,6 @@ export default function AgentProfileEditScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState('');
-  const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -81,7 +80,6 @@ export default function AgentProfileEditScreen() {
     });
     if (!result.canceled) {
       setPhoto(result.assets[0] || null);
-      setAvatarFailed(false);
     }
   };
 
@@ -101,7 +99,6 @@ export default function AgentProfileEditScreen() {
         const profileImageUrl = await uploadAgentProfilePhoto(new File(photo.uri), name);
         setProfile(current => current ? { ...current, profileImageUrl } : current);
         setPhoto(null);
-        setAvatarFailed(false);
       }
       setMessage('Your agent profile was saved.');
       await refresh();
@@ -114,18 +111,12 @@ export default function AgentProfileEditScreen() {
 
   const canManageProfile = user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role))
     && (!user.isSubAgent || user.permissions.includes('profile.manage'));
-  const profileTitle = user?.roles.includes('agent')
-    ? 'Agent profile'
-    : user?.roles.includes('property_owner')
-      ? 'Property owner profile'
-      : 'Professional profile';
-  const avatarUri = photo?.uri
-    ?? (avatarFailed ? null : resolveMediaUrl(profile?.profileImageUrl || null, 320));
-  const initials = [profile?.firstName, profile?.lastName]
-    .map((name) => name?.trim().charAt(0))
-    .filter(Boolean)
-    .join('')
-    .toUpperCase() || 'MG';
+  const avatarRole = user?.activeRole === 'agent'
+    ? 'agent'
+    : user?.activeRole === 'property_owner' || profile?.isOwner ? 'property_owner' : 'agent';
+  const profileTitle = avatarRole === 'property_owner' ? 'Property owner profile' : 'Agent profile';
+  const avatarUri = photo?.uri ?? resolveMediaUrl(profile?.profileImageUrl || null, 320);
+  const profileName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ') || 'Your profile';
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -142,20 +133,9 @@ export default function AgentProfileEditScreen() {
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text style={styles.eyebrow}>PROFESSIONAL PROFILE</Text>
           <Text accessibilityRole="header" style={styles.title}>
-            {user?.roles.includes('agent') ? 'Represent your work' : 'Manage your property profile'}
+            {avatarRole === 'agent' ? 'Represent your work' : 'Manage your property profile'}
           </Text>
-          {avatarUri && !avatarFailed ? (
-            <Image
-              accessibilityLabel={`${profileTitle} photo`}
-              onError={() => setAvatarFailed(true)}
-              source={{ uri: avatarUri }}
-              style={styles.avatar}
-            />
-          ) : (
-            <View accessibilityLabel={`${profileTitle} photo fallback`} style={styles.avatarFallback}>
-              <Text style={styles.avatarInitials}>{initials}</Text>
-            </View>
-          )}
+          <RoleAvatar imageUrl={avatarUri} name={profileName} roles={[avatarRole]} size={88} />
           <Pressable accessibilityRole="button" onPress={() => void choosePhoto()} style={styles.secondaryButton}>
             <Text style={styles.secondaryText}>Choose profile photo</Text>
           </Pressable>

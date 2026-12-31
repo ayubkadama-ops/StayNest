@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
+import RoleAvatar from '@/components/RoleAvatar';
 import { Text, View } from '@/components/Themed';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
@@ -208,13 +208,12 @@ export default function OwnersScreen() {
                 borderColor: theme.surfaceBorder,
                 shadowColor: colorScheme === 'dark' ? '#000000' : '#06372b',
               }])}>
-                {item.profileImageUrl ? (
-                  <Image source={{ uri: resolveMediaUrl(item.profileImageUrl, 160) ?? undefined }} style={styles.avatar} />
-                ) : (
-                  <View style={[styles.avatarFallback, { backgroundColor: theme.tintSoft }]}>
-                    <Text style={[styles.avatarInitials, { color: theme.tint }]}>{item.firstName.charAt(0)}{item.lastName.charAt(0)}</Text>
-                  </View>
-                )}
+                <RoleAvatar
+                  imageUrl={resolveMediaUrl(item.profileImageUrl, 160)}
+                  name={[item.firstName, item.lastName].filter(Boolean).join(' ')}
+                  roles={['property_owner']}
+                  size={42}
+                />
                 <View style={styles.cardCopy}>
                   <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>{[item.firstName, item.lastName].filter(Boolean).join(' ')}</Text>
                   {item.city ? <Text style={[styles.meta, { color: theme.textMuted }]}>{item.city}</Text> : null}

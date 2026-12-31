@@ -2,7 +2,6 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +11,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
+import RoleAvatar from '@/components/RoleAvatar';
 import { Text, View } from '@/components/Themed';
 import { playHaptic } from '@/constants/haptics';
 import {
@@ -246,7 +246,7 @@ export default function OwnerWorkspaceScreen() {
             {accessRequests.length ? accessRequests.map((request) => (
               <View key={request.id} style={styles.card}>
                 <View style={styles.agentRequestRow}>
-                  {request.profileImageUrl ? <Image source={{ uri: request.profileImageUrl }} style={styles.agentAvatar} /> : null}
+                  <RoleAvatar imageUrl={request.profileImageUrl} name={[request.firstName, request.lastName].filter(Boolean).join(' ')} roles={['agent']} size={34} />
                   <View style={styles.agentRequestCopy}>
                     <Text style={styles.listingTitle}>{[request.firstName, request.lastName].filter(Boolean).join(' ') || request.email || 'Agent'}</Text>
                     <Text style={styles.bodyText}>{request.email || 'Agent account'} · {request.title}{request.city ? ` · ${request.city}` : ''}</Text>
@@ -372,7 +372,7 @@ export default function OwnerWorkspaceScreen() {
                   {agents.map((agent) => (
                     <Pressable accessibilityRole="button" key={agent.id} onPress={() => void inviteAgent(listing.id, agent)} style={styles.agentChoice}>
                       <View style={styles.agentRequestRow}>
-                        {agent.profileImageUrl ? <Image source={{ uri: agent.profileImageUrl }} style={styles.agentAvatar} /> : null}
+                        <RoleAvatar imageUrl={agent.profileImageUrl} name={[agent.firstName, agent.lastName].filter(Boolean).join(' ')} roles={['agent']} size={34} />
                         <View style={styles.agentRequestCopy}>
                           <Text style={styles.agentChoiceName}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ')}</Text>
                           <Text style={styles.note}>{agent.city || agent.agencyName || 'Active Makazi Go agent'}</Text>

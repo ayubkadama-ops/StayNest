@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { SymbolView } from 'expo-symbols';
 import { Href, useRouter } from 'expo-router';
-import { ActivityIndicator, Alert, Image, Platform, Pressable, StyleSheet } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet } from 'react-native';
 import { File as ExpoFile } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
+import RoleAvatar from '@/components/RoleAvatar';
 import { resolveMediaUrl, uploadAdminProfilePhoto } from '@/constants/marketplaceApi';
 
 export default function AdminWorkspaceHeader() {
@@ -17,12 +18,6 @@ export default function AdminWorkspaceHeader() {
   const [updatedAvatarUrl, setUpdatedAvatarUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const avatarUrl = resolveMediaUrl(updatedAvatarUrl ?? user?.profileImageUrl ?? user?.avatarUrl ?? null, 96);
-  const initials = [user?.firstName, user?.lastName]
-    .map((name) => name?.trim().charAt(0))
-    .filter(Boolean)
-    .join('')
-    .toUpperCase() || 'A';
-
   useEffect(() => {
     setUpdatedAvatarUrl(null);
   }, [user?.avatarUrl, user?.profileImageUrl]);
@@ -101,11 +96,12 @@ export default function AdminWorkspaceHeader() {
             accessibilityRole="button"
             onPress={() => router.push('/(tabs)/account' as Href)}
             style={styles.actionButton}>
-            {avatarUrl ? (
-              <Image accessibilityLabel="Admin profile photo" source={{ uri: avatarUrl }} style={styles.avatar} />
-            ) : (
-              <Text style={styles.avatarInitials}>{initials}</Text>
-            )}
+            <RoleAvatar
+              imageUrl={avatarUrl}
+              name={[user?.firstName, user?.lastName].filter(Boolean).join(' ')}
+              roles={user?.roles}
+              size={30}
+            />
           </Pressable>
           <Pressable
             accessibilityHint="Choose and upload a new administrator profile photo"
@@ -180,8 +176,6 @@ const styles = StyleSheet.create({
     borderColor: '#06694b',
     backgroundColor: '#087f5b',
   },
-  avatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#e5eee8' },
-  avatarInitials: { color: '#ffffff', fontSize: 13, fontWeight: '800' },
   disabledButton: { opacity: 0.5 },
   error: { marginBottom: 8, color: '#a12622', fontSize: 12, lineHeight: 17 },
 });

@@ -450,9 +450,152 @@ body.guest-view #settingsControl {
 .profile-chip img {
   width: 30px;
   height: 30px;
+  box-sizing: border-box;
   border-radius: 50%;
+  border: 2px solid var(--avatar-ring, #3978d4);
   object-fit: cover;
   background: var(--surface-soft);
+  box-shadow: 0 0 0 2px var(--avatar-ring-soft, rgba(57, 120, 212, 0.18)), 0 0 12px var(--avatar-ring-glow, rgba(57, 120, 212, 0.52));
+  animation: account-story-ring 2.8s ease-in-out infinite;
+}
+
+.profile-chip[data-avatar-role="property_owner"] img,
+.profile-chip img[data-avatar-role="property_owner"] {
+  --avatar-ring: #12a86b;
+  --avatar-ring-soft: rgba(18, 168, 107, 0.2);
+  --avatar-ring-glow: rgba(18, 168, 107, 0.58);
+}
+
+.profile-chip[data-avatar-role="agent"] img,
+.profile-chip img[data-avatar-role="agent"] {
+  --avatar-ring: #d99b18;
+  --avatar-ring-soft: rgba(217, 155, 24, 0.2);
+  --avatar-ring-glow: rgba(217, 155, 24, 0.56);
+}
+
+.profile-chip[data-avatar-role="agency"] img,
+.profile-chip img[data-avatar-role="agency"] {
+  --avatar-ring: #168c98;
+  --avatar-ring-soft: rgba(22, 140, 152, 0.2);
+  --avatar-ring-glow: rgba(22, 140, 152, 0.55);
+}
+
+.profile-chip[data-avatar-role="developer"] img,
+.profile-chip img[data-avatar-role="developer"] {
+  --avatar-ring: #7356c5;
+  --avatar-ring-soft: rgba(115, 86, 197, 0.2);
+  --avatar-ring-glow: rgba(115, 86, 197, 0.55);
+}
+
+.profile-chip[data-avatar-role="tenant"] img,
+.profile-chip img[data-avatar-role="tenant"] {
+  --avatar-ring: #3978d4;
+  --avatar-ring-soft: rgba(57, 120, 212, 0.2);
+  --avatar-ring-glow: rgba(57, 120, 212, 0.56);
+}
+
+.profile-chip[data-avatar-role="administrator"] img,
+.profile-chip img[data-avatar-role="administrator"] {
+  --avatar-ring: #b64a70;
+  --avatar-ring-soft: rgba(182, 74, 112, 0.2);
+  --avatar-ring-glow: rgba(182, 74, 112, 0.56);
+}
+
+@keyframes account-story-ring {
+  0%, 100% { box-shadow: 0 0 0 2px var(--avatar-ring-soft), 0 0 9px var(--avatar-ring-glow); }
+  50% { box-shadow: 0 0 0 4px var(--avatar-ring-soft), 0 0 16px var(--avatar-ring-glow); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .profile-chip img { animation: none; }
+}
+
+.agent-page-avatar,
+.agent-profile-avatar,
+.agent-story-avatar,
+.search-result-avatar.agent-story-avatar {
+  box-sizing: content-box;
+  padding: 3px;
+  border: 2px solid var(--avatar-ring, #d99b18);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--avatar-ring-soft, rgba(217, 155, 24, 0.18)), 0 0 15px var(--avatar-ring-glow, rgba(217, 155, 24, 0.42));
+  animation: account-story-ring 2.8s ease-in-out infinite;
+}
+
+[data-avatar-role="property_owner"],
+.agent-page-avatar.owner-story-avatar {
+  --avatar-ring: #12a86b;
+  --avatar-ring-soft: rgba(18, 168, 107, 0.2);
+  --avatar-ring-glow: rgba(18, 168, 107, 0.56);
+}
+
+[data-avatar-role="agent"] {
+  --avatar-ring: #d99b18;
+  --avatar-ring-soft: rgba(217, 155, 24, 0.2);
+  --avatar-ring-glow: rgba(217, 155, 24, 0.56);
+}
+
+[data-avatar-role="tenant"] {
+  --avatar-ring: #3978d4;
+  --avatar-ring-soft: rgba(57, 120, 212, 0.2);
+  --avatar-ring-glow: rgba(57, 120, 212, 0.56);
+}
+
+[data-avatar-role="agency"] {
+  --avatar-ring: #168c98;
+  --avatar-ring-soft: rgba(22, 140, 152, 0.2);
+  --avatar-ring-glow: rgba(22, 140, 152, 0.55);
+}
+
+[data-avatar-role="developer"] {
+  --avatar-ring: #7356c5;
+  --avatar-ring-soft: rgba(115, 86, 197, 0.2);
+  --avatar-ring-glow: rgba(115, 86, 197, 0.55);
+}
+
+[data-avatar-role="administrator"] {
+  --avatar-ring: #b64a70;
+  --avatar-ring-soft: rgba(182, 74, 112, 0.2);
+  --avatar-ring-glow: rgba(182, 74, 112, 0.56);
+}
+
+.owner-directory-item > img {
+  box-sizing: border-box;
+  border: 2px solid var(--avatar-ring, #12a86b);
+  box-shadow: 0 0 0 2px var(--avatar-ring-soft, rgba(18, 168, 107, 0.2)), 0 0 14px var(--avatar-ring-glow, rgba(18, 168, 107, 0.5));
+  animation: account-story-ring 2.8s ease-in-out infinite;
+}
+
+.tenant-page .agent-page-avatar {
+  --avatar-ring: #3978d4;
+  --avatar-ring-soft: rgba(57, 120, 212, 0.2);
+  --avatar-ring-glow: rgba(57, 120, 212, 0.56);
+}
+
+.owner-agent-avatar,
+.owner-organization-member > img {
+  border: 2px solid var(--avatar-ring, #d99b18);
+  box-shadow: 0 0 0 2px var(--avatar-ring-soft, rgba(217, 155, 24, 0.2)), 0 0 12px var(--avatar-ring-glow, rgba(217, 155, 24, 0.5));
+  animation: account-story-ring 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-page-avatar,
+  .agent-profile-avatar,
+  .agent-story-avatar,
+  .owner-directory-item > img,
+  .owner-agent-avatar,
+  .owner-organization-member > img {
+    animation: none;
+  }
+}
+
+.tenant-story-avatar {
+  box-sizing: content-box;
+  padding: 2px;
+  border: 2px solid #3978d4;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(57, 120, 212, 0.18), 0 0 12px rgba(57, 120, 212, 0.42);
 }
 
 .avatar {
@@ -1336,6 +1479,21 @@ body.guest-view #settingsControl {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
 }
 
+.agent-page-avatar,
+.agent-profile-avatar {
+  box-sizing: content-box;
+  padding: 3px;
+  border: 2px solid var(--avatar-ring, #d99b18);
+  box-shadow: 0 0 0 2px var(--avatar-ring-soft, rgba(217, 155, 24, 0.18)), 0 0 15px var(--avatar-ring-glow, rgba(217, 155, 24, 0.42));
+  animation: account-story-ring 2.8s ease-in-out infinite;
+}
+
+.agent-page-avatar.owner-story-avatar {
+  --avatar-ring: #12a86b;
+  --avatar-ring-soft: rgba(18, 168, 107, 0.2);
+  --avatar-ring-glow: rgba(18, 168, 107, 0.56);
+}
+
 .agent-avatar-wrap {
   display: inline-block;
   position: relative;
@@ -2067,38 +2225,6 @@ input[type="checkbox"]:checked {
 input[type="checkbox"]:checked::before {
   transform: rotate(-45deg) scale(1);
 }
-.agent-directory-controls {
-  display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(150px, 200px) auto;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-
-.agent-directory-controls input,
-.agent-directory-controls select {
-  min-width: 0;
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  background: #fff;
-  color: var(--ink);
-}
-
-.owner-directory-item > img {
-  width: 58px;
-  height: 58px;
-  flex: 0 0 58px;
-  object-fit: cover;
-  border-radius: 50%;
-  background: var(--surface-soft);
-}
-
-.owner-management-page .agent-directory {
-  max-height: calc(100dvh - 320px);
-}
-
 
 .check-row {
   display: flex !important;
@@ -2277,6 +2403,38 @@ input[type="checkbox"]:checked::before {
 
 .agent-directory-item small {
   color: var(--muted) !important;
+}
+
+.agent-directory-controls {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(150px, 200px) auto;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.agent-directory-controls input,
+.agent-directory-controls select {
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+}
+
+.owner-directory-item > img {
+  width: 58px;
+  height: 58px;
+  flex: 0 0 58px;
+  object-fit: cover;
+  border-radius: 50%;
+  background: var(--surface-soft);
+}
+
+.owner-management-page .agent-directory {
+  max-height: calc(100dvh - 320px);
 }
 
 /* ==========================================================================
@@ -5870,5 +6028,525 @@ body.guest-view #settingsControl {
 
   .property-group-units {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Shared glass surfaces: reserve backdrop blur for floating UI. */
+:root {
+  --canvas: #f3f8f5;
+  --surface-soft: rgba(255, 255, 255, 0.68);
+  --surface-alt: #eaf2ee;
+  --white: rgba(255, 255, 255, 0.82);
+  --ink: #0b3025;
+  --body: #405b50;
+  --muted: #586d62;
+  --muted-light: #9aada3;
+  --hairline: rgba(255, 255, 255, 0.78);
+  --line: rgba(16, 63, 47, 0.12);
+  --line-strong: rgba(16, 63, 47, 0.2);
+  --line-focus: #087f5b;
+  --rausch-soft: rgba(8, 127, 91, 0.1);
+  --radius-card: 20px;
+  --radius-modal: 26px;
+  --radius-btn: 14px;
+  --shadow-sm: 0 2px 8px rgba(6, 43, 34, 0.06);
+  --shadow-card: 0 12px 34px rgba(6, 43, 34, 0.08);
+  --shadow-float: 0 16px 42px rgba(6, 43, 34, 0.14);
+  --shadow-modal: 0 28px 80px rgba(6, 43, 34, 0.24);
+  --glass-surface: rgba(255, 255, 255, 0.68);
+  --glass-surface-strong: rgba(255, 255, 255, 0.84);
+  --glass-border: rgba(255, 255, 255, 0.8);
+}
+
+body {
+  background:
+    radial-gradient(ellipse at 12% 3%, rgba(8, 127, 91, 0.08), transparent 36rem),
+    radial-gradient(ellipse at 88% 26%, rgba(148, 207, 179, 0.14), transparent 34rem),
+    var(--canvas);
+}
+
+.glass-card {
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  background: var(--glass-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.glass-nav {
+  background: rgba(250, 253, 251, 0.74);
+  border-bottom: 1px solid var(--glass-border);
+  box-shadow: 0 8px 28px rgba(6, 43, 34, 0.06);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+
+.glass-button {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, #0b805c, #176b50);
+  box-shadow: 0 8px 20px rgba(8, 127, 91, 0.2);
+}
+
+.glass-modal {
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-modal);
+  background: var(--glass-surface-strong);
+  box-shadow: var(--shadow-modal);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(24px) saturate(150%);
+}
+
+.topbar,
+body.role-view .topbar,
+body.agent-marketplace-view .topbar {
+  background: rgba(250, 253, 251, 0.74);
+  border-color: var(--glass-border);
+  box-shadow: 0 8px 28px rgba(6, 43, 34, 0.06);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+
+body.role-view .topbar,
+body.agent-marketplace-view .topbar {
+  background: rgba(250, 253, 251, 0.74) !important;
+}
+
+.hero,
+.section,
+.split-section,
+.listings-page-shell,
+.agent-page,
+.tenant-page,
+body.role-view,
+body.agent-marketplace-view {
+  background-color: transparent;
+}
+
+.hero,
+.section {
+  border-color: var(--line);
+}
+
+.search-card,
+.floating-note,
+.image-tag,
+.nav-dropdown-menu,
+.profile-chip,
+.notification-btn,
+.settings-btn,
+.chip,
+.outline-btn,
+.auth-login,
+.agent-page-hero,
+.agent-listing-card,
+.agent-post-empty,
+.subscription-plan-card,
+.subscription-current-plan,
+.listings-filter-bar,
+.listings-advanced-filters,
+.owner-management-profile-head,
+.owner-management-card-action,
+.professional-workspace-section,
+.access-summary,
+.permission-grid,
+.permission-grid label,
+.message-thread,
+.agent-directory-item,
+.owner-directory-item {
+  border-color: var(--line);
+  background-color: var(--glass-surface);
+}
+
+.search-card,
+.floating-note,
+.image-tag,
+.nav-dropdown-menu,
+.modal {
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  backdrop-filter: blur(16px) saturate(145%);
+}
+
+.search-card {
+  border-radius: 24px;
+  box-shadow: 0 12px 34px rgba(6, 43, 34, 0.1);
+}
+
+.search-card:hover {
+  box-shadow: 0 16px 40px rgba(6, 43, 34, 0.14);
+}
+
+.primary,
+.search-btn,
+.notification-prompt-action {
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, #0b805c, #176b50);
+  box-shadow: 0 8px 20px rgba(8, 127, 91, 0.2);
+}
+
+.primary:hover,
+.search-btn:hover {
+  box-shadow: 0 12px 26px rgba(8, 127, 91, 0.25);
+}
+
+.small {
+  border-radius: var(--radius-pill);
+}
+
+.chip.active,
+.main-nav a:hover,
+.main-nav a[aria-current="page"],
+.nav-dropdown summary:hover,
+.nav-dropdown[open] summary {
+  background: var(--rausch-soft);
+  color: var(--rausch);
+  border-color: transparent;
+}
+
+.split-section {
+  border-color: var(--line);
+}
+
+.host-banner {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 28px;
+  background: linear-gradient(135deg, rgba(6, 43, 34, 0.92), rgba(8, 91, 66, 0.88));
+  box-shadow: var(--shadow-card);
+}
+
+.listing-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--glass-surface);
+  box-shadow: 0 8px 24px rgba(6, 43, 34, 0.06);
+  overflow: hidden;
+}
+
+.listing-card .listing-photo,
+.listing-card .listing-card-image {
+  border-radius: calc(var(--radius-card) - 1px);
+}
+
+.listing-info {
+  padding: 14px 14px 16px;
+}
+
+.listing-card .heart,
+.listing-card .rating {
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
+}
+
+.modal-backdrop {
+  background: rgba(5, 29, 22, 0.32);
+  -webkit-backdrop-filter: blur(10px) saturate(125%);
+  backdrop-filter: blur(10px) saturate(125%);
+}
+
+.modal {
+  border-color: var(--glass-border);
+  border-radius: var(--radius-modal);
+  background: var(--glass-surface-strong);
+  box-shadow: var(--shadow-modal);
+}
+
+.modal input,
+.modal select,
+.modal textarea,
+.listings-filter-bar input,
+.listings-filter-bar select {
+  border-color: var(--line-strong);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.toast,
+.notification-prompt {
+  border-color: var(--glass-border);
+  background: var(--glass-surface-strong);
+  box-shadow: var(--shadow-float);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+
+.toast {
+  color: var(--ink);
+}
+
+.toast-close {
+  color: var(--muted);
+}
+
+.toast-close:hover {
+  color: var(--ink);
+}
+
+.toast.error {
+  color: #fff;
+}
+
+.toast.error .toast-close {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.toast.error .toast-close:hover {
+  color: #fff;
+}
+
+.footer-brand p,
+.footer-bottom {
+  color: #c5d8cf;
+}
+
+footer a.brand {
+  color: #e7f1ec;
+}
+
+.property-category-section {
+  border-block: 1px solid rgba(255, 255, 255, 0.2);
+  background: linear-gradient(135deg, rgba(6, 43, 34, 0.94), rgba(8, 91, 66, 0.9));
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass-nav,
+  .topbar,
+  body.role-view .topbar,
+  body.agent-marketplace-view .topbar {
+    background: rgba(250, 253, 251, 0.96);
+  }
+
+  .glass-card,
+  .glass-modal,
+  .modal {
+    background: rgba(255, 255, 255, 0.96);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --canvas: #081a14;
+    --surface-soft: rgba(17, 39, 30, 0.78);
+    --surface-alt: #142b21;
+    --white: rgba(18, 39, 30, 0.9);
+    --ink: #edf7f1;
+    --body: #ccddd3;
+    --muted: #a0b6aa;
+    --muted-light: #71887b;
+    --hairline: rgba(218, 242, 227, 0.16);
+    --line: rgba(218, 242, 227, 0.12);
+    --line-strong: rgba(218, 242, 227, 0.2);
+    --rausch-soft: rgba(52, 211, 153, 0.14);
+    --glass-surface: rgba(18, 42, 32, 0.68);
+    --glass-surface-strong: rgba(15, 35, 27, 0.88);
+    --glass-border: rgba(220, 245, 230, 0.18);
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.18);
+    --shadow-card: 0 12px 34px rgba(0, 0, 0, 0.2);
+    --shadow-float: 0 16px 42px rgba(0, 0, 0, 0.32);
+    --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.48);
+  }
+
+  body {
+    background:
+      radial-gradient(ellipse at 12% 3%, rgba(8, 127, 91, 0.16), transparent 36rem),
+      radial-gradient(ellipse at 88% 26%, rgba(38, 113, 81, 0.12), transparent 34rem),
+      var(--canvas);
+  }
+
+  .glass-nav,
+  .topbar,
+  body.role-view .topbar,
+  body.agent-marketplace-view .topbar {
+    background: rgba(10, 29, 21, 0.78);
+    border-color: var(--glass-border);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.2);
+  }
+
+  body.role-view .topbar,
+  body.agent-marketplace-view .topbar {
+    background: rgba(10, 29, 21, 0.78) !important;
+  }
+
+  .brand > span:last-child > span,
+  .brand,
+  .profile-chip,
+  .notification-btn,
+  .settings-btn,
+  .menu,
+  .icon-btn,
+  .text-btn,
+  .outline-btn,
+  .chip,
+  .nav-dropdown summary,
+  .main-nav a {
+    color: var(--ink);
+  }
+
+  .search-field label,
+  .search-field input,
+  .search-field select,
+  .search-field select option,
+  .listing-info h3,
+  .listing-price,
+  .listing-price strong,
+  .section h2,
+  .split-copy h2,
+  .hero h1,
+  .modal h2,
+  .modal label,
+  .modal input,
+  .modal select,
+  .modal textarea,
+  .listings-filter-bar input,
+  .listings-filter-bar select,
+  .subscription-plan-card,
+  .subscription-plan-card h2,
+  .agent-page-copy h1,
+  .agent-page-stats strong {
+    color: var(--ink);
+  }
+
+  .search-card,
+  .floating-note,
+  .image-tag,
+  .nav-dropdown-menu,
+  .profile-chip,
+  .notification-btn,
+  .settings-btn,
+  .chip,
+  .outline-btn,
+  .auth-login,
+  .agent-page-hero,
+  .agent-listing-card,
+  .agent-post-empty,
+  .subscription-plan-card,
+  .subscription-current-plan,
+  .listings-filter-bar,
+  .listings-advanced-filters,
+  .owner-management-profile-head,
+  .owner-management-card-action,
+  .professional-workspace-section,
+  .access-summary,
+  .permission-grid,
+  .permission-grid label,
+  .message-thread,
+  .agent-directory-item,
+  .owner-directory-item,
+  .listing-card {
+    border-color: var(--glass-border);
+    background-color: var(--glass-surface);
+  }
+
+  .search-card,
+  .modal,
+  .toast,
+  .notification-prompt {
+    background-color: var(--glass-surface-strong);
+  }
+
+  .modal-backdrop {
+    background: rgba(0, 0, 0, 0.5);
+  }
+
+  .modal input,
+  .modal select,
+  .modal textarea,
+  .listings-filter-bar input,
+  .listings-filter-bar select,
+  .agent-directory-controls input,
+  .agent-directory-controls select {
+    border-color: var(--line-strong);
+    background: rgba(8, 24, 18, 0.66);
+    color: var(--ink);
+  }
+
+  .modal input::placeholder,
+  .modal textarea::placeholder,
+  .listings-filter-bar input::placeholder {
+    color: var(--muted);
+  }
+
+  .chip.active {
+    color: #d8ffeb;
+    background: rgba(8, 127, 91, 0.42);
+    border-color: rgba(52, 211, 153, 0.26);
+  }
+
+  .split-section {
+    border-color: var(--line);
+    background: rgba(14, 35, 26, 0.62);
+  }
+
+  .agent-page,
+  .tenant-page {
+    background-color: transparent;
+  }
+
+  .rating {
+    color: #102b22;
+  }
+
+  .profile-chip img,
+  .avatar {
+    border-color: var(--line);
+    background: var(--surface-alt);
+  }
+
+  .notification-prompt-label {
+    color: #75e0b5;
+  }
+}
+
+@media (max-width: 700px) {
+  .glass-nav,
+  .topbar {
+    -webkit-backdrop-filter: blur(14px) saturate(145%);
+    backdrop-filter: blur(14px) saturate(145%);
+  }
+
+  .listing-card {
+    border-radius: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .listing-card,
+  .listing-card:hover,
+  .primary,
+  .search-btn {
+    transform: none;
+  }
+}
+
+.hero-copy {
+  color: var(--ink);
+}
+
+.hero-copy .eyebrow {
+  color: var(--rausch);
+}
+
+.hero h1 {
+  color: var(--ink);
+}
+
+.hero em,
+.hero h2 em {
+  color: var(--rausch);
+}
+
+.hero-lead,
+.trust-row {
+  color: var(--body);
+}
+
+@media (prefers-color-scheme: dark) {
+  .hero-copy .eyebrow {
+    color: #75e0b5;
+  }
+
+  .hero em,
+  .hero h2 em {
+    color: #39d49d;
   }
 }

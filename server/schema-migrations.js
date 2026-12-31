@@ -51,6 +51,7 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'owner-organizations-repair-migration.sql',
   'owner-organization-profile-image-migration.sql',
   'organization-membership-migration.sql',
+  'organization-agent-access-requests-migration.sql',
   'subscription-lifecycle-migration.sql',
   'subscription-entitlements-migration.sql',
   'notification-email-queue-migration.sql',
@@ -106,6 +107,24 @@ async function addColumnIfMissing(pool, tableName, columnName, statement) {
 }
 
 async function applyLegacyStatement(pool, statement) {
+  if (/^ALTER TABLE business_agent_invitations\s+ADD COLUMN (?:access_request_status|requested_organization_role|requested_can_manage_properties|access_requested_at|access_resolved_at|access_resolved_by_user_id)\b/i.test(statement)) {
+    await addColumnIfMissing(
+      pool,
+      'business_agent_invitations',
+      statement.match(/\bADD COLUMN (\w+)/i)[1],
+      statement,
+    );
+    return;
+  }
+  if (/^ALTER TABLE business_agent_invitations\s+ADD INDEX idx_business_agent_access_requests\b/i.test(statement)) {
+    try {
+      await pool.query(statement);
+    } catch (error) {
+      if (!/ER_DUP_KEYNAME|duplicate key name/i.test(error.code || error.message || '')
+        || !(await indexExists(pool, 'business_agent_invitations', 'idx_business_agent_access_requests'))) throw error;
+    }
+    return;
+  }
   if (/^ALTER TABLE listing_agent_invitations\s+ADD COLUMN request_direction\b/i.test(statement)
     && /\bADD COLUMN permissions_json\b/i.test(statement)) {
     for (const column of [

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -17,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 import { Text, View } from '@/components/Themed';
+import RoleAvatar from '@/components/RoleAvatar';
 import { useAuth } from '@/components/AuthProvider';
 import AnimatedPressable from '@/components/AnimatedPressable';
 import GoogleAuthButton from '@/components/GoogleAuthButton';
@@ -70,21 +70,12 @@ export default function AccountScreen() {
   const [busy, setBusy] = useState(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 128);
   const hasProfessionalRole = Boolean(user?.roles.some((role) => (
     ['agent', 'property_owner', 'agency', 'developer'].includes(role)
   )));
   const canManageProfessionalProfile = hasProfessionalRole
     && (!user?.isSubAgent || user.permissions.includes('profile.manage'));
-  const initials = [user?.firstName, user?.lastName]
-    .map((name) => name?.trim().charAt(0))
-    .filter(Boolean)
-    .join('')
-    .toUpperCase() || 'MG';
-  const accountRoleColor = user?.roles.includes('property_owner')
-    ? '#22c777'
-    : user?.roles.includes('agent') ? '#e2aa32' : '#4d8cf0';
 
   const finishSignIn = async (signedInUser: SessionUser) => {
     void playHaptic('success');
@@ -166,10 +157,6 @@ export default function AccountScreen() {
       setFormError(requestError instanceof Error ? requestError.message : 'Google sign-in could not be completed.');
     });
   }, [callbackCode, callbackError]);
-
-  useEffect(() => {
-    setAvatarFailed(false);
-  }, [user?.avatarUrl, user?.profileImageUrl]);
 
   const submitTemporaryPassword = async () => {
     setFormError(null);
@@ -395,20 +382,13 @@ export default function AccountScreen() {
               </View>
             ) : null}
             <View style={styles.identityRow}>
-              <View style={[styles.accountStoryRing, { borderColor: accountRoleColor, shadowColor: accountRoleColor }]}>
-                {avatarUrl && !avatarFailed ? (
-                  <Image
-                    accessibilityLabel="Account profile photo"
-                    onError={() => setAvatarFailed(true)}
-                    source={{ uri: avatarUrl }}
-                    style={styles.accountAvatar}
-                  />
-                ) : (
-                  <View accessibilityLabel="Account avatar fallback" style={[styles.avatarFallback, { borderColor: accountRoleColor }]}>
-                    <Text style={styles.avatarInitials}>{initials}</Text>
-                  </View>
-                )}
-              </View>
+              <RoleAvatar
+                imageUrl={avatarUrl}
+                name={[user.firstName, user.lastName].filter(Boolean).join(' ')}
+                roles={user.roles}
+                activeRole={user.activeRole}
+                size={56}
+              />
               <View style={styles.identityCopy}>
                 <Text style={styles.name}>
                   {[user.firstName, user.lastName].filter(Boolean).join(' ') || 'Makazi Go account'}
@@ -476,10 +456,10 @@ export default function AccountScreen() {
             ) : null}
 
             {hasProfessionalRole ? (
-              <Link href="/agent" asChild>
+              <Link href={user.activeRole === 'property_owner' ? '/owner-workspace' : '/agent'} asChild>
                 <Pressable accessibilityRole="button" style={styles.primaryButton}>
                   <Text style={styles.primaryButtonText}>
-                    {user.roles.includes('agent') ? 'Open agent workspace' : 'Open property workspace'}
+                    {user.activeRole === 'property_owner' ? 'Open owner workspace' : user.activeRole === 'agent' ? 'Open agent workspace' : 'Open professional workspace'}
                   </Text>
                 </Pressable>
               </Link>
@@ -495,7 +475,7 @@ export default function AccountScreen() {
               <Link href={'/agent-profile-edit' as Href} asChild>
                 <Pressable accessibilityRole="button" style={styles.primaryButton}>
                   <Text style={styles.primaryButtonText}>
-                    {user.roles.includes('agent') ? 'Manage agent profile' : 'Manage owner profile'}
+                    {user.activeRole === 'agent' ? 'Manage agent profile' : 'Manage owner profile'}
                   </Text>
                 </Pressable>
               </Link>
@@ -850,10 +830,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
-  accountStoryRing: { width: 66, height: 66, alignItems: 'center', justifyContent: 'center', borderRadius: 33, borderWidth: 3, padding: 2, shadowOpacity: 0.62, shadowRadius: 11, shadowOffset: { width: 0, height: 0 }, elevation: 6 },
-  accountAvatar: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#e5eee8' },
-  avatarFallback: { width: 56, height: 56, alignItems: 'center', justifyContent: 'center', borderRadius: 28, borderWidth: 2, backgroundColor: '#e5eee8' },
-  avatarInitials: { color: '#087f5b', fontSize: 16, fontWeight: '800' },
   identityCopy: { flex: 1 },
   adminAccessNotice: { marginTop: 8, color: '#705714', fontSize: 12, lineHeight: 18 },
   bodyText: {

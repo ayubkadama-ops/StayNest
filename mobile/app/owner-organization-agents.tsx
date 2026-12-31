@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import RoleAvatar from '@/components/RoleAvatar';
 import {
   getAgentDirectory,
   getOwnerOrganizations,
@@ -127,6 +128,25 @@ export default function OwnerOrganizationAgentsScreen() {
     }
   };
 
+  const resolveAccessRequest = async (
+    agent: OwnerManagedOrganization['agents'][number],
+    decision: 'approved' | 'declined',
+  ) => {
+    if (!organization || busyAssignment !== null) return;
+    setBusyAssignment(agent.assignmentId);
+    setError(null);
+    setMessage('');
+    try {
+      await updateOrganizationAgent(organization.id, agent.assignmentId, { accessRequestDecision: decision });
+      setMessage(decision === 'approved' ? 'Additional organization access approved.' : 'Access request declined.');
+      await refresh();
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The access request could not be resolved.');
+    } finally {
+      setBusyAssignment(null);
+    }
+  };
+
   if (authLoading || loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
@@ -173,11 +193,23 @@ export default function OwnerOrganizationAgentsScreen() {
               <Text style={styles.sectionTitle}>Current agents</Text>
               {organization.agents.map((agent) => (
                 <View key={`${agent.source}-${agent.assignmentId}`} style={styles.agentRow}>
-                  <Image source={agent.profileImageUrl ? { uri: agent.profileImageUrl } : require('../assets/images/makazi-go-icon.png')} style={styles.avatar} />
+                  <RoleAvatar
+                    imageUrl={agent.profileImageUrl}
+                    name={[agent.firstName, agent.lastName].filter(Boolean).join(' ') || agent.label}
+                    roles={['agent']}
+                    size={38}
+                  />
                   <View style={styles.agentCopy}>
                     <Text style={styles.agentName}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ') || agent.label}</Text>
                     <Text style={styles.meta}>{agent.email} · {agent.status.replace(/_/g, ' ')}</Text>
                     <Text style={styles.meta}>{agent.source === 'owner_created' ? 'Owner-created account' : `Independent agent · ${agent.organizationRole}`}</Text>
+                    {agent.accessRequestStatus ? (
+                      <Text style={styles.meta}>
+                        Additional access request: {agent.accessRequestStatus}
+                        {agent.requestedOrganizationRole === 'manager' ? ' · organization manager' : ''}
+                        {agent.requestedCanManageProperties ? ' · property management' : ''}
+                      </Text>
+                    ) : null}
                   </View>
                   <Link
                     href={{
@@ -194,6 +226,33 @@ export default function OwnerOrganizationAgentsScreen() {
                   </Link>
                   {agent.source === 'independent' && agent.status !== 'revoked' ? (
                     <View style={styles.accessEditor}>
+                      {agent.accessRequestStatus === 'pending' ? (
+                        <View style={styles.requestCard}>
+                          <Text style={styles.agentName}>Additional access requested</Text>
+                          <Text style={styles.meta}>
+                            Requested role: {agent.requestedOrganizationRole || agent.organizationRole}
+                            {agent.requestedCanManageProperties ? ' · Manage linked properties' : ''}
+                          </Text>
+                          <View style={styles.actions}>
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={busyAssignment !== null}
+                              onPress={() => void resolveAccessRequest(agent, 'approved')}
+                              style={[styles.primaryButton, busyAssignment !== null && styles.disabled]}>
+                              <Text style={styles.primaryText}>
+                                {busyAssignment === agent.assignmentId ? 'Saving…' : 'Approve request'}
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              accessibilityRole="button"
+                              disabled={busyAssignment !== null}
+                              onPress={() => void resolveAccessRequest(agent, 'declined')}
+                              style={[styles.dangerButton, busyAssignment !== null && styles.disabled]}>
+                              <Text style={styles.dangerText}>Decline request</Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      ) : null}
                       {(() => {
                         const draft = accessDrafts[agent.assignmentId] || {
                           organizationRole: agent.organizationRole,
@@ -275,7 +334,12 @@ export default function OwnerOrganizationAgentsScreen() {
                   key={agent.id}
                   onPress={() => setSelectedAgentId(agent.id)}
                   style={[styles.choice, selectedAgentId === agent.id && styles.choiceSelected]}>
-                  <Image source={agent.profileImageUrl ? { uri: agent.profileImageUrl } : require('../assets/images/makazi-go-icon.png')} style={styles.avatar} />
+                  <RoleAvatar
+                    imageUrl={agent.profileImageUrl}
+                    name={[agent.firstName, agent.lastName].filter(Boolean).join(' ')}
+                    roles={['agent']}
+                    size={38}
+                  />
                   <View style={styles.agentCopy}>
                     <Text style={styles.agentName}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ')}</Text>
                     <Text style={styles.meta}>{agent.city || agent.agencyName || 'Independent Makazi Go agent'}</Text>
@@ -337,6 +401,7 @@ const styles = StyleSheet.create({
   agentName: { color: '#19392d', fontSize: 14, fontWeight: '700' },
   actions: { gap: 6 },
   accessEditor: { width: '100%', gap: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#edf1ee' },
+  requestCard: { gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#d8e7dc', backgroundColor: '#f5fbf6' },
   roleChoices: { flexDirection: 'row', gap: 8 },
   roleChoice: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: '#b5c9c0', backgroundColor: '#fff' },
   roleChoiceSelected: { borderColor: '#087f5b', backgroundColor: '#edf8f1' },

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
+import RoleAvatar from '@/components/RoleAvatar';
 import { Text, View } from '@/components/Themed';
 import {
   createAgentSubagent,
@@ -219,7 +219,14 @@ export default function AgentTeamScreen() {
             <Pressable accessibilityRole="button" onPress={() => void chooseProfileImage()} style={styles.secondaryButton}>
               <Text style={styles.secondaryText}>{profileImage ? 'Change agent profile photo' : 'Choose agent profile photo (optional)'}</Text>
             </Pressable>
-            {profileImage ? <Image source={{ uri: profileImage.uri }} style={styles.profilePreview} /> : null}
+            {profileImage ? (
+              <RoleAvatar
+                imageUrl={profileImage.uri}
+                name={`${newMember.firstName} ${newMember.lastName}`}
+                roles={['agent']}
+                size={52}
+              />
+            ) : null}
             <Field label="Temporary password (minimum 12 characters)" value={newMember.password} onChangeText={(password) => setNewMember((current) => ({ ...current, password }))} secure />
             <Text style={styles.label}>Permissions</Text>
             {settings?.permissions.map((permission) => {

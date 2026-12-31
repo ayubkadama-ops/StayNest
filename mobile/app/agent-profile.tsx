@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import RoleAvatar from '@/components/RoleAvatar';
 import {
   getPublicAgentProfile,
   setAgentFollowed,
@@ -32,7 +33,6 @@ export default function AgentProfileScreen() {
   const { user } = useAuth();
   const [profile, setProfile] = useState<PublicAgentProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  const [avatarFailed, setAvatarFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
@@ -57,10 +57,6 @@ export default function AgentProfileScreen() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [id, retryKey]);
-
-  useEffect(() => {
-    setAvatarFailed(false);
-  }, [profile?.profileImageUrl]);
 
   const openContact = (url: string) => {
     void Linking.openURL(url).catch((requestError: unknown) => {
@@ -168,21 +164,12 @@ export default function AgentProfileScreen() {
       ) : profile ? (
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.profileCard}>
-            <View style={[styles.storyAvatarRing, profile.isOwner ? styles.ownerStoryAvatarRing : styles.agentStoryAvatarRing]}>
-              {profile.profileImageUrl && !avatarFailed ? (
-                <Image
-                  onError={() => setAvatarFailed(true)}
-                  source={{ uri: resolveMediaUrl(profile.profileImageUrl, 320) ?? undefined }}
-                  style={styles.avatar}
-                />
-              ) : (
-                <View style={[styles.avatarFallback, profile.isOwner && styles.ownerAvatarFallback]}>
-                  <Text style={styles.avatarInitials}>
-                    {[profile.firstName, profile.lastName].filter(Boolean).map((part) => part[0]).join('').toUpperCase() || 'MG'}
-                  </Text>
-                </View>
-              )}
-            </View>
+            <RoleAvatar
+              imageUrl={resolveMediaUrl(profile.profileImageUrl, 320)}
+              name={[profile.firstName, profile.lastName].filter(Boolean).join(' ')}
+              roles={profile.isOwner ? ['property_owner'] : ['agent']}
+              size={78}
+            />
             <Text accessibilityRole="header" style={styles.name}>
               {[profile.firstName, profile.lastName].filter(Boolean).join(' ') || 'Makazi Go professional'}
             </Text>

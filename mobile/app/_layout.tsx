@@ -13,6 +13,7 @@ import { AuthProvider, useAuth } from '@/components/AuthProvider';
 import GlassBackdrop from '@/components/GlassBackdrop';
 import GlassSurface from '@/components/GlassSurface';
 import PersistentNavigation from '@/components/PersistentNavigation';
+import TopBarActions from '@/components/TopBarActions';
 import ProfessionalApprovalModal from '@/components/ProfessionalApprovalModal';
 import { useColorScheme } from '@/components/useColorScheme';
 import WelcomeExperience from '@/components/WelcomeExperience';
@@ -236,6 +237,7 @@ function RootLayoutNav() {
           <Stack.Screen name="owner-organization-agents" options={{ headerShown: false }} />
           <Stack.Screen name="organization" options={{ headerShown: false }} />
         </Stack>
+        <TopBarActions />
         <PersistentNavigation />
         <TemporaryPasswordRedirect />
       </View>

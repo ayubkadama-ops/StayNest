@@ -16,6 +16,7 @@ import {
   signIn as apiSignIn,
   signInAdminGate as apiSignInAdminGate,
   signOut as apiSignOut,
+  setActiveRole as apiSetActiveRole,
   stopAdminImpersonation as apiStopAdminImpersonation,
   type LoginResult,
   type SessionUser,
@@ -39,6 +40,7 @@ type AuthContextValue = {
   professionalApprovalNotice: ProfessionalApprovalNotice | null;
   dismissProfessionalApprovalNotice: () => void;
   refresh: () => Promise<void>;
+  switchActiveRole: (role: 'agent' | 'property_owner') => Promise<void>;
   signIn: (
     identifier: string,
     password: string,
@@ -168,6 +170,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
     setError(null);
   }, []);
 
+  const switchActiveRole = useCallback(async (role: 'agent' | 'property_owner') => {
+    const nextUser = await apiSetActiveRole(role);
+    setUser(currentUser => currentUser
+      ? { ...nextUser, isImpersonating: currentUser.isImpersonating }
+      : nextUser);
+    setError(null);
+  }, []);
+
   const signOut = useCallback(async () => {
     let pushCleanupError: string | null = null;
     if (hasPushProjectConfiguration()) {
@@ -203,6 +213,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
         professionalApprovalNotice,
         dismissProfessionalApprovalNotice,
         refresh,
+        switchActiveRole,
         signIn,
         signInAdminGate,
         signOut,

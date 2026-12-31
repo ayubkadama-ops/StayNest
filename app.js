@@ -69,11 +69,11 @@ const agentBadge=active=>active?'<span class="agent-badge" role="img" aria-label
 const escapeHtml=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const safeMediaUrl=value=>{const url=String(value||'').trim();return /^(?:https?:\/\/|\/|data:image\/(?:svg\+xml|png|jpeg|webp);)/i.test(url)?(window.cloudinaryAssetUrl?.(url)||url):DEFAULT_AGENT_AVATAR};
 const mediaUrl=value=>cacheBustUrl(safeMediaUrl(value));
-const avatarMarkup=(value,alt='')=>`<img data-profile-avatar src="${escapeHtml(safeMediaUrl(value))}" alt="${escapeHtml(alt)}">`;
-function updateOwnProfileAvatar(value,role){const source=safeMediaUrl(value);const versioned=source.startsWith('data:')?source:`${source}${source.includes('?')?'&':'?'}v=${Date.now()}`;const avatarId=role==='agent'?'agentProfileAvatar':'tenantProfileAvatar';document.querySelectorAll(`#${avatarId},.agent-page-avatar,.agent-profile-avatar`).forEach(image=>{delete image.dataset.avatarFallback;image.src=versioned});if(currentUser)currentUser[role==='agent'?'profileImageUrl':'avatarUrl']=value}
-function renderAvatarFallback(image){const fallback=document.createElement('span');fallback.className=`${image.className} makazi-avatar-fallback`.trim();fallback.textContent='MG';fallback.setAttribute('role','img');fallback.setAttribute('aria-label',image.alt||'Profile image unavailable');const style=getComputedStyle(image);for(const property of ['width','height','minWidth','minHeight','borderRadius','flex','margin'])fallback.style[property]=style[property];image.replaceWith(fallback)}
+const avatarMarkup=(value,alt='')=>`<img data-profile-avatar data-avatar-role="tenant" class="tenant-story-avatar" src="${escapeHtml(safeMediaUrl(value))}" alt="${escapeHtml(alt)}">`;
+function updateOwnProfileAvatar(value,role){const source=safeMediaUrl(value);const versioned=source.startsWith('data:')?source:`${source}${source.includes('?')?'&':'?'}v=${Date.now()}`;const avatarId=role==='agent'?'agentProfileAvatar':'tenantProfileAvatar';const avatarRole=role==='agent'?'agent':role==='property_owner'?'property_owner':'tenant';document.querySelectorAll(`#${avatarId},.agent-page-avatar,.agent-profile-avatar`).forEach(image=>{delete image.dataset.avatarFallback;image.dataset.avatarRole=avatarRole;image.src=versioned});if(currentUser)currentUser[role==='agent'?'profileImageUrl':'avatarUrl']=value}
+function renderAvatarFallback(image){const fallback=document.createElement('span');fallback.className=`${image.className} makazi-avatar-fallback`.trim();fallback.textContent='MG';fallback.setAttribute('role','img');fallback.setAttribute('aria-label',image.alt||'Profile image unavailable');if(image.dataset.avatarRole)fallback.dataset.avatarRole=image.dataset.avatarRole;const style=getComputedStyle(image);for(const property of ['width','height','minWidth','minHeight','borderRadius','flex','margin'])fallback.style[property]=style[property];image.replaceWith(fallback)}
 document.addEventListener('error',event=>{const image=event.target;if(!(image instanceof HTMLImageElement)||!(image.matches('[data-profile-avatar],#agentProfileAvatar,#tenantProfileAvatar,.agent-page-avatar,.agent-profile-avatar')||image.closest('.search-result[data-agent-id]')))return;if(image.dataset.avatarFallback||new URL(image.src,location.href).pathname===DEFAULT_AGENT_AVATAR){renderAvatarFallback(image);return}image.dataset.avatarFallback='true';image.src=DEFAULT_AGENT_AVATAR;queueMicrotask(()=>image.style.removeProperty('display'))},true);
-const agentAvatar=(src,_active,alt='')=>`<img data-profile-avatar class="search-result-avatar" src="${escapeHtml(safeMediaUrl(src))}" alt="${escapeHtml(alt)}" loading="lazy">`;
+const agentAvatar=(src,_active,alt='')=>`<img data-profile-avatar data-avatar-role="agent" class="search-result-avatar agent-story-avatar" src="${escapeHtml(safeMediaUrl(src))}" alt="${escapeHtml(alt)}" loading="lazy">`;
 async function recordPostView(id,node){if(!node||node.dataset.viewed==='true')return;const counter=node.querySelector('[data-post-views],[data-views]');try{const result=await apiJson(`/api/listings/${encodeURIComponent(id)}/view`,{method:'POST',cache:'no-store'});node.dataset.viewed='true';if(counter&&result.views!==undefined)counter.textContent=`${result.views} views`}catch(error){delete node.dataset.viewed;console.warn('Makazi Go view tracking failed',error.message)}}
 async function togglePostLike(id,node){if(!requireAccount('like posts'))return;try{const liked=node.dataset.liked==='true',csrf=(await apiJson('/api/auth/csrf')).token,result=await apiJson(`/api/listings/${id}/like`,{method:liked?'DELETE':'POST',headers:{'X-CSRF-Token':csrf}});node.dataset.liked=String(result.liked);node.classList.toggle('liked',result.liked);const counter=node.querySelector('[data-post-likes]');if(counter)counter.textContent=`${result.likes} likes`}catch(error){showToast(error.message)}}
 function setupPostEngagement(root){root.querySelectorAll('[data-post-id]').forEach(post=>{recordPostView(post.dataset.postId,post);post.addEventListener('pointerenter',()=>recordPostView(post.dataset.postId,post),{once:true});post.addEventListener('click',()=>recordPostView(post.dataset.postId,post),{once:true});post.querySelector('[data-post-like]')?.addEventListener('click',event=>{event.stopPropagation();togglePostLike(post.dataset.postId,post)})})}
@@ -224,7 +224,7 @@ function showNotificationPrompt(notification,count=1){
 }
 document.querySelector('#toast .toast-close')?.addEventListener('click',()=>{clearTimeout(toastTimer);toast.classList.remove('show');setTimeout(()=>{toast.hidden=true},320)});
 if(new URLSearchParams(location.search).get('feature')==='makazi-go-ai')showToast('Makazi Go AI recommendations are not available yet. Use marketplace search to browse available properties.','info');
-const modal=document.querySelector('#modal'),content=document.querySelector('#modalContent');
+const modal=document.querySelector('#modal'),content=document.querySelector('#modalContent'),modalContentParent=content.parentElement;
 const hasKnownAccountSession = Boolean(sessionStorage.getItem('stayNest.tabUser'));
 const sharedListingLink = new URLSearchParams(location.search).has('listing')
   && new URLSearchParams(location.search).get('book') !== '1';
@@ -363,6 +363,18 @@ function openOwnerPage(html,onBack,backLabel='owner workspace'){
   document.body.classList.add('owner-workspace-page-open');
   content.querySelector('[data-owner-page-back]')?.addEventListener('click',()=>onBack());
 }
+function accountAvatarRole(roles=[],activeRole=''){
+  return roles.includes(activeRole)?activeRole:['administrator','property_owner','agent','agency','developer','tenant'].find(role=>roles.includes(role))||'client';
+}
+function setAccountAvatarRole(roles,agentButton,agentAvatar,tenantButton,tenantAvatar,activeRole=''){
+  const defaultRole=accountAvatarRole(roles,activeRole);
+  const professionalRole=['property_owner','agent','agency','developer'].includes(activeRole)&&roles.includes(activeRole)
+    ?activeRole
+    :['property_owner','agent','agency','developer'].find(role=>roles.includes(role))||defaultRole;
+  for(const element of [agentButton,agentAvatar])if(element)element.dataset.avatarRole=professionalRole;
+  const tenantRole=roles.includes('tenant')?'tenant':defaultRole;
+  for(const element of [tenantButton,tenantAvatar])if(element)element.dataset.avatarRole=tenantRole;
+}
 function liveMessageMarkup(message){
   const isMine=Number(message.senderId)===Number(currentUser?.id);
   return `<div class="conversation-message ${isMine?'mine':''}"><p>${escapeHtml(message.body)}</p><small>${escapeHtml(new Date(message.createdAt).toLocaleString())}</small></div>`;
@@ -374,13 +386,16 @@ function liveNotificationMarkup(notification){
   const bookingId=Number(data.bookingId)||0,listingId=Number(data.listingId)||0;
   const action=type.startsWith('booking_')||type==='booking_request'
     ?`<button class="outline-btn notification-action" data-booking-id="${bookingId}">View booking</button>`
-    :['listing_review_received','listing_agent_invitation','listing_agent_revoked'].includes(type)&&listingId?`<button class="outline-btn notification-action" data-listing-id="${listingId}">View property</button>`
+    :(['listing_review_received','listing_agent_revoked','listing_agent_invitation_accepted','listing_agent_invitation_declined'].includes(type)||(type==='listing_agent_invitation'&&!Number(data.invitationId)))&&listingId?`<button class="outline-btn notification-action" data-listing-id="${listingId}">View property</button>`
       :type==='organization_agent_invitation'&&Number(data.organizationInvitationId)?`<div class="booking-actions"><button class="primary" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="accepted">Accept invitation</button><button class="outline-btn" data-organization-invitation="${Number(data.organizationInvitationId)}" data-decision="declined">Decline</button></div>`
+      :type==='listing_agent_invitation'&&Number(data.invitationId)?`<div class="booking-actions"><button class="primary" data-listing-invitation="${Number(data.invitationId)}" data-decision="accepted">Accept invitation</button><button class="outline-btn" data-listing-invitation="${Number(data.invitationId)}" data-decision="declined">Decline</button></div>`
+        :type==='organization_access_request'&&currentUser?.roles?.includes('property_owner')&&Number(data.organizationId||data.businessId)?`<button class="outline-btn notification-action" data-owner-organization-agents="${Number(data.organizationId||data.businessId)}">Review access request</button>`
+        :currentUser?.roles?.includes('agent')&&(type.startsWith('organization_agent_')||type.startsWith('organization_access_request'))?`<button class="outline-btn notification-action" data-agent-organization-access>Open organization access</button>`
         :type==='listing_agent_access_request'&&currentUser?.roles?.includes('property_owner')?`<button class="outline-btn notification-action" data-owner-workspace>Review agent access request</button>`
           :type==='new_message'?`<button class="outline-btn notification-action" data-open-inbox>Open conversation</button>`
             :['professional_registration_pending','verification_status_changed','identity_verification_pending'].includes(type)?`<button class="outline-btn notification-action" data-open-workspace>Review verification status</button>`
               :((type.startsWith('subscription_')||type.startsWith('plan_')||Number(data.subscriptionId)||(type.startsWith('payment_')&&Number(data.paymentId)))?`<button class="outline-btn notification-action" data-plan-link>View plan</button>`
-                :currentUser?.roles?.includes('property_owner')&&Number(data.businessId)?`<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId)}">View organization</button>`
+                :currentUser?.roles?.includes('property_owner')&&Number(data.businessId||data.organizationId)?`<button class="outline-btn notification-action" data-owner-business="${Number(data.businessId||data.organizationId)}">View organization</button>`
                   :currentUser?.roles?.includes('property_owner')&&(type.startsWith('owner_')||type.startsWith('business_verification_'))?`<button class="outline-btn notification-action" data-owner-workspace>Open owner workspace</button>`
                     :['password_changed','account_email_verification'].includes(type)||type.startsWith('security_')?`<button class="outline-btn notification-action" data-open-settings>Review account settings</button>`:'');
   return `<article class="notification-item ${notification.readAt?'':'unread'}" data-notification-id="${Number(notification.id)||0}"><span class="notification-category">${escapeHtml(category)}</span><strong>${escapeHtml(notification.title)}</strong><p>${escapeHtml(notification.body||'')}</p><small>${new Date(notification.createdAt).toLocaleString()}</small>${action}</article>`;
@@ -390,7 +405,10 @@ function wireLiveNotificationActions(root){
   root.querySelectorAll('[data-listing-id]').forEach(button=>button.onclick=()=>{location.href=`/listing-detail.html?listing=${encodeURIComponent(button.dataset.listingId)}`});
   root.querySelectorAll('[data-plan-link]').forEach(button=>button.onclick=()=>currentUser?.roles?.includes('tenant')?void openTenantPlans().catch(error=>showToast(`Plans could not be opened: ${error.message}`)):void openAgentPlans().catch(error=>showToast(`Plans could not be opened: ${error.message}`)));
   root.querySelectorAll('[data-owner-business]').forEach(button=>button.onclick=()=>void openOwnerOrganizationManager(Number(button.dataset.ownerBusiness)));
+  root.querySelectorAll('[data-owner-organization-agents]').forEach(button=>button.onclick=()=>void openOwnerOrganizationAgentsScreen(Number(button.dataset.ownerOrganizationAgents)));
   root.querySelectorAll('[data-organization-invitation]').forEach(button=>button.onclick=()=>void respondToOrganizationInvitation(Number(button.dataset.organizationInvitation),button.dataset.decision));
+  root.querySelectorAll('[data-agent-organization-access]').forEach(button=>button.onclick=()=>void openAgentOrganizationInvitationsScreen());
+  root.querySelectorAll('[data-listing-invitation]').forEach(button=>button.onclick=()=>void respondToListingInvitation(Number(button.dataset.listingInvitation),button.dataset.decision));
   root.querySelectorAll('[data-owner-workspace]').forEach(button=>button.onclick=()=>void openOwnerWorkspace());
   root.querySelectorAll('[data-open-inbox]').forEach(button=>button.onclick=()=>void openMessages());
   root.querySelectorAll('[data-open-workspace]').forEach(button=>button.onclick=()=>currentUser?.roles?.includes('property_owner')?void openOwnerWorkspace():void openAgentSettings().catch(error=>showToast(`Workspace could not be opened: ${error.message}`)));
@@ -762,9 +780,9 @@ function openPasswordReset(token){
 }
 function auth(mode,notice=''){const host=mode==='host';let signup=mode==='signup'||host;const renderAuth=()=>{openModal(`<p class="eyebrow">${host?'Join as an agent':signup?'Join Makazi Go':'Welcome to Makazi Go'}</p><h2>${host?'Start managing homes':signup?'Create your account':'Welcome back'}</h2><p>${signup?'Choose Tenant to book homes or Agent to manage properties.':'Sign in to access your bookings, messages, profile, and role workspace.'}</p>${notice?`<p class="search-note">${escapeHtml(notice)}</p>`:''}<a class="google-auth-btn" href="/api/auth/google" aria-label="Sign in with Google" title="Sign in with Google"><svg class="google-logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.35 12.23c0-.74-.07-1.46-.21-2.14H12v4.06h5.24a4.48 4.48 0 0 1-1.94 2.94v2.45h3.14c1.84-1.69 2.91-4.18 2.91-7.31Z"/><path fill="#34A853" d="M12 21.5c2.63 0 4.84-.87 6.46-2.36l-3.14-2.45c-.87.58-1.98.92-3.32.92-2.55 0-4.71-1.72-5.49-4.03H3.27v2.53A9.75 9.75 0 0 0 12 21.5Z"/><path fill="#FBBC05" d="M6.51 13.58A5.86 5.86 0 0 1 6.2 12c0-.55.11-1.08.31-1.58V7.89H3.27A9.5 9.5 0 0 0 2.25 12c0 1.48.36 2.88 1.02 4.11l3.24-2.53Z"/><path fill="#EA4335" d="M12 6.39c1.43 0 2.71.49 3.72 1.45l2.79-2.79C16.84 3.36 14.63 2.5 12 2.5a9.75 9.75 0 0 0-8.73 5.39l3.24 2.53C7.29 8.11 9.45 6.39 12 6.39Z"/></svg><span>Continue with Google</span></a><div class="auth-divider"><span>or use your email</span></div><form data-auth="${signup?'register':'login'}">${signup?`<label>I want to</label><select name="role" required><option value="tenant">Tenant — rent or book a home</option><option value="property_owner">Property owner - list and manage your property</option><option value="agent" ${host?'selected':''}>Agent — manage properties and bookings</option></select><label>First name</label><input name="firstName" autocomplete="given-name" required><label>Last name</label><input name="lastName" autocomplete="family-name" required>`:''}<label>Email address</label><input name="email" type="email" autocomplete="email" placeholder="you@example.com" required><label>Password</label><input name="password" type="password" autocomplete="${signup?'new-password':'current-password'}" minlength="12" placeholder="At least 12 characters" required>${!signup?'':''}<label class="check-row"><input name="rememberMe" type="checkbox"> Remember me on this device</label><p class="form-error" role="alert" aria-live="polite"></p><button class="primary" type="submit">${signup?'Create account':'Sign in'} <span>→</span></button></form><p class="auth-switch">${signup?'Already have an account?':'New to Makazi Go?'} <button type="button" id="authSwitch">${signup?'Sign in':'Create an account'}</button></p>`);const form=content.querySelector('form'),submit=form.querySelector('button[type="submit"]'),errorBox=form.querySelector('.form-error');form.addEventListener('submit',async e=>{e.preventDefault();errorBox.textContent='';submit.disabled=true;submit.classList.add('loading');const data=Object.fromEntries(new FormData(form));data.rememberMe=Boolean(form.elements.rememberMe.checked);try{const csrf=await apiJson('/api/auth/csrf');const result=await apiJson(`/api/auth/${form.dataset.auth}`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf.token},body:JSON.stringify(data)});if(result.mfaRequired){errorBox.textContent='Multi-factor authentication is not available in this login form yet.';return}if(result.pendingApproval){showAgentApproval(result);return}if(result.requirePasswordChange){openForcedPasswordChange();return}marketplaceGuestMode=false;closeModal();const signedInUser=(await apiJson('/api/auth/me')).user;sessionStorage.setItem('stayNest.tabUser',JSON.stringify({id:signedInUser?.id,roles:signedInUser?.roles||[]}));await updateAuthControls(signedInUser);showToast(signup?'Account created — you are now signed in.':'Signed in successfully.');if(signup&&data.role==='tenant'){window.location.assign('/index.html#explore');return}else showRoleDashboard(result.roles||[data.role]);}catch(error){errorBox.textContent=error.message;showToast(error.message)}finally{submit.disabled=false;submit.classList.remove('loading')}});content.querySelector('#authSwitch').onclick=()=>{signup=!signup;renderAuth()}};renderAuth()}
 function openGoogleSetup(){openModal(`<p class="eyebrow">Complete your profile</p><h2>Welcome to Makazi Go</h2><p>Your Google email is verified. Set a Makazi Go password so you can also sign in with this email when Google is unavailable.</p><form id="googleSetupForm"><label>Phone number</label><input name="phone" type="tel" autocomplete="tel" placeholder="+255 700 000 000" required><label>City or location</label><input name="location" autocomplete="address-level2" placeholder="Dar es Salaam" maxlength="100" required><label>How will you use Makazi Go?</label><select name="role" required><option value="tenant">Tenant — rent or book a home</option><option value="property_owner">Property owner - list and manage your property</option><option value="agent">Agent — manage properties and bookings</option></select><p class="form-error" role="alert" aria-live="polite"></p><button class="primary" type="submit">Create my Makazi Go account <span>→</span></button></form>`);content.querySelector('#googleSetupForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget,errorNode=form.querySelector('.form-error'),button=form.querySelector('button');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;const result=await apiJson('/api/auth/google/complete',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({phone:form.elements.phone.value,location:form.elements.location.value,role:form.elements.role.value})});if(result.pendingApproval){showAgentApproval(result);return}closeModal();const googleUser=(await apiJson('/api/auth/me')).user;sessionStorage.setItem('stayNest.tabUser',JSON.stringify({id:googleUser?.id,roles:googleUser?.roles||[]}));await updateAuthControls(googleUser);showToast('Your Makazi Go account is ready.');if(form.elements.role.value==='tenant')location.hash='explore';else showRoleDashboard(result.roles||['agent']);}catch(error){errorNode.textContent=error.message;button.disabled=false}})}
-async function showRoleDashboard(roles){if(roles.includes('verification_officer'))return openVerificationOfficerWorkspace();const role=roles.includes('agent')?'agent':roles.some(item=>['property_owner','agency','developer'].includes(item))?(roles.includes('property_owner')?'property_owner':roles.includes('agency')?'agency':'developer'):'tenant';let data={};try{data=await apiJson(role==='tenant'?'/api/account/summary':'/api/agent/summary')}catch(error){showToast(error.message);return}const contentByRole=role!=='tenant'?{title:role==='agent'?'Agent workspace':role==='property_owner'?'Property owner workspace':role==='agency'?'Agency workspace':'Developer workspace',intro:'Manage assigned homes and booking operations.',items:[`${data.assignedListings||0} assigned listings`,` ${data.pendingBookings||0} pending booking requests`,'Create a listing','Upload identity documents','Manage listing media']}:{title:'Your tenant workspace',intro:'Book homes and manage your stays from one secure account.',items:[`${data.upcomingBookings||0} upcoming bookings`,`${data.savedHomes||0} saved homes`,`${data.searchAlerts||0} active search alerts`,'Messages with agents','Reviews and ratings']};openModal(`<p class="eyebrow">${role} workspace</p><h2>${contentByRole.title}</h2><p>${contentByRole.intro}</p><div class="feature-list">${contentByRole.items.map((item,index)=>`<div><b>0${index+1}</b><span><strong>${item}</strong><small>Available from your authenticated ${role} account</small></span></div>`).join('')}</div>${role!=='tenant'?'<button class="primary" id="createListingAction">Create listing <span>→</span></button><button class="outline-btn" id="listingManagerAction">My listings</button><button class="outline-btn" id="bookingRequestsAction">Review booking requests</button><button class="outline-btn" id="profileAction">Manage public profile</button><button class="outline-btn" id="professionalProfileAction">Professional profile &amp; analytics</button>':'<button class="primary" id="bookingsAction">Open my bookings <span>→</span></button>'}`);content.querySelector('#createListingAction, #bookingsAction').addEventListener('click',()=>{if(role!=='tenant')openAgentListingForm();else loadTenantBookings()});content.querySelector('#listingManagerAction')?.addEventListener('click',openAgentListings);content.querySelector('#bookingRequestsAction')?.addEventListener('click',loadAgentBookings);content.querySelector('#profileAction')?.addEventListener('click',openOwnAgentProfile);content.querySelector('#professionalProfileAction')?.addEventListener('click',openProfessionalProfileTools)}
-async function openOwnProfile(preferredRole=''){const result=await apiJson('/api/auth/me');const user=result.user;if(!user?.id)return requireAccount('view your profile');const roles=Array.isArray(user.roles)?user.roles:[];const role=preferredRole&&roles.includes(preferredRole)?preferredRole:roles.includes('agent')?'agent':roles.some(item=>['property_owner','agency','developer'].includes(item))?'professional':roles.includes('tenant')?'tenant':'';if(role==='tenant')return openOwnTenantProfile();if(role==='agent'||role==='professional')return openOwnAgentProfile();showToast('Your account does not have a profile workspace yet');return false}
-async function openOwnAgentProfile(){closeModal();const me=(await apiJson('/api/auth/me')).user;if(!me?.id||!me.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role)))return openOwnProfile('tenant');document.body.classList.remove('tenant-view');document.body.classList.add('role-view');history.replaceState({},'',`/index.html?view=agent&agent=${encodeURIComponent(me.mainAgentId||me.id)}`);return openAgentProfile(me.mainAgentId||me.id,true)}
+async function showRoleDashboard(roles){if(roles.includes('verification_officer'))return openVerificationOfficerWorkspace();const requestedRole=currentUser?.activeRole;const role=roles.includes(requestedRole)&&['agent','property_owner','agency','developer','tenant'].includes(requestedRole)?requestedRole:roles.includes('agent')?'agent':roles.some(item=>['property_owner','agency','developer'].includes(item))?(roles.includes('property_owner')?'property_owner':roles.includes('agency')?'agency':'developer'):'tenant';let data={};try{data=await apiJson(role==='tenant'?'/api/account/summary':'/api/agent/summary')}catch(error){showToast(error.message);return}const contentByRole=role!=='tenant'?{title:role==='agent'?'Agent workspace':role==='property_owner'?'Property owner workspace':role==='agency'?'Agency workspace':'Developer workspace',intro:'Manage assigned homes and booking operations.',items:[`${data.assignedListings||0} assigned listings`,` ${data.pendingBookings||0} pending booking requests`,'Create a listing','Upload identity documents','Manage listing media']}:{title:'Your tenant workspace',intro:'Book homes and manage your stays from one secure account.',items:[`${data.upcomingBookings||0} upcoming bookings`,`${data.savedHomes||0} saved homes`,`${data.searchAlerts||0} active search alerts`,'Messages with agents','Reviews and ratings']};openModal(`<p class="eyebrow">${role} workspace</p><h2>${contentByRole.title}</h2><p>${contentByRole.intro}</p><div class="feature-list">${contentByRole.items.map((item,index)=>`<div><b>0${index+1}</b><span><strong>${item}</strong><small>Available from your authenticated ${role} account</small></span></div>`).join('')}</div>${role!=='tenant'?'<button class="primary" id="createListingAction">Create listing <span>→</span></button><button class="outline-btn" id="listingManagerAction">My listings</button><button class="outline-btn" id="bookingRequestsAction">Review booking requests</button><button class="outline-btn" id="profileAction">Manage public profile</button><button class="outline-btn" id="professionalProfileAction">Professional profile &amp; analytics</button>':'<button class="primary" id="bookingsAction">Open my bookings <span>→</span></button>'}`);content.querySelector('#createListingAction, #bookingsAction').addEventListener('click',()=>{if(role!=='tenant')openAgentListingForm();else loadTenantBookings()});content.querySelector('#listingManagerAction')?.addEventListener('click',openAgentListings);content.querySelector('#bookingRequestsAction')?.addEventListener('click',loadAgentBookings);content.querySelector('#profileAction')?.addEventListener('click',openOwnAgentProfile);content.querySelector('#professionalProfileAction')?.addEventListener('click',openProfessionalProfileTools)}
+async function openOwnProfile(preferredRole=''){const result=await apiJson('/api/auth/me');const user=result.user;if(!user?.id)return requireAccount('view your profile');const roles=Array.isArray(user.roles)?user.roles:[];const role=preferredRole&&roles.includes(preferredRole)?preferredRole:roles.includes(user.activeRole)?user.activeRole:roles.includes('agent')?'agent':roles.some(item=>['property_owner','agency','developer'].includes(item))?'professional':roles.includes('tenant')?'tenant':'';if(role==='tenant')return openOwnTenantProfile();if(role==='agent'||role==='property_owner'||role==='professional')return openOwnAgentProfile();showToast('Your account does not have a profile workspace yet');return false}
+async function openOwnAgentProfile(){closeModal();const me=(await apiJson('/api/auth/me')).user;if(!me?.id||!me.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role)))return openOwnProfile('tenant');document.body.classList.remove('tenant-view');document.body.classList.add('role-view');history.replaceState({},'',`/index.html?view=agent&agent=${encodeURIComponent(me.mainAgentId||me.id)}`);return openAgentProfile(me.mainAgentId||me.id,true,me.activeRole==='property_owner'?'property_owner':'agent')}
 async function openOwnTenantProfile(){
   closeModal();
   const me=(await apiJson('/api/auth/me')).user;
@@ -778,6 +796,7 @@ async function openOwnTenantProfile(){
   try{currentPlan=(await apiJson('/api/account/monetization-plans')).currentSubscription||null}
   catch(error){planError=error.message;console.warn('Tenant plan details could not be loaded:',error.message)}
   pageMain.innerHTML=`<section class="agent-page tenant-page"><div class="agent-page-top"><button class="outline-btn" id="tenantBackHome">← Explore Makazi Go</button><span class="eyebrow">Your private Makazi Go profile</span></div><div class="agent-page-hero"><img class="agent-page-avatar" src="${profile.avatarUrl||DEFAULT_AGENT_AVATAR}" alt="${profile.firstName} ${profile.lastName}"><div class="agent-page-copy"><p class="eyebrow">Tenant profile</p><h1>${profile.firstName} ${profile.lastName}</h1><p class="agent-page-bio">${profile.bio||'Your saved homes and trusted agents, all in one place.'}</p><div class="agent-page-stats"><span><strong>${wishlist.length}</strong>saved homes</span><span><strong>${following.length}</strong>following</span></div><p class="agent-page-contact">${profile.email}</p><div class="agent-profile-actions"><button class="primary" id="editTenantProfile">Edit profile <span>→</span></button><button class="outline-btn" id="tenantBookingsProfile">My bookings</button></div></div></div><section class="professional-workspace-section tenant-current-plan"><div class="professional-section-heading"><div><p class="eyebrow">Membership</p><h2>Current plan</h2></div><span class="professional-plan-state">${escapeHtml(currentPlan?.status||'not loaded')}</span></div>${currentPlan?`<h3>${escapeHtml(currentPlan.planName)}</h3><p class="professional-help">${escapeHtml(currentPlan.currency)} ${Number(currentPlan.amount).toLocaleString()} · ${escapeHtml(String(currentPlan.status).replaceAll('_',' '))}${currentPlan.expiresAt?` · renew by ${escapeHtml(String(currentPlan.expiresAt).slice(0,10))}`:''}</p>`:`<p class="professional-help">${escapeHtml(planError||'Your Freemium plan and available upgrades will appear here.')}</p>`}<button class="primary" id="tenantSubscriptionProfile">View details or change plan <span>→</span></button></section><div class="tenant-sections"><div><div class="agent-page-toolbar"><h2>Following</h2><span>Agents you trust</span></div>${following.length?following.map(agent=>`<button class="search-result" data-agent-id="${agent.id}">${agentAvatar(agent.profileImageUrl,agent.badgeLabel,`${agent.firstName} ${agent.lastName}`)}<span><strong>${agent.firstName} ${agent.lastName}</strong><small>${agent.bio||'Makazi Go agent'}</small></span></button>`).join(''):'<p class="empty-copy">You are not following any agents yet. Explore an agent profile to follow them.</p>'}</div><div><div class="agent-page-toolbar"><h2>Wishlist</h2><span>Homes you saved</span></div><div class="tenant-wishlist">${wishlist.length?wishlist.map(home=>`<article class="search-result" data-listing-id="${home.id}" role="button" tabindex="0"><img src="${home.coverUrl||DEFAULT_AGENT_AVATAR}" alt=""><span><strong>${home.title}</strong><small>${home.city} · ${home.currency} ${home.nightlyPrice||home.monthlyPrice||'Contact agent'}</small></span></article>`).join(''):'<p class="empty-copy">Your wishlist is empty. Save a home while exploring to see it here.</p>'}</div></div></div></section>`;
+  pageMain.querySelector('.agent-page-avatar')?.setAttribute('data-avatar-role','tenant');
   document.querySelector('#tenantBackHome').onclick=()=>location.href='/index.html?v=20260912-auth-bookings1#top';
   document.querySelectorAll('[data-agent-id]').forEach(button=>button.onclick=()=>openAgentProfile(button.dataset.agentId,false));
   document.querySelectorAll('.tenant-wishlist .search-result').forEach(button=>button.onclick=()=>openListing({id:button.dataset.listingId}));
@@ -825,7 +844,7 @@ function openOwnerProfileEditor(profile){
 async function openAgentFollowList(id,kind){const result=await apiJson(`/api/agents/${id}/${kind}`);openModal(`<p class="eyebrow">Agent network</p><h2>${kind==='followers'?'Followers':'Following'}</h2>${result.users.length?result.users.map(user=>`<button class="search-result" data-user-id="${user.id}" data-role="${user.role}">${user.role==='agent'?agentAvatar(user.profileImageUrl,user.badgeLabel,`${user.firstName} ${user.lastName}`):''}<span><strong>${user.firstName} ${user.lastName}</strong><small>${user.role==='agent'?'Open agent profile':'Makazi Go tenant'}</small></span></button>`).join(''):'<p>No profiles here yet.</p>'}`);content.querySelectorAll('[data-user-id]').forEach(button=>button.onclick=()=>{if(button.dataset.role!=='agent'){showToast('Tenant profiles are private');return}closeModal();openAgentProfile(button.dataset.userId,false)})}
 function openAgentMessage(id,name){if(!requireAccount('message other members'))return;openModal(`<p class="eyebrow">Private message</p><h2>Message ${escapeHtml(name)}</h2><p>Your message will open a secure conversation with this Makazi Go member.</p><form id="messageForm"><textarea name="body" maxlength="2000" minlength="1" required placeholder="Write a respectful message"></textarea><p class="form-error" role="alert"></p><div class="auth-prompt-actions"><button class="primary" type="submit">Send message <span>→</span></button><button class="outline-btn" type="button" id="openInboxAfterMessage">Open inbox</button></div></form>`);content.querySelector('#openInboxAfterMessage').onclick=openMessages;content.querySelector('#messageForm').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('button[type="submit"]');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/messages',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({recipientId:Number(id),body:form.elements.body.value.trim()})});closeModal();showToast('Message sent securely. Open your inbox to continue the conversation.');openMessages()}catch(error){form.querySelector('.form-error').textContent=error.message;button.disabled=false}})}
 async function openAgentProfileModal(id,owner=false){if(!requireAccount('view agent profiles'))return;const result=await apiJson(`/api/agents/${id}/profile`);const {profile,posts}=result;const professional=(await apiJson(`/api/agents/${id}/professional-profile`)).profile;const professionalLabels={residential_sales:'Residential sales',long_term_rentals:'Long-term rentals',short_stays:'Short stays',land:'Land',commercial:'Commercial',property_management:'Property management'};const professionalTags=[...(professional.specializations||[]).map(item=>professionalLabels[item]||item),...(professional.serviceAreas||[])];const professionalMarkup=`${professional.identityVerified?'<span class="agent-verification-tag">Identity checked</span>':''}${professional.agencyVerified?`<span class="agent-verification-tag">Verified ${escapeHtml(professional.businessType||'business')}: ${escapeHtml(professional.verifiedBusinessName||'')}</span>`:''}${professionalTags.map(item=>`<span class="agent-professional-tag">${escapeHtml(item)}</span>`).join('')}`;const reviews=Array.isArray(result.reviews)?result.reviews:[];let isFollowing=Boolean(result.following);const avatar=safeMediaUrl(profile.profileImageUrl||profile.avatarUrl);const postMarkup=posts.length?posts.map(post=>`<article class="agent-post ${post.status==='pending_review'?'agent-post-pending':''}" data-post-id="${post.id}" data-liked="${post.liked?'true':'false'}" title="${post.title}">${post.status==='pending_review'?'<span class="agent-post-status">Pending review</span>':''}${post.mediaType==='video'?`<video src="${post.coverUrl||''}" muted preload="metadata"></video>`:`<img src="${post.coverUrl||''}" alt="${post.title}" loading="lazy">`}<div class="agent-post-overlay"><button class="post-like-button" data-post-like="${post.id}" aria-label="Like post">♥</button><span><b data-post-likes>${post.likes||0}</b> likes · <b data-post-views>${post.views||0}</b> views</span></div></article>`).join(''):'<div class="agent-post-empty">No published posts yet. Create a listing and it will appear here after moderation.</div>';const reviewMarkup=reviews.length?reviews.map(review=>`<article class="listing-review"><div><strong>${escapeHtml(`${review.firstName||''} ${review.lastName||''}`.trim()||'Makazi Go guest')}</strong><span>★ ${Number(review.rating).toFixed(1)} / 5</span></div><small>${escapeHtml(review.listingTitle||'Completed stay')} · ${review.createdAt?new Date(review.createdAt).toLocaleDateString():''}</small><p>${escapeHtml(review.comment||'Guest left a rating.')}</p></article>`).join(''):'<p class="empty-copy">No published guest reviews yet.</p>';openModal(`<div class="agent-profile"><p class="eyebrow">Makazi Go agent profile</p><div class="agent-profile-head"><img class="agent-profile-avatar" src="${avatar}" alt="${profile.firstName} ${profile.lastName}"><div><h2>${profile.firstName} ${profile.lastName}${agentBadge(profile.badgeLabel)}</h2><p>${profile.bio||'Makazi Go property professional.'}</p><div class="agent-professional-tags">${professionalMarkup||'<span class="agent-professional-tag">Local property professional</span>'}</div><div class="agent-profile-stats"><span><strong>${posts.length}</strong>posts</span><span><strong>${profile.followers||0}</strong>followers</span><span><strong>${profile.following||0}</strong>following</span><span><strong>${Number(profile.agentRating||0).toFixed(1)}</strong>rating</span><span><strong>${Number(profile.agentReviewCount||0)}</strong>reviews</span></div><small>${profile.phone||'Phone not provided'} · ${profile.email||''}</small></div></div><div class="agent-profile-actions">${owner?'<button class="primary" id="createProfilePost">Create post <span>→</span></button><button class="outline-btn" id="editProfileAction">Edit profile</button>':`<button class="primary" id="messageAgentAction">✉ Message</button><button class="outline-btn" id="followAgentAction">${isFollowing?'Unfollow':'Follow agent'}</button>`}</div><h3>Guest reviews</h3><div class="agent-profile-reviews">${reviewMarkup}</div><h3>Posts</h3><div class="agent-post-grid">${postMarkup}</div></div>`);setupPostEngagement(content);content.querySelector('#followAgentAction')?.addEventListener('click',async()=>{try{const button=content.querySelector('#followAgentAction');button.disabled=true;const csrf=(await apiJson('/api/auth/csrf')).token;const result=await apiJson(`/api/agents/${id}/follow`,{method:isFollowing?'DELETE':'POST',headers:{'X-CSRF-Token':csrf}});updateAgentFollowUI(result);isFollowing=Boolean(result.following);showToast(result.following?'Agent followed':'Agent unfollowed')}catch(error){content.querySelector('#followAgentAction').disabled=false;showToast(error.message)}});content.querySelector('#messageAgentAction')?.addEventListener('click',()=>openAgentMessage(id,`${profile.firstName} ${profile.lastName}`));content.querySelector('#editProfileAction')?.addEventListener('click',()=>openAgentProfileEditor(profile));content.querySelector('#createProfilePost')?.addEventListener('click',openAgentListingForm)}
-async function openAgentProfile(id,owner=false){
+async function openAgentProfile(id,owner=false,role='agent'){
   if(owner&&!currentUser)return requireAccount('manage your agent profile');
   if(owner)document.body.classList.add('role-view');
   history.replaceState({},'',`/index.html?view=agent&agent=${encodeURIComponent(id)}`);
@@ -846,6 +865,8 @@ async function openAgentProfile(id,owner=false){
     ?'<span class="muted">No published reviews</span>'
     :`<span><strong>★ ${Number(profile.agentRating).toFixed(1)}</strong>rating</span><span><strong>${Number(profile.agentReviewCount||0)}</strong>verified reviews</span>`;
   pageMain.innerHTML=`<section class="agent-page"><div class="agent-page-top"><button class="outline-btn" id="backHome">← Explore Makazi Go</button><span class="eyebrow">Makazi Go agent</span></div><div class="agent-page-hero"><img class="agent-page-avatar" src="${avatar}" alt="${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`.trim())}"><div class="agent-page-copy"><p class="eyebrow">Verified property professional</p><h1>${escapeHtml(`${profile.firstName||''} ${profile.lastName||''}`.trim())}${profile.badgeLabel?` ${agentBadge(profile.badgeLabel)}`:''}</h1><p class="agent-page-bio">${profile.agencyName?`${escapeHtml(profile.agencyName)} · `:''}${escapeHtml(profile.bio||'Curating places that feel like home.')}</p><div class="agent-page-stats">${ratingMarkup}<button class="profile-stat-link" id="postsStat"><strong>${posts.length}</strong>posts</button><button class="profile-stat-link" id="followersStat"><strong>${profile.followers||0}</strong>followers</button><button class="profile-stat-link" id="followingStat"><strong>${profile.following||0}</strong>following</button></div><p class="agent-page-contact">${escapeHtml(profile.phone||'Phone not provided')} ${profile.email?`· ${escapeHtml(profile.email)}`:''}</p><div class="agent-profile-actions">${owner?'<button class="primary" id="createProfilePost">Create post <span>→</span></button><button class="outline-btn" id="editProfileAction">Edit profile</button>':`<button class="primary" id="messageAgentAction">✉ Message</button><button class="outline-btn" id="followAgentAction">${isFollowing?'Unfollow':'Follow agent'}</button>`}</div></div></div><section class="agent-page-reviews" aria-label="Verified guest reviews"><div class="agent-page-toolbar"><h2>Guest reviews</h2><span>${Number(profile.agentReviewCount||0)} published</span></div>${reviewMarkup}</section><div class="agent-page-toolbar"><h2>Posts</h2><span>${posts.length} published ${posts.length===1?'post':'posts'}</span></div><div class="agent-post-grid">${postMarkup}</div></section>`;
+  const profileAvatar=pageMain.querySelector('.agent-page-avatar');
+  if(profileAvatar)profileAvatar.dataset.avatarRole=role==='property_owner'||profile.isOwner||owner&&currentUser?.activeRole==='property_owner'?'property_owner':'agent';
   setupPostEngagement(pageMain);
   document.querySelector('#backHome').onclick=()=>{location.href='/index.html?v=20260912-agent-profile6#top'};
   document.querySelector('#followersStat')?.addEventListener('click',()=>openAgentFollowList(id,'followers'));
@@ -923,6 +944,7 @@ async function openProfessionalProfileTools(){
     <p class="eyebrow">Professional workspace</p>
     <h2>Profile and performance</h2>
     <p class="professional-workspace-intro">Keep your expertise current, monitor listing performance, and review organization requirements from one place.</p>
+    ${currentUser?.roles?.includes('agent')?'<button type="button" class="outline-btn" id="professionalOrganizations">Organizations &amp; invitations</button>':''}
     ${profileError?alert(`Professional profile could not be loaded: ${profileError}`):''}
     <div class="professional-verification-status"><span class="${profile.identityVerified?'is-verified':''}">${profile.identityVerified?'Identity verified':'Identity not verified'}</span><span class="${verifiedBusiness?'is-verified':''}">${verifiedBusiness?'Organization verified':business?.status?`Organization ${escapeHtml(business.status)}`:'Organization not submitted'}</span></div>
     <section class="professional-workspace-section"><div class="professional-section-heading"><div><p class="eyebrow">Your performance</p><h3>Listing analytics</h3></div><button type="button" class="outline-btn" data-refresh-professional>Refresh data</button></div>${kpis}</section>
@@ -951,6 +973,7 @@ async function openProfessionalProfileTools(){
     <section class="professional-workspace-section"><div class="professional-section-heading"><div><p class="eyebrow">Subscription</p><h3>Current plan</h3></div><span class="professional-plan-state">${escapeHtml(currentPlan?.status||'not loaded')}</span></div>${currentPlan?`<p class="professional-help"><strong>${escapeHtml(currentPlan.planName)}</strong> · ${escapeHtml(currentPlan.currency)} ${Number(currentPlan.amount).toLocaleString()}${currentPlan.expiresAt?` · renew by ${escapeHtml(String(currentPlan.expiresAt).slice(0,10))}`:''}</p>`:`<p class="professional-help">${escapeHtml(planError||'Your current plan could not be loaded.')}</p>`}<button type="button" class="primary" data-open-professional-plans>View details or change plan <span>→</span></button></section>
   </section>`);
   content.querySelector('[data-refresh-professional]')?.addEventListener('click',()=>void openProfessionalProfileTools());
+  content.querySelector('#professionalOrganizations')?.addEventListener('click',()=>void openAgentOrganizationInvitationsScreen());
   content.querySelector('[data-open-professional-plans]')?.addEventListener('click',()=>openAgentPlans().catch(error=>showToast(`Plans could not be opened: ${error.message}`)));
   const profileForm=content.querySelector('#professionalProfileForm');
   profileForm?.addEventListener('submit',async event=>{
@@ -1400,6 +1423,182 @@ async function respondToOrganizationInvitation(id,status){
     await openNotifications();
   }catch(error){showToast(`Invitation response could not be saved: ${error.message}`,'error')}
 }
+async function openAgentOrganizationInvitationsScreen(){
+  try{
+    const result=await apiJson('/api/agent/organization-invitations');
+    const invitations=result.invitations||[];
+    const cards=(items,history=false)=>items.map(invitation=>{
+      const ownerName=invitation.ownerName||'Organization owner';
+      const access=`${invitation.organizationRole==='manager'||invitation.canManageOrganization?'Organization manager':'Agent'}${invitation.canManageProperties?' · Manage linked properties':' · Assigned properties only'}`;
+      const request=invitation.accessRequestStatus?`<small>Additional access request: ${escapeHtml(invitation.accessRequestStatus)}${invitation.requestedOrganizationRole==='manager'?' · manager':''}${invitation.requestedCanManageProperties?' · property management':''}</small>`:'';
+      const actions=invitation.status==='pending'
+        ?`<div class="booking-actions"><button type="button" class="primary" data-agent-organization-invitation="${escapeHtml(invitation.id)}" data-decision="accepted">Accept invitation</button><button type="button" class="outline-btn" data-agent-organization-invitation="${escapeHtml(invitation.id)}" data-decision="declined">Decline</button></div>`
+        :invitation.status==='accepted'
+          ?`<button type="button" class="primary" data-agent-organization="${escapeHtml(invitation.organizationId)}">Open organization workspace</button>`
+          :`<span class="status-pill">${escapeHtml(invitation.status.replaceAll('_',' '))}</span>`;
+      return `<article class="owner-management-card">
+        <div class="owner-management-profile-head"><img src="${escapeHtml(safeMediaUrl(invitation.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(invitation.organizationName)} profile photo"><div><p class="eyebrow">${history?'Invitation history':escapeHtml(invitation.organizationStatus||'Organization')}</p><h3>${escapeHtml(invitation.organizationName)}</h3><p>${escapeHtml(ownerName)}${invitation.status==='pending'?` · invited by ${escapeHtml(invitation.inviterName||ownerName)}`:''}</p></div></div>
+        <p>${escapeHtml(access)}</p>${request}${actions}
+      </article>`;
+    }).join('');
+    const pending=invitations.filter(invitation=>invitation.status==='pending');
+    const accepted=invitations.filter(invitation=>invitation.status==='accepted');
+    const history=invitations.filter(invitation=>!['pending','accepted'].includes(invitation.status));
+    openOwnerPage(`<p class="eyebrow">Agent workspace</p><h2>Organizations &amp; invitations</h2><p class="professional-help">Review every invitation, see its current status, and open a separate workspace for each accepted organization.</p>
+      <section class="professional-workspace-section"><h3>Invitations to review</h3>${cards(pending)||'<p class="professional-empty">No invitations are waiting for your response.</p>'}</section>
+      <section class="professional-workspace-section"><h3>Accepted organizations</h3>${cards(accepted)||'<p class="professional-empty">Accepted organizations will appear here with your current access.</p>'}</section>
+      ${history.length?`<section class="professional-workspace-section"><h3>Invitation history</h3>${cards(history,true)}</section>`:''}
+      <button type="button" class="outline-btn" id="refreshAgentOrganizationInvitations">Refresh invitations</button>`,
+      ()=>closeModal(),'agent settings');
+    content.querySelectorAll('[data-agent-organization-invitation]').forEach(button=>button.addEventListener('click',async()=>{
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/agent/organization-invitations/${encodeURIComponent(button.dataset.agentOrganizationInvitation)}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status:button.dataset.decision})});
+        showToast(button.dataset.decision==='accepted'?'Organization invitation accepted.':'Organization invitation declined.');
+        await openAgentOrganizationInvitationsScreen();
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    }));
+    content.querySelectorAll('[data-agent-organization]').forEach(button=>button.addEventListener('click',()=>void openAgentOrganizationScreen(Number(button.dataset.agentOrganization))));
+    content.querySelector('#refreshAgentOrganizationInvitations')?.addEventListener('click',()=>void openAgentOrganizationInvitationsScreen());
+  }catch(error){
+    openOwnerPage(`<p class="eyebrow">Agent workspace</p><h2>Organization access unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message||'Organization invitations could not be loaded.')}</p><button type="button" class="primary" id="retryAgentOrganizationInvitations">Try again</button>`,()=>closeModal(),'agent settings');
+    content.querySelector('#retryAgentOrganizationInvitations')?.addEventListener('click',()=>void openAgentOrganizationInvitationsScreen());
+  }
+}
+async function openAgentOrganizationScreen(businessId){
+  if(!Number.isSafeInteger(businessId)||businessId<1)return;
+  try{
+    const details=await apiJson(`/api/agent/organizations/${businessId}`);
+    const organization=details.organization,access=details.access;
+    if(!organization||!access)throw new Error('The organization workspace response is incomplete.');
+    const members=details.members||[],activeMembers=members.filter(member=>member.status==='accepted');
+    const manager=access.canManageOrganization===true;
+    const directoryResult=manager?await apiJson('/api/agents?page=1'):{agents:[]};
+    const directory=(directoryResult.agents||[]).filter(agent=>
+      Number(agent.id)!==Number(currentUser?.id)
+      && !members.some(member=>Number(member.userId)===Number(agent.id)&&['pending','accepted','suspended'].includes(member.status)));
+    const propertyMarkup=(details.properties||[]).map(property=>{
+      const options=activeMembers.map(member=>`<option value="${escapeHtml(member.userId)}" ${Number(property.assignedAgentId)===Number(member.userId)?'selected':''}>${escapeHtml(member.name)}</option>`).join('');
+      return `<article class="owner-organization-property"><span><strong>${escapeHtml(property.title)}</strong><small>${escapeHtml([property.city,property.propertyType,property.status].filter(Boolean).join(' · '))}</small></span>
+        ${property.canManage?`<a class="outline-btn" href="/listing-detail.html?listing=${encodeURIComponent(property.id)}">Open property</a>`:'<small>Assigned property access</small>'}
+        ${manager?`<label>Assigned agent<select data-agent-organization-property="${escapeHtml(property.id)}"><option value="">Unassigned</option>${options}</select></label>`:''}
+      </article>`;
+    }).join('')||'<p class="professional-empty">No properties are linked to this organization.</p>';
+    const memberMarkup=members.map(member=>{
+      const role=member.organizationRole==='manager'?'manager':'agent';
+      const request=member.accessRequestStatus==='pending'?`<div class="access-request-card"><strong>Additional access requested</strong><small>${escapeHtml(member.requestedOrganizationRole||role)}${member.requestedCanManageProperties?' · property management':''}</small><div class="booking-actions"><button type="button" class="primary" data-agent-access-request="${escapeHtml(member.id)}" data-decision="approved">Approve</button><button type="button" class="outline-btn" data-agent-access-request="${escapeHtml(member.id)}" data-decision="declined">Decline</button></div></div>`:'';
+      const management=manager&&member.status==='accepted'?`<form class="owner-agent-access-form" data-agent-member-access="${escapeHtml(member.id)}">
+        <label>Organization role<select name="organizationRole"><option value="agent" ${role==='agent'?'selected':''}>Agent</option><option value="manager" ${role==='manager'?'selected':''}>Manager</option></select></label>
+        <label class="check-row"><input type="checkbox" name="canManageProperties" ${member.canManageProperties?'checked':''} ${role==='manager'?'disabled':''}> May manage linked properties</label>
+        <button type="submit" class="outline-btn">Save permissions</button>
+      </form>`:'';
+      const statusActions=manager&&['accepted','suspended','pending'].includes(member.status)?`<div class="booking-actions">
+        ${member.status==='accepted'?`<button type="button" class="outline-btn" data-agent-member-status="suspended" data-agent-member="${escapeHtml(member.id)}">Suspend</button>`:''}
+        ${member.status==='suspended'?`<button type="button" class="outline-btn" data-agent-member-status="accepted" data-agent-member="${escapeHtml(member.id)}">Reactivate</button>`:''}
+        <button type="button" class="outline-btn danger" data-agent-member-status="revoked" data-agent-member="${escapeHtml(member.id)}">Remove</button>
+      </div>`:'';
+      return `<article class="professional-workspace-section owner-agent-card">
+        <div class="owner-management-profile-head"><img src="${escapeHtml(safeMediaUrl(member.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(member.name)} profile photo"><div><h3>${escapeHtml(member.name)}</h3><p>${escapeHtml(`${member.status} · ${role}${member.canManageProperties?' · property management':''}`)}</p></div></div>
+        ${request}${management}${statusActions}
+      </article>`;
+    }).join('')||'<p class="professional-empty">No members are currently listed.</p>';
+    const accessRequest=access.accessRequestStatus==='pending'
+      ?`<div class="access-request-card"><strong>Your access request is pending</strong><small>${escapeHtml(access.requestedOrganizationRole||access.organizationRole)}${access.requestedCanManageProperties?' · property management':''}</small></div>`
+      :(!access.canManageOrganization||!access.canManageProperties?`<form id="agentOrganizationAccessRequest" class="professional-workspace-section">
+        <h3>Request additional access</h3>
+        ${!access.canManageOrganization?'<label class="check-row"><input type="checkbox" name="organizationManager" checked> Organization manager access</label>':''}
+        ${!access.canManageProperties?'<label class="check-row"><input type="checkbox" name="canManageProperties" checked> Manage linked properties</label>':''}
+        <p class="form-error" role="alert"></p><button type="submit" class="primary">Send access request</button>
+      </form>`:'<p class="professional-help">You have the highest organization access currently available.</p>');
+    const inviteForm=manager?`<section class="professional-workspace-section"><h3>Invite an agent</h3><form id="agentOrganizationInvite">
+      <label>Agent<select name="agentId" required><option value="">Select an agent</option>${directory.map(agent=>`<option value="${escapeHtml(agent.id)}">${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.email)}${agent.city?` · ${escapeHtml(agent.city)}`:''}</option>`).join('')}</select></label>
+      <label>Organization role<select name="organizationRole"><option value="agent">Agent</option><option value="manager">Manager</option></select></label>
+      <label class="check-row"><input type="checkbox" name="canManageProperties" checked> Allow access to linked properties</label>
+      <p class="form-error" role="alert"></p><button type="submit" class="primary">Send invitation</button>
+    </form></section>`:'';
+    openOwnerPage(`<div class="owner-management-profile-head"><img src="${escapeHtml(safeMediaUrl(organization.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(organization.legalName)} profile photo"><div><p class="eyebrow">Accepted organization</p><h2>${escapeHtml(organization.legalName)}</h2><p>Owner: ${escapeHtml(organization.ownerName)} · ${escapeHtml(organization.status)}</p></div></div>
+      <section class="professional-workspace-section"><h3>Your current access</h3><p>${escapeHtml(access.organizationRole==='manager'||access.canManageOrganization?'Organization manager':'Agent')}${access.canManageProperties?' · Manage linked properties':' · Assigned properties only'}</p><p class="professional-help">Your organization owner controls these permissions. You can review or request access here.</p>${accessRequest}</section>
+      <section class="professional-workspace-section"><h3>Properties</h3>${propertyMarkup}</section>
+      ${manager?`<section class="professional-workspace-section"><h3>Members, invitations &amp; requests</h3>${memberMarkup}</section>${inviteForm}`:''}
+      <button type="button" class="outline-btn" id="agentOrganizationBack">Back to organizations &amp; invitations</button>`,
+      ()=>void openAgentOrganizationInvitationsScreen(),'organizations & invitations');
+    content.querySelector('#agentOrganizationBack')?.addEventListener('click',()=>void openAgentOrganizationInvitationsScreen());
+    content.querySelector('#agentOrganizationAccessRequest')?.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const form=event.currentTarget,button=form.querySelector('button[type="submit"]'),errorBox=form.querySelector('.form-error');
+      button.disabled=true;errorBox.textContent='';
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/agent/organizations/${businessId}/access-requests`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({
+          organizationRole:form.elements.organizationManager?.checked?'manager':access.organizationRole,
+          canManageProperties:Boolean(form.elements.canManageProperties?.checked||access.canManageProperties)
+        })});
+        showToast('Additional access request sent.');
+        await openAgentOrganizationScreen(businessId);
+      }catch(error){errorBox.textContent=error.message;button.disabled=false}
+    });
+    content.querySelectorAll('[data-agent-organization-property]').forEach(select=>select.addEventListener('change',async()=>{
+      select.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${businessId}/properties/${encodeURIComponent(select.dataset.agentOrganizationProperty)}/agent`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({agentId:select.value?Number(select.value):null})});
+        showToast('Property assignment updated.');
+      }catch(error){showToast(error.message,'error');await openAgentOrganizationScreen(businessId)}
+    }));
+    content.querySelectorAll('[data-agent-access-request]').forEach(button=>button.addEventListener('click',async()=>{
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${businessId}/agents/${encodeURIComponent(button.dataset.agentAccessRequest)}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({accessRequestDecision:button.dataset.decision})});
+        showToast(button.dataset.decision==='approved'?'Additional access approved.':'Access request declined.');
+        await openAgentOrganizationScreen(businessId);
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    }));
+    content.querySelectorAll('[data-agent-member-access]').forEach(form=>form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const button=form.querySelector('button[type="submit"]');button.disabled=true;
+      try{
+        const role=form.elements.organizationRole.value,csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${businessId}/agents/${encodeURIComponent(form.dataset.agentMemberAccess)}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({organizationRole:role,canManageOrganization:role==='manager',canManageProperties:role==='manager'||form.elements.canManageProperties.checked})});
+        showToast('Member permissions updated.');
+        await openAgentOrganizationScreen(businessId);
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    }));
+    content.querySelectorAll('[data-agent-member-status]').forEach(button=>button.addEventListener('click',async()=>{
+      button.disabled=true;
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${businessId}/agents/${encodeURIComponent(button.dataset.agentMember)}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status:button.dataset.agentMemberStatus})});
+        showToast('Member status updated.');
+        await openAgentOrganizationScreen(businessId);
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    }));
+    content.querySelector('#agentOrganizationInvite')?.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const form=event.currentTarget,button=form.querySelector('button[type="submit"]'),errorBox=form.querySelector('.form-error');
+      button.disabled=true;errorBox.textContent='';
+      try{
+        const role=form.elements.organizationRole.value,csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${businessId}/agents`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({agentId:Number(form.elements.agentId.value),organizationRole:role,canManageOrganization:role==='manager',canManageProperties:role==='manager'||form.elements.canManageProperties.checked})});
+        showToast('Organization invitation sent.');
+        await openAgentOrganizationScreen(businessId);
+      }catch(error){errorBox.textContent=error.message;button.disabled=false}
+    });
+  }catch(error){
+    openOwnerPage(`<p class="eyebrow">Agent workspace</p><h2>Organization unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message||'Organization details could not be loaded.')}</p><button type="button" class="primary" id="retryAgentOrganization">Try again</button>`,()=>void openAgentOrganizationInvitationsScreen(),'organizations & invitations');
+    content.querySelector('#retryAgentOrganization')?.addEventListener('click',()=>void openAgentOrganizationScreen(businessId));
+  }
+}
+async function respondToListingInvitation(id,status){
+  if(!Number.isSafeInteger(id)||id<1||!['accepted','declined'].includes(status))return;
+  try{
+    const csrf=(await apiJson('/api/auth/csrf')).token;
+    await apiJson(`/api/agent/invitations/${id}/decision`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status})});
+    showToast(status==='accepted'?'Property invitation accepted.':'Property invitation declined.');
+    await openNotifications();
+  }catch(error){showToast(`Invitation response could not be saved: ${error.message}`,'error')}
+}
 async function openTenantSavedSearches(){try{const result=await apiJson('/api/account/search-alerts');openModal(`<p class="eyebrow">Saved searches</p><h2>Search alerts</h2>${result.alerts.length?result.alerts.map(alert=>`<div class="feature-list"><div><span><strong>${escapeHtml(alert.name)}</strong><small>${escapeHtml(alert.frequency)} alerts · ${alert.active?'Active':'Paused'}</small></span><button class="outline-btn" data-delete-alert="${alert.id}">Remove</button></div></div>`).join(''):'<p class="empty-copy">No saved searches yet. Run a home search and save it to receive matching-listing notifications.</p>'}`);content.querySelectorAll('[data-delete-alert]').forEach(button=>button.onclick=async()=>{try{await apiJson(`/api/search-alerts/${button.dataset.deleteAlert}`,{method:'DELETE'});await openTenantSavedSearches()}catch(error){showToast(error.message)}})}catch(error){showToast(error.message)}}
 async function openTenantSecurity(){openModal(`<p class="eyebrow">Account security</p><h2>Change password</h2><form id="changePasswordForm"><label>Current password<input name="currentPassword" type="password" required></label><label>New password<input name="password" type="password" minlength="12" required></label><label>Confirm new password<input name="confirmPassword" type="password" minlength="12" required></label><p class="form-error" role="alert"></p><button class="primary" type="submit">Update password</button></form>`);content.querySelector('#changePasswordForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget;try{if(form.elements.password.value!==form.elements.confirmPassword.value)throw new Error('Passwords do not match');const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/account/change-password',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({currentPassword:form.elements.currentPassword.value,password:form.elements.password.value})});closeModal();showToast('Password changed successfully')}catch(error){form.querySelector('.form-error').textContent=error.message}}}
 async function openTenantNotificationPreferences(){
@@ -1433,12 +1632,23 @@ async function openTenantNotificationPreferences(){
 function openAccountDeletionRequest(){openModal(`<p class="eyebrow">Account access</p><h2>Request account deletion</h2><p>We will close your active session and send this request to the Makazi Go administration team for review.</p><form id="deleteAccountForm"><label>Confirm with your password<input name="password" type="password" autocomplete="current-password" required></label><label>Reason (optional)<textarea name="reason" maxlength="500"></textarea></label><p class="form-error" role="alert"></p><button class="primary danger" type="submit">Submit deletion request</button></form>`);content.querySelector('#deleteAccountForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('[type="submit"]');button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/account',{method:'DELETE',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({password:form.elements.password.value,reason:form.elements.reason.value})});currentUser=null;sessionStorage.removeItem('stayNest.tabUser');closeModal();showToast('Deletion request submitted. You have been signed out.');setTimeout(()=>location.assign('/'),500)}catch(error){form.querySelector('.form-error').textContent=error.message;button.disabled=false}}}
 async function openSettings(){
   const me=(await apiJson('/api/auth/me')).user;
-  if(me?.roles?.includes('agent')){
+  if(me?.roles?.includes('agent')&&(me.activeRole==='agent'||!me.roles.includes('property_owner'))){
     try{return await openAgentSettings()}
     catch(error){showToast(`Agent settings could not be loaded: ${error.message}`);return}
   }
   const isOwner=me?.roles?.includes('property_owner');
-  openModal(`<p class="eyebrow">Account settings</p><h2>Your Makazi Go settings</h2><p>Manage your ${isOwner?'owner':'tenant'} profile, notifications, and account access.</p><div class="settings-list"><button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="tenantProfileSetting">Edit profile and photo</button>${isOwner?'<button class="outline-btn" id="ownerWorkspaceSetting">Owner workspace</button>':''}<button class="outline-btn" id="tenantNotificationsSetting">Notification center</button><button class="outline-btn" id="tenantNotificationPreferences">Notification preferences</button><button class="outline-btn" id="tenantBookingsSetting">Booking history and status</button><button class="outline-btn" id="tenantSearchesSetting">Saved searches</button><button class="outline-btn" id="tenantSecuritySetting">Change password</button><button class="outline-btn danger" id="tenantDeleteSetting">Delete account</button></div>`);
+  const canSwitchRoles=!me?.isSubAgent&&me?.roles?.includes('agent')&&me?.roles?.includes('property_owner');
+  const nextRole=me?.activeRole==='agent'?'property_owner':'agent';
+  const switchRoleButton=canSwitchRoles
+    ?`<button class="outline-btn" id="switchRoleAction" data-next-role="${nextRole}">Switch to ${nextRole==='agent'?'agent':'owner'}</button>`
+    :'';
+  openModal(`<p class="eyebrow">Account settings</p><h2>Your Makazi Go settings</h2><p>Manage your ${isOwner?'owner':'tenant'} profile, notifications, and account access.</p><div class="settings-list">${switchRoleButton}<button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="tenantProfileSetting">Edit profile and photo</button>${isOwner?'<button class="outline-btn" id="ownerWorkspaceSetting">Owner workspace</button>':''}<button class="outline-btn" id="tenantNotificationsSetting">Notification center</button><button class="outline-btn" id="tenantNotificationPreferences">Notification preferences</button><button class="outline-btn" id="tenantBookingsSetting">Booking history and status</button><button class="outline-btn" id="tenantSearchesSetting">Saved searches</button><button class="outline-btn" id="tenantSecuritySetting">Change password</button><button class="outline-btn danger" id="tenantDeleteSetting">Delete account</button></div>`);
+  content.querySelector('#switchRoleAction')?.addEventListener('click',async(event)=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    try{await switchActiveWebRole(button.dataset.nextRole)}
+    catch(error){showToast(error.message);button.disabled=false}
+  });
   content.querySelector('#languageSetting').onclick=null;
   content.querySelector('#tenantProfileSetting').onclick=async()=>{
     try{
@@ -1455,23 +1665,57 @@ async function openSettings(){
   content.querySelector('#tenantSecuritySetting').onclick=openTenantSecurity;
   content.querySelector('#tenantDeleteSetting').onclick=openTenantDeleteAccount;
 }
+async function switchActiveWebRole(role){
+  const roles=Array.isArray(currentUser?.roles)?currentUser.roles:[];
+  if(currentUser?.isSubAgent||!roles.includes('agent')||!roles.includes('property_owner')
+    ||!['agent','property_owner'].includes(role))throw new Error('This account is not allowed to switch to that role.');
+  const csrf=(await apiJson('/api/auth/csrf')).token;
+  await apiJson('/api/auth/active-role',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({role})});
+  const user=(await apiJson('/api/auth/me')).user;
+  if(!user||user.activeRole!==role)throw new Error('The server did not confirm the selected role.');
+  closeModal();
+  await updateAuthControls(user);
+  if(role==='property_owner')await openOwnerWorkspace();
+  else await showRoleDashboard(user.roles);
+}
 async function openAgentSettings(){
-  const result=await apiJson('/api/agent/settings');
+  let result;
+  try{
+    result=await apiJson('/api/agent/settings');
+  }catch(error){
+    openOwnerPage(`<p class="eyebrow">Agent workspace</p><h2>Workspace unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message||'Agent settings could not be loaded.')}</p><button class="primary" id="retryAgentWorkspace">Try again</button>`,()=>closeModal(),'agent workspace');
+    content.querySelector('#retryAgentWorkspace')?.addEventListener('click',()=>void openAgentSettings());
+    return;
+  }
   const isMain=!result.currentUser.isSubAgent;
   const accountDeletionButton='<button class="outline-btn danger" id="agentDeleteSetting">Delete account</button>';
+  const organizationAccessButton=isMain?'<button class="outline-btn" id="agentOrganizationAccess">Organizations &amp; invitations</button>':'';
   const canViewProfessionalWorkspace=isMain||result.currentUser.permissions.some(permission=>['profile.manage','listings.manage'].includes(permission));
   const professionalWorkspaceButton=canViewProfessionalWorkspace?'<button class="primary" id="agentProfessionalWorkspace">Professional dashboard &amp; analytics</button>':'';
+  const canSwitchRoles=isMain&&!currentUser?.impersonating
+    &&currentUser?.roles?.includes('agent')&&currentUser?.roles?.includes('property_owner');
+  const nextRole=currentUser?.activeRole==='agent'?'property_owner':'agent';
+  const switchRoleButton=canSwitchRoles
+    ?`<button class="outline-btn" id="switchRoleAction" data-next-role="${nextRole}">Switch to ${nextRole==='agent'?'agent':'owner'}</button>`
+    :'';
   const settings=isMain
-    ? `<div class="settings-list">${professionalWorkspaceButton}<button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="agentProfileSetting">Edit public profile</button><button class="outline-btn" id="agentBookingsSetting">Booking requests</button><button class="outline-btn" id="agentPlanSetting">Professional plans &amp; subscriptions</button><button class="primary" id="agentSubagentSetting">Add and manage sub-agents</button>${accountDeletionButton}</div><div class="subagent-list">${result.subagents.length?result.subagents.map(agent=>`<div class="subagent-row"><span><strong>${escapeHtml(agent.label)}</strong><small>${escapeHtml(`${agent.firstName} ${agent.lastName} · ${agent.email} · ${agent.status}`)}</small></span><button class="outline-btn" data-edit-subagent="${agent.id}">Access</button></div>`).join(''):'<p class="empty-copy">No sub-agents have been created yet.</p>'}</div>`
+    ? `<div class="settings-list">${switchRoleButton}${professionalWorkspaceButton}${organizationAccessButton}<button class="outline-btn" id="languageSetting">Language: English</button><button class="outline-btn" id="agentProfileSetting">Edit public profile</button><button class="outline-btn" id="agentBookingsSetting">Booking requests</button><button class="outline-btn" id="agentPlanSetting">Professional plans &amp; subscriptions</button><button class="primary" id="agentSubagentSetting">Add and manage sub-agents</button>${accountDeletionButton}</div><div class="subagent-list">${result.subagents.length?result.subagents.map(agent=>`<div class="subagent-row"><span><strong>${escapeHtml(agent.label)}</strong><small>${escapeHtml(`${agent.firstName} ${agent.lastName} · ${agent.email} · ${agent.status}`)}</small></span><button class="outline-btn" data-edit-subagent="${agent.id}">Access</button></div>`).join(''):'<p class="empty-copy">No sub-agents have been created yet.</p>'}</div>`
     : `<div class="access-summary"><strong>${escapeHtml(result.currentUser.accountLabel||'Sub-agent')}</strong><small>Allowed actions: ${escapeHtml(result.currentUser.permissions.join(', ')||'None')}</small></div><div class="settings-list">${professionalWorkspaceButton}${accountDeletionButton}</div>`;
-  openModal(`<p class="eyebrow">Agent settings</p><h2>${isMain?'Manage your agent account':'Your delegated access'}</h2><p>${isMain?'Control your profile, security, notifications, and remote sub-agent access.':'This account is labeled as a sub-agent. You can only use the permissions assigned by the main agent.'}</p>${settings}`);
+  openOwnerPage(`<p class="eyebrow">Agent settings</p><h2>${isMain?'Manage your agent account':'Your delegated access'}</h2><p>${isMain?'Control your profile, security, notifications, and remote sub-agent access.':'This account is labeled as a sub-agent. You can only use the permissions assigned by the main agent.'}</p>${settings}`,()=>closeModal(),'agent workspace');
   const notificationButton=document.createElement('button');
   notificationButton.type='button';
   notificationButton.className='outline-btn';
   notificationButton.textContent='Notification preferences';
   notificationButton.addEventListener('click',()=>void openTenantNotificationPreferences());
   content.querySelector('.settings-list')?.prepend(notificationButton);
+  content.querySelector('#switchRoleAction')?.addEventListener('click',async(event)=>{
+    const button=event.currentTarget;
+    button.disabled=true;
+    try{await switchActiveWebRole(button.dataset.nextRole)}
+    catch(error){showToast(error.message);button.disabled=false}
+  });
   content.querySelector('#agentProfessionalWorkspace')?.addEventListener('click',()=>openProfessionalProfileTools().catch(error=>showToast(`Professional workspace could not be opened: ${error.message}`)));
+  content.querySelector('#agentOrganizationAccess')?.addEventListener('click',()=>void openAgentOrganizationInvitationsScreen());
   content.querySelector('#agentDeleteSetting').onclick=openAccountDeletionRequest;
   content.querySelector('#agentProfileSetting')?.addEventListener('click',async()=>{
     try{
@@ -1484,8 +1728,39 @@ async function openAgentSettings(){
   content.querySelector('#agentSubagentSetting')?.addEventListener('click',()=>openSubagentEditor(result));
   content.querySelectorAll('[data-edit-subagent]').forEach(button=>button.onclick=()=>openSubagentAccessEditor(result,Number(button.dataset.editSubagent)));
 }
-function openSubagentEditor(settings){openModal(`<p class="eyebrow">Agent actions</p><h2>Add a sub-agent</h2><p>Sub-agents use their own secure login and can work remotely on this main account. Select at least one allowed action.</p><form id="subagentForm" enctype="multipart/form-data"><label>Account label</label><input name="label" placeholder="Nairobi bookings assistant" required><label>First name</label><input name="firstName" required><label>Last name</label><input name="lastName" required><label>Email</label><input name="email" type="email" required><label>Phone</label><input name="phone" type="tel"><label>Location</label><input name="location" placeholder="City or region"><label>Profile picture</label><input name="profilePic" type="file" accept="image/jpeg,image/png,image/webp,image/avif"><label>Password</label><input name="password" type="password" minlength="12" required><fieldset class="permission-grid"><legend>Allowed roles and actions</legend>${settings.permissions.map(permission=>`<label><input type="checkbox" name="permission" value="${permission.key}"> ${permission.label}</label>`).join('')}</fieldset><p class="form-error" role="alert"></p><button class="primary" type="submit">Create sub-agent</button></form>`);content.querySelector('#subagentForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,selected=[...form.querySelectorAll('[name="permission"]:checked')].map(input=>input.value),errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');if(!selected.length){errorNode.textContent='Choose at least one action before creating this sub-agent';return}button.disabled=true;try{const csrf=(await apiJson('/api/auth/csrf')).token;const data=new FormData(form);data.set('permissions',JSON.stringify(selected));const result=await apiJson('/api/agent/subagents',{method:'POST',headers:{'X-CSRF-Token':csrf},body:data});closeModal();openModal(`<p class="eyebrow">Sub-agent created</p><h2>${result.label} is ready</h2><p>${result.message}</p><div class="feature-list"><div><b>Login email</b><span>${result.email}<small>The password is known only to the sub-agent and is not shown here.</small></span></div><div><b>Access granted</b><span>${result.permissionLabels.join(' · ')}</span></div></div><p class="search-note">The new sub-agent has received a Makazi Go notification with their sign-in email and assigned actions. Share the password securely; it is never displayed here.</p><button class="primary" id="viewSubagents">View sub-agents <span>→</span></button>`);content.querySelector('#viewSubagents').onclick=()=>openAgentSettings()}catch(error){errorNode.textContent=error.message;button.disabled=false}}}
-function openSubagentAccessEditor(settings,id){const agent=settings.subagents.find(item=>item.id===id);if(!agent)return;openModal(`<p class="eyebrow">Agent actions</p><h2>${agent.label}</h2><p>Check or uncheck the actions this sub-agent may perform. At least one action is required.</p><form id="accessForm"><fieldset class="permission-grid">${settings.permissions.map(permission=>`<label><input type="checkbox" name="permission" value="${permission.key}" ${agent.permissions.includes(permission.key)?'checked':''}> ${permission.label}</label>`).join('')}</fieldset><label>Status</label><select name="status"><option value="active" ${agent.status==='active'?'selected':''}>Active</option><option value="suspended" ${agent.status==='suspended'?'selected':''}>Suspended</option><option value="revoked" ${agent.status==='revoked'?'selected':''}>Revoked</option></select><p class="form-error" role="alert"></p><button class="primary" type="submit">Save access</button></form>`);content.querySelector('#accessForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,permissions=[...form.querySelectorAll('[name="permission"]:checked')].map(input=>input.value),errorNode=form.querySelector('.form-error');if(!permissions.length){errorNode.textContent='A sub-agent must retain at least one permission';return}try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/agent/subagents/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({permissions,status:form.elements.status.value})});closeModal();showToast('Sub-agent access updated');await openAgentSettings()}catch(error){errorNode.textContent=error.message}}}
+function openSubagentEditor(settings){
+  openOwnerPage(`<p class="eyebrow">Agent actions</p><h2>Add a sub-agent</h2><p>Sub-agents use their own secure login and can work remotely on this main account. Select at least one allowed action.</p><form id="subagentForm" enctype="multipart/form-data"><label>Account label</label><input name="label" placeholder="Nairobi bookings assistant" required><label>First name</label><input name="firstName" required><label>Last name</label><input name="lastName" required><label>Email</label><input name="email" type="email" required><label>Phone</label><input name="phone" type="tel"><label>Location</label><input name="location" placeholder="City or region"><label>Profile picture</label><input name="profilePic" type="file" accept="image/jpeg,image/png,image/webp,image/avif"><label>Password</label><input name="password" type="password" minlength="12" required><fieldset class="permission-grid"><legend>Allowed roles and actions</legend>${settings.permissions.map(permission=>`<label><input type="checkbox" name="permission" value="${permission.key}"> ${permission.label}</label>`).join('')}</fieldset><p class="form-error" role="alert"></p><button class="primary" type="submit">Create sub-agent</button></form>`,()=>void openAgentSettings(),'agent workspace');
+  content.querySelector('#subagentForm').onsubmit=async event=>{
+    event.preventDefault();
+    const form=event.currentTarget,selected=[...form.querySelectorAll('[name="permission"]:checked')].map(input=>input.value),errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
+    if(!selected.length){errorNode.textContent='Choose at least one action before creating this sub-agent';return}
+    button.disabled=true;
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token,data=new FormData(form);
+      data.set('permissions',JSON.stringify(selected));
+      const result=await apiJson('/api/agent/subagents',{method:'POST',headers:{'X-CSRF-Token':csrf},body:data});
+      openOwnerPage(`<p class="eyebrow">Sub-agent created</p><h2>${escapeHtml(result.label)} is ready</h2><p>${escapeHtml(result.message)}</p><div class="feature-list"><div><b>Login email</b><span>${escapeHtml(result.email)}<small>The password is known only to the sub-agent and is not shown here.</small></span></div><div><b>Access granted</b><span>${escapeHtml(result.permissionLabels.join(' · '))}</span></div></div><p class="search-note">The new sub-agent has received a Makazi Go notification with their sign-in email and assigned actions. Share the password securely; it is never displayed here.</p><button class="primary" id="viewSubagents">View sub-agents <span>→</span></button>`,()=>void openAgentSettings(),'agent workspace');
+      content.querySelector('#viewSubagents').onclick=()=>void openAgentSettings();
+    }catch(error){errorNode.textContent=error.message;button.disabled=false}
+  };
+}
+function openSubagentAccessEditor(settings,id){
+  const agent=settings.subagents.find(item=>item.id===id);
+  if(!agent)return;
+  openOwnerPage(`<p class="eyebrow">Agent actions</p><h2>${escapeHtml(agent.label)}</h2><p>Check or uncheck the actions this sub-agent may perform. At least one action is required.</p><form id="accessForm"><fieldset class="permission-grid">${settings.permissions.map(permission=>`<label><input type="checkbox" name="permission" value="${permission.key}" ${agent.permissions.includes(permission.key)?'checked':''}> ${escapeHtml(permission.label)}</label>`).join('')}</fieldset><label>Status</label><select name="status"><option value="active" ${agent.status==='active'?'selected':''}>Active</option><option value="suspended" ${agent.status==='suspended'?'selected':''}>Suspended</option><option value="revoked" ${agent.status==='revoked'?'selected':''}>Revoked</option></select><p class="form-error" role="alert"></p><button class="primary" type="submit">Save access</button></form>`,()=>void openAgentSettings(),'agent workspace');
+  content.querySelector('#accessForm').onsubmit=async event=>{
+    event.preventDefault();
+    const form=event.currentTarget,permissions=[...form.querySelectorAll('[name="permission"]:checked')].map(input=>input.value),errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
+    if(!permissions.length){errorNode.textContent='A sub-agent must retain at least one permission';return}
+    button.disabled=true;
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      await apiJson(`/api/agent/subagents/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({permissions,status:form.elements.status.value})});
+      showToast('Sub-agent access updated');
+      await openAgentSettings();
+    }catch(error){errorNode.textContent=error.message;button.disabled=false}
+  };
+}
 function agentDirectoryMarkup(agents){
   return agents.length?agents.map((agent,index)=>`<button type="button" class="search-result agent-directory-item" data-agent-id="${escapeHtml(agent.id)}">
     ${agentAvatar(agent.profileImageUrl,agent.badgeLabel,`${agent.firstName} ${agent.lastName}`)}
@@ -1542,7 +1817,7 @@ async function openDiscover(){
 }
 function ownerDirectoryMarkup(owners){
   return owners.length?owners.map(owner=>`<button type="button" class="search-result owner-directory-item" data-public-owner="${escapeHtml(owner.id)}">
-    <img src="${escapeHtml(safeMediaUrl(owner.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(`${owner.firstName} ${owner.lastName}`)} profile photo">
+    <img data-avatar-role="property_owner" src="${escapeHtml(safeMediaUrl(owner.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(`${owner.firstName} ${owner.lastName}`)} profile photo">
     <span><strong>${escapeHtml(`${owner.firstName} ${owner.lastName}`)}</strong><small>${escapeHtml([owner.city,owner.organizationNames?`Organizations: ${owner.organizationNames}`:'',owner.bio||'',`${Number(owner.propertyCount)||0} properties`,`${Number(owner.organizationCount)||0} public organizations`].filter(Boolean).join(' · '))}</small></span>
   </button>`).join(''):'<p class="empty-copy">No public owners matched. Try another name, city, or public organization.</p>';
 }
@@ -1556,7 +1831,7 @@ async function openPublicOwnerDirectory(){
       <div class="agent-directory-controls"><input id="ownerDirectoryQuery" type="search" maxlength="100" placeholder="Search name, city, or organization" aria-label="Search public owners"><select id="ownerDirectorySort" aria-label="Sort owners">${sortOptions.map(([value,label])=>`<option value="${value}" ${value==='popular'?'selected':''}>${label}</option>`).join('')}</select><button type="button" class="outline-btn" id="browseAgents">Browse agents</button></div>
       <div class="agent-directory" id="ownerDirectoryResults">${ownerDirectoryMarkup(result.owners)}</div>
     </div>`,()=>void openDiscover(),'agent marketplace');
-    const wireOwnerCards=()=>content.querySelectorAll('[data-public-owner]').forEach(button=>button.onclick=()=>openAgentProfile(button.dataset.publicOwner,false));
+    const wireOwnerCards=()=>content.querySelectorAll('[data-public-owner]').forEach(button=>button.onclick=()=>openAgentProfile(button.dataset.publicOwner,false,'property_owner'));
     wireOwnerCards();
     let timer;
     const search=content.querySelector('#ownerDirectoryQuery');
@@ -1586,14 +1861,14 @@ async function openPublicOwnerDirectory(){
   }
 }
 async function legacyUpdateAuthControls(user){currentUser=user||null;document.body.classList.toggle('agent-marketplace-view',Boolean(user?.roles?.includes('agent')));document.querySelector('.impersonation-banner')?.remove();if(user?.impersonating){const banner=document.createElement('div');banner.className='impersonation-banner';banner.innerHTML='<span>You are viewing Makazi Go as another user.</span><button type="button">Return to admin</button>';banner.querySelector('button').onclick=async()=>{try{await apiJson('/api/admin/impersonation/stop',{method:'POST',headers:{'X-CSRF-Token':(await apiJson('/api/auth/csrf')).token}});location.href='/admin.html'}catch(error){showToast(error.message)}};document.body.prepend(banner)}const login=document.querySelector('[data-auth-control="login"]'),signup=document.querySelector('[data-auth-control="signup"]'),agentButton=document.querySelector('#agentProfileControl'),agentAvatar=document.querySelector('#agentProfileAvatar'),agentName=document.querySelector('#agentProfileName'),tenantButton=document.querySelector('#tenantProfileControl'),tenantAvatar=document.querySelector('#tenantProfileAvatar'),tenantName=document.querySelector('#tenantProfileName'),notificationButton=document.querySelector('#notificationControl'),notificationBadge=document.querySelector('#notificationBadge'),settingsButton=document.querySelector('#settingsControl');if(!login||!signup)return;if(user){login.textContent='Sign out';login.setAttribute('aria-label','Sign out of Makazi Go');login.dataset.authAction='logout';signup.hidden=true;notificationButton.hidden=false;notificationButton.onclick=openNotifications;settingsButton.hidden=false;settingsButton.onclick=openSettings;const refreshNotifications=async()=>{try{const notifications=await apiJson('/api/notifications');notificationBadge.textContent=notifications.unread>99?'99+':notifications.unread;notificationBadge.hidden=!notifications.unread}catch(error){console.warn('Notifications unavailable:',error.message)}};await refreshNotifications();clearInterval(window.stayNestNotificationTimer);window.stayNestNotificationTimer=setInterval(refreshNotifications,15000);login.onclick=async()=>{try{const csrf=await apiJson('/api/auth/csrf');await apiJson('/api/auth/logout',{method:'POST',headers:{'X-CSRF-Token':csrf.token}});clearInterval(window.stayNestNotificationTimer);location.reload()}catch(error){showToast(error.message)}};if(agentButton)agentButton.hidden=!user.roles?.includes('agent');if(tenantButton)tenantButton.hidden=!user.roles?.includes('tenant');if(user.roles?.includes('agent')&&agentButton){agentName.textContent=user.isSubAgent?`${user.firstName||'Agent'} · ${user.accountLabel||'Sub-agent'}`:user.firstName||'Agent';agentAvatar.src=DEFAULT_AGENT_AVATAR;agentButton.setAttribute('data-profile-role','agent');agentButton.onclick=event=>{event.preventDefault();event.stopPropagation();openOwnProfile('agent')};try{const profile=(await apiJson(`/api/agents/${user.mainAgentId||user.id}/profile`)).profile;agentAvatar.src=profile.profileImageUrl||profile.avatarUrl||DEFAULT_AGENT_AVATAR}catch(error){console.warn('Agent profile details unavailable:',error.message)}}if(user.roles?.includes('tenant')&&tenantButton){tenantName.textContent=user.firstName||'Tenant';tenantAvatar.src=DEFAULT_AGENT_AVATAR;tenantButton.setAttribute('data-profile-role','tenant');tenantButton.onclick=event=>{event.preventDefault();event.stopPropagation();openOwnProfile('tenant')};try{const profile=(await apiJson('/api/tenant/profile')).profile;tenantAvatar.src=profile.avatarUrl||DEFAULT_AGENT_AVATAR;tenantName.textContent=profile.firstName||user.firstName||'Tenant'}catch(error){console.warn('Tenant profile details unavailable:',error.message)}}if(!user.roles?.includes('agent')&&!user.roles?.includes('tenant')&&tenantButton){tenantButton.hidden=false;tenantName.textContent=user.firstName||'Account';tenantAvatar.src=DEFAULT_AGENT_AVATAR;tenantButton.setAttribute('data-profile-role','tenant');tenantButton.onclick=event=>{event.preventDefault();event.stopPropagation();openOwnProfile('tenant')}}else{clearInterval(window.stayNestNotificationTimer);login.textContent='Log in';login.setAttribute('aria-label','Log in to Makazi Go');signup.hidden=false;notificationButton.hidden=true;settingsButton.hidden=true;login.dataset.authAction='login';login.onclick=()=>auth('login');signup.onclick=()=>auth('signup');if(agentButton)agentButton.hidden=true;if(tenantButton)tenantButton.hidden=true}}}
-document.addEventListener('click',event=>{const button=event.target.closest('[data-profile-role]');if(button){event.preventDefault();event.stopImmediatePropagation();openOwnProfile(button.dataset.profileRole).catch(error=>showToast(`Profile could not be opened: ${error.message}`));return}if(event.target.closest('#languageSetting'))openModal('<p class="eyebrow">Language</p><h2>Choose your language</h2><p>Makazi Go currently supports English. More languages can be added from this setting as the service grows.</p><button class="primary" id="closeLanguageSetting">Continue in English</button>');if(event.target.closest('#switchTenantRole'))(async()=>{try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson('/api/auth/active-role',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({role:'tenant'})});closeModal();await updateAuthControls((await apiJson('/api/auth/me')).user);await openOwnTenantProfile()}catch(error){showToast(error.message)}})()},true);
+document.addEventListener('click',event=>{const button=event.target.closest('[data-profile-role]');if(button){event.preventDefault();event.stopImmediatePropagation();openOwnProfile(button.dataset.profileRole).catch(error=>showToast(`Profile could not be opened: ${error.message}`));return}if(event.target.closest('#languageSetting'))openModal('<p class="eyebrow">Language</p><h2>Choose your language</h2><p>Makazi Go currently supports English. More languages can be added from this setting as the service grows.</p><button class="primary" id="closeLanguageSetting">Continue in English</button>')},true);
 apiJson('/api/auth/me').then(({user})=>{if(user?.roles?.includes('administrator')){document.querySelector('#agentProfileControl')?.setAttribute('hidden','');document.querySelector('#tenantProfileControl')?.setAttribute('hidden','')}}).catch(error=>console.warn('Makazi Go header role check unavailable:',error.message));
 async function updateAuthControls(user){
   const renderVersion=(window.stayNestAuthRenderVersion||0)+1;
   window.stayNestAuthRenderVersion=renderVersion;
   currentUser=user||null;
   document.body.classList.toggle('guest-view',!user);
-  document.body.classList.toggle('agent-marketplace-view',Boolean(user?.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role))));
+  document.body.classList.toggle('agent-marketplace-view',Boolean(user?.roles?.includes(user.activeRole)&&['agent','property_owner','agency','developer'].includes(user.activeRole)));
   const login=document.querySelector('[data-auth-control="login"]');
   const signup=document.querySelector('[data-auth-control="signup"]');
   const agentButton=document.querySelector('#agentProfileControl');
@@ -1615,6 +1890,7 @@ async function updateAuthControls(user){
     if(!button)return;
     button.hidden=true;
     button.removeAttribute('data-profile-role');
+    button.removeAttribute('data-avatar-role');
     button.onclick=null;
   };
   if(!user){
@@ -1637,9 +1913,10 @@ async function updateAuthControls(user){
   if(postsNav)postsNav.hidden=false;login.setAttribute('aria-label','Sign out of Makazi Go');login.dataset.authAction='logout';signup.hidden=true;
   const roles=Array.isArray(user.roles)?user.roles:[];
   const activeRole=roles.includes(user.activeRole)?user.activeRole:roles.includes('property_owner')?'property_owner':roles.includes('agent')?'agent':roles.some(role=>['agency','developer'].includes(role))?'professional':roles.includes('tenant')?'tenant':'';
-  const professionalProfileRole=roles.includes('property_owner')?'property_owner':roles.includes('agent')?'agent':'professional';
-  const professionalLabel=roles.includes('property_owner')?'Property owner':roles.includes('agent')?'Agent':roles.includes('agency')?'Agency':'Developer';
+  const professionalProfileRole=activeRole==='agent'?'agent':activeRole==='property_owner'?'property_owner':roles.includes('property_owner')?'property_owner':roles.includes('agent')?'agent':'professional';
+  const professionalLabel=activeRole==='agent'?'Agent':activeRole==='property_owner'?'Property owner':roles.includes('agency')?'Agency':roles.includes('developer')?'Developer':'Professional';
   resetProfileControl(agentButton);resetProfileControl(tenantButton);
+  setAccountAvatarRole(roles,agentButton,agentAvatar,tenantButton,tenantAvatar,activeRole);
   if(agentButton)agentButton.hidden=!roles.some(role=>['agent','property_owner','agency','developer'].includes(role));
   if(tenantButton)tenantButton.hidden=!roles.includes('tenant');
   if(roles.some(role=>['agent','property_owner','agency','developer'].includes(role))&&agentButton){
@@ -1856,6 +2133,15 @@ updatePersonalGreeting(null);const requestedParams=new URLSearchParams(location.
       openAgentMessage(requestedMessageAgent,'the agent');
     } else if (requestedListingId) {
       openListingDetails({ id: requestedListingId });
+    } else if (requestedOwnerId) {
+      const viewer = result.user,
+        ownsOwner = Boolean(
+          viewer?.roles?.includes('property_owner') &&
+          String(viewer.mainAgentId || viewer.id) === String(requestedOwnerId),
+        );
+      openAgentProfile(requestedOwnerId, ownsOwner).catch((error) =>
+        showToast(error.message),
+      );
     } else if (requestedAgentId) {
       const viewer = result.user,
         ownsAgent = Boolean(
@@ -2907,7 +3193,7 @@ async function openOwnerWorkspace(){
     content.querySelector('#ownerCreateListing')?.addEventListener('click',()=>openOwnerPropertyGroupCreator(organizations));
     content.querySelectorAll('[data-owner-add-unit]').forEach(button=>button.addEventListener('click',()=>openAgentListingForm({propertyGroupId:Number(button.dataset.ownerAddUnit),propertyType:button.dataset.ownerGroupType,propertyName:button.dataset.ownerGroupName})));
     content.querySelector('#ownerManageListings')?.addEventListener('click',openAgentListings);
-    content.querySelector('#ownerManageTeam')?.addEventListener('click',openOwnerTeamWorkspace);
+    content.querySelector('#ownerManageTeam')?.addEventListener('click',()=>void openOwnerOrganizationAgentsScreen(null));
     content.querySelector('#ownerNotifications')?.addEventListener('click',()=>void openTenantNotificationPreferences());
     content.querySelector('#ownerCreateOrganization')?.addEventListener('click',()=>void openOwnerOrganizationManager(null));
     content.querySelector('#toggleOwnerPublicProfile')?.addEventListener('click',async event=>{
@@ -2951,17 +3237,27 @@ async function openOwnerWorkspace(){
   }
 }
 
-async function openOwnerOrganizationManager(businessId){
+async function openOwnerOrganizationManager(businessId,registerNew=false){
   try{
-    const [dashboard,catalog,directory]=await Promise.all([
+    const [dashboard,catalog]=await Promise.all([
       apiJson('/api/owner/dashboard'),
-      apiJson('/api/owner/organizations'),
-      apiJson('/api/agents?page=1')
+      apiJson('/api/owner/organizations')
     ]);
     const organization=businessId?catalog.organizations.find(item=>Number(item.id)===businessId):null;
     if(businessId&&!organization)throw new Error('This organization is not available in your owner workspace.');
+    if(!businessId&&!registerNew){
+      const organizationCards=(catalog.organizations||[]).map(item=>`<button type="button" class="owner-management-card-action" data-owner-select-organization="${escapeHtml(item.id)}">
+        <img src="${escapeHtml(safeMediaUrl(item.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(item.legalName)} profile photo">
+        <span><strong>${escapeHtml(item.legalName)}</strong><small>${escapeHtml(item.status.replaceAll('_',' '))} · ${item.properties.length} properties · ${item.agents.length} agents</small></span>
+        <span class="professional-plan-state">Manage →</span>
+      </button>`).join('')||'<p class="professional-empty">No organizations registered yet. Add one to manage its profile, properties, and team.</p>';
+      openOwnerPage(`<p class="eyebrow">Owner workspace</p><h2>Manage organizations</h2><p class="professional-help">Select an organization to manage its registration, public profile, property links, and agents.</p><div class="owner-organization-list">${organizationCards}</div><button type="button" class="primary" id="ownerAddOrganization">Add organization</button>`,
+        ()=>void openOwnerWorkspace());
+      content.querySelectorAll('[data-owner-select-organization]').forEach(button=>button.addEventListener('click',()=>void openOwnerOrganizationManager(Number(button.dataset.ownerSelectOrganization))));
+      content.querySelector('#ownerAddOrganization')?.addEventListener('click',()=>void openOwnerOrganizationManager(null,true));
+      return;
+    }
     const properties=dashboard.listings||[];
-    const agents=(directory.agents||[]).filter(agent=>Number(agent.id)!==Number(currentUser?.id));
     const propertyMarkup=organization?properties.map(property=>{
       const linkedProperty=organization.properties.find(item=>Number(item.id)===Number(property.id));
       const linked=Boolean(linkedProperty);
@@ -2969,13 +3265,9 @@ async function openOwnerOrganizationManager(businessId){
       const agentOptions=acceptedAgents.map(agent=>`<option value="${escapeHtml(agent.userId)}" ${Number(linkedProperty?.agentUserId)===Number(agent.userId)?'selected':''}>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.email)}</option>`).join('');
       return `<label class="owner-organization-property"><input type="checkbox" data-org-property="${escapeHtml(property.id)}" ${linked?'checked':''}><span><strong>${escapeHtml(property.title)}</strong><small>${escapeHtml([property.city,property.status?.replaceAll('_',' ')].filter(Boolean).join(' · '))}</small></span>${linked?`<select aria-label="Assign ${escapeHtml(property.title)} to an agent" data-org-property-agent="${escapeHtml(property.id)}"><option value="">Unassigned</option>${agentOptions}</select>`:''}</label>`;
     }).join('')||'<p class="professional-empty">Create a property listing first.</p>':'';
-    const members=organization?organization.agents.map(agent=>`<article class="owner-organization-member">
-      <img class="owner-agent-avatar" src="${escapeHtml(safeMediaUrl(agent.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)} profile photo">
-      <span><strong>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)}</strong><small>${escapeHtml([agent.city,agent.email,agent.status.replaceAll('_',' '),agent.organizationRole||'agent',agent.source==='owner_created'?'Owner-created agent':'Independent agent'].filter(Boolean).join(' · '))}</small></span>
-      <button type="button" class="outline-btn" data-org-message="${escapeHtml(agent.userId)}" data-org-message-name="${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)}">Message</button>
-      ${agent.source==='independent'&&agent.status!=='revoked'?`<button type="button" class="outline-btn" data-org-status="${escapeHtml(agent.assignmentId)}" data-status="${agent.status==='suspended'?'accepted':'suspended'}">${agent.status==='suspended'?'Reactivate':'Suspend'}</button><button type="button" class="outline-btn" data-org-status="${escapeHtml(agent.assignmentId)}" data-status="revoked">Remove</button>`:''}
-    </article>`).join('')||'<p class="professional-empty">No agents are currently assigned.</p>':'';
-    openModal(`<p class="eyebrow">Owner workspace</p><h2>${organization?'Manage organization':'Register an organization'}</h2>
+    const agentPreview=organization?organization.agents.slice(0,4).map(agent=>`<img class="owner-agent-avatar" src="${escapeHtml(safeMediaUrl(agent.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label)} profile photo">`).join(''):'';
+    const organizationProfileHeader=organization?`<div class="owner-management-profile-head"><img src="${escapeHtml(safeMediaUrl(organization.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(organization.legalName)} profile photo"><div><p class="eyebrow">Organization profile</p><h2>${escapeHtml(organization.legalName)}</h2><p>${escapeHtml(organization.status.replaceAll('_',' '))} · ${organization.properties.length} properties · ${organization.agents.length} agents</p></div></div>`:'';
+    openOwnerPage(`${organizationProfileHeader}<p class="eyebrow">Owner workspace</p><h2>${organization?'Manage organization':'Add organization'}</h2>
       <p class="modal-intro">${organization?`${escapeHtml(organization.legalName)} · ${escapeHtml(organization.status.replaceAll('_',' '))}`:`${catalog.organizations.length} of ${catalog.organizationLimit} organizations used on ${escapeHtml(catalog.subscription?.planName||'your current owner plan')}.`}</p>
       ${organization?`<section class="professional-workspace-section" aria-label="Submitted registration details">
         <h3>Submitted registration · view only</h3>
@@ -3007,15 +3299,13 @@ async function openOwnerOrganizationManager(businessId){
         ${organization.publicProfileEnabled?`<a class="outline-btn" href="/organization.html?id=${encodeURIComponent(organization.id)}">Preview public profile</a>`:''}
       </section>
       <section class="professional-workspace-section"><h3>Properties under this organization</h3><p class="professional-help">Property booking behavior remains controlled by its category and booking mode.</p><div class="owner-organization-properties">${propertyMarkup}</div></section>
-      <section class="professional-workspace-section"><h3>Independent agent invitations</h3>
-        <form id="ownerOrganizationAgentForm"><label>Existing agent</label><input type="hidden" name="agentId" value=""><div class="owner-agent-picker">${agents.map(agent=>`<button type="button" class="owner-agent-choice" data-owner-agent-choice="${escapeHtml(agent.id)}"><img src="${escapeHtml(safeMediaUrl(agent.profileImageUrl))}" alt=""><span><strong>${escapeHtml([agent.firstName,agent.lastName].filter(Boolean).join(' ')||'Makazi Go agent')}</strong><small>${escapeHtml(agent.city||agent.agencyName||'Independent agent')}</small></span></button>`).join('')}</div>
-            <label>Registered agent email or phone<input name="contact" maxlength="254" placeholder="name@example.com or +255..."></label>
-            <label>Organization role<select name="organizationRole"><option value="agent">Agent · assigned listings and leads</option><option value="manager">Manager · organization listings and agents</option></select></label>
-            <p class="professional-help">Invitations by contact must match an active Makazi Go agent account. Pending invitations use an agent seat.</p>
-            <p class="form-error" role="alert"></p><button class="primary" type="submit">Invite agent</button></form>
-        <h4>Current team</h4><div class="owner-organization-members">${members}</div>
-        <button type="button" class="outline-btn" id="ownerOrganizationCreatedAgents">Manage owner-created agents</button>
-      </section>`:''}`);
+      <section class="professional-workspace-section"><h3>Organization agents</h3>
+        <p class="professional-help">${organization.agents.length?`${organization.agents.length} agent${organization.agents.length===1?'':'s'} linked to this organization.`:'No agents are assigned yet.'} Manage invitations, roles, and access on the dedicated agent page.</p>
+        <div class="owner-organization-agent-preview">${agentPreview}</div>
+        <button type="button" class="primary" id="ownerOrganizationManageAgents">Manage organization agents</button>
+      </section>`:''}`,
+      ()=>void openOwnerOrganizationManager(null));
+    content.querySelector('#ownerOrganizationManageAgents')?.addEventListener('click',()=>void openOwnerOrganizationAgentsScreen(organization.id));
     content.querySelector('#ownerOrganizationProfileImageSave')?.addEventListener('click',async buttonEvent=>{
       const button=buttonEvent.currentTarget,input=content.querySelector('#ownerOrganizationProfileImage'),file=input.files?.[0];
       if(!file){showToast('Choose an organization profile photo first.','error');return}
@@ -3077,46 +3367,170 @@ async function openOwnerOrganizationManager(businessId){
         showToast('Listing agent assignment updated.');
       }catch(error){showToast(error.message,'error');await openOwnerOrganizationManager(organization.id)}finally{select.disabled=false}
     }));
-    content.querySelectorAll('[data-org-message]').forEach(button=>button.addEventListener('click',()=>openAgentMessage(button.dataset.orgMessage,button.dataset.orgMessageName||'agent')));
-    content.querySelectorAll('[data-org-status]').forEach(button=>button.addEventListener('click',async()=>{
+  }catch(error){
+    openOwnerPage(`<p class="eyebrow">Owner workspace</p><h2>Organization management unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message)}</p><button class="primary" id="retryOwnerOrganization">Try again</button>`,
+      ()=>void openOwnerWorkspace());
+    content.querySelector('#retryOwnerOrganization')?.addEventListener('click',()=>void openOwnerOrganizationManager(businessId,registerNew));
+  }
+}
+
+async function openOwnerOrganizationAgentsScreen(businessId=null,agentUserId=null){
+  try{
+    const [catalog,directory]=await Promise.all([
+      apiJson('/api/owner/organizations'),
+      apiJson('/api/agents?page=1')
+    ]);
+    if(!businessId){
+      const cards=(catalog.organizations||[]).map(organization=>`<button type="button" class="owner-management-card-action" data-owner-organization-agent="${escapeHtml(organization.id)}">
+        <img src="${escapeHtml(safeMediaUrl(organization.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(organization.legalName)} profile photo">
+        <span><strong>${escapeHtml(organization.legalName)}</strong><small>${escapeHtml(organization.status.replaceAll('_',' '))} · ${organization.agents.length} agents</small></span>
+        <span class="professional-plan-state">Manage agents →</span>
+      </button>`).join('')||'<p class="professional-empty">Create an organization before assigning organization agents.</p>';
+      openOwnerPage(`<p class="eyebrow">Owner workspace</p><h2>Manage agents</h2><p class="professional-help">Select an organization to review its agent profiles, roles, and property access.</p><div class="owner-organization-list">${cards}</div><button type="button" class="primary" id="ownerAddOrganizationFromAgents">Add organization</button>`,
+        ()=>void openOwnerWorkspace());
+      content.querySelectorAll('[data-owner-organization-agent]').forEach(button=>button.addEventListener('click',()=>void openOwnerOrganizationAgentsScreen(Number(button.dataset.ownerOrganizationAgent))));
+      content.querySelector('#ownerAddOrganizationFromAgents')?.addEventListener('click',()=>void openOwnerOrganizationManager(null,true));
+      return;
+    }
+
+    const organization=(catalog.organizations||[]).find(item=>Number(item.id)===businessId);
+    if(!organization)throw new Error('This organization is not available in your owner workspace.');
+    const selectedAgent=agentUserId
+      ?organization.agents.find(agent=>Number(agent.userId)===agentUserId)
+      :null;
+    if(agentUserId&&!selectedAgent)throw new Error('This agent is not assigned to the selected organization.');
+    const organizationHeader=`<div class="owner-management-profile-head"><img src="${escapeHtml(safeMediaUrl(organization.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(organization.legalName)} profile photo"><div><p class="eyebrow">Organization</p><h2>${escapeHtml(organization.legalName)}</h2><p>${organization.agents.length} assigned agents · ${escapeHtml(organization.status.replaceAll('_',' '))}</p></div></div>`;
+    const agentCard=(agent,detail=false)=>{
+      const name=[agent.firstName,agent.lastName].filter(Boolean).join(' ')||agent.label||agent.email||'Organization agent';
+      const requestPending=agent.accessRequestStatus==='pending';
+      const requestSummary=agent.accessRequestStatus?` · extra access ${escapeHtml(agent.accessRequestStatus)}`:'';
+      const profile=`<div class="owner-management-profile-head"><img src="${escapeHtml(safeMediaUrl(agent.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(name)} profile photo"><div><p class="eyebrow">${agent.source==='owner_created'?'Owner-created agent':'Organization agent'}</p><h2>${escapeHtml(name)}</h2><p>${escapeHtml([agent.city,agent.email,agent.status.replaceAll('_',' '),agent.organizationRole].filter(Boolean).join(' · '))}${requestSummary}</p></div></div>`;
+      const accessRequestControls=requestPending?`<div class="access-request-card">
+        <strong>Additional access requested</strong>
+        <small>${escapeHtml(agent.requestedOrganizationRole||agent.organizationRole)}${agent.requestedCanManageProperties?' · manage linked properties':''}</small>
+        <div class="booking-actions"><button type="button" class="primary" data-org-access-request="${escapeHtml(agent.assignmentId)}" data-decision="approved">Approve request</button><button type="button" class="outline-btn" data-org-access-request="${escapeHtml(agent.assignmentId)}" data-decision="declined">Decline request</button></div>
+      </div>`:'';
+      const access=agent.source==='independent'?`<form class="owner-agent-access-form" data-owner-agent-access="${escapeHtml(agent.assignmentId)}">
+        <label>Organization role<select name="organizationRole"><option value="agent" ${agent.organizationRole==='agent'?'selected':''}>Agent · assigned properties only</option><option value="manager" ${agent.organizationRole==='manager'?'selected':''}>Manager · organization and property access</option></select></label>
+        <label class="check-row"><input type="checkbox" name="canManageProperties" ${agent.canManageProperties?'checked':''} ${agent.organizationRole==='manager'?'disabled':''}> May manage linked properties</label>
+        <p class="professional-help">Managers can manage the organization and its linked properties. Agents receive property access only when enabled.</p>
+        <button type="submit" class="primary">Save role and access</button>
+      </form>`:`<p class="professional-help">Manage this owner-created agent’s detailed permissions from the owner team access page.</p><button type="button" class="outline-btn" data-owner-created-agent-manage>Manage agent access</button>`;
+      const actions=agent.source==='independent'&&agent.status!=='revoked'?`<div class="booking-actions">
+        ${agent.status==='accepted'?`<button type="button" class="outline-btn" data-org-agent-status="suspended" data-org-agent-assignment="${escapeHtml(agent.assignmentId)}">Suspend access</button>`:''}
+        ${agent.status==='suspended'?`<button type="button" class="outline-btn" data-org-agent-status="accepted" data-org-agent-assignment="${escapeHtml(agent.assignmentId)}">Reactivate access</button>`:''}
+        <button type="button" class="outline-btn danger" data-org-agent-status="revoked" data-org-agent-assignment="${escapeHtml(agent.assignmentId)}">Remove from organization</button>
+      </div>`:'';
+      return `${detail?profile:`<button type="button" class="owner-management-card-action" data-owner-agent-profile="${escapeHtml(agent.userId)}">
+        <img src="${escapeHtml(safeMediaUrl(agent.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(name)} profile photo">
+        <span><strong>${escapeHtml(name)}</strong><small>${escapeHtml([agent.city,agent.organizationRole,agent.status.replaceAll('_',' '),agent.accessRequestStatus?`access request ${agent.accessRequestStatus}`:''].filter(Boolean).join(' · '))}</small></span>
+        <span class="professional-plan-state">Manage →</span>
+      </button>`}
+      ${detail?`<section class="professional-workspace-section">${accessRequestControls}${access}${actions}<button type="button" class="outline-btn" data-org-agent-message="${escapeHtml(agent.userId)}" data-org-agent-name="${escapeHtml(name)}">Message agent</button></section>`:''}`;
+    };
+    const members=organization.agents.map(agent=>agentCard(agent)).join('')||'<p class="professional-empty">No agents are currently assigned. Add an agent below.</p>';
+    const directoryAgents=(directory.agents||[]).filter(agent=>
+      Number(agent.id)!==Number(currentUser?.id)
+      && !organization.agents.some(member=>Number(member.userId)===Number(agent.id)));
+    const choices=directoryAgents.map(agent=>{
+      const name=[agent.firstName,agent.lastName].filter(Boolean).join(' ')||'Makazi Go agent';
+      return `<button type="button" class="owner-agent-choice" data-owner-org-agent-choice="${escapeHtml(agent.id)}">
+        <img src="${escapeHtml(safeMediaUrl(agent.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(name)} profile photo">
+        <span><strong>${escapeHtml(name)}</strong><small>${escapeHtml(agent.city||agent.agencyName||'Independent agent')}</small></span>
+      </button>`;
+    }).join('')||'<p class="professional-empty">No other active agents are available right now.</p>';
+    if(selectedAgent){
+      openOwnerPage(`${organizationHeader}<p class="eyebrow">Agent access</p><h2>Manage selected agent</h2>${agentCard(selectedAgent,true)}`,
+        ()=>void openOwnerOrganizationAgentsScreen(businessId));
+    }else{
+      openOwnerPage(`${organizationHeader}<p class="eyebrow">Organization team</p><h2>Manage agents</h2><p class="professional-help">Open an agent profile to adjust their organization role and access. Agent profile photos and locations help you choose the correct account.</p><div class="owner-organization-list">${members}</div>
+        <section class="professional-workspace-section"><p class="eyebrow">Add an agent</p><h3>Invite an existing Makazi Go agent</h3><form id="ownerOrganizationAgentInviteForm">
+          <input type="hidden" name="agentId" value="">
+          <div class="owner-agent-picker">${choices}</div>
+          <label>Or invite by registered email or phone<input name="contact" maxlength="254" placeholder="name@example.com or +255..."></label>
+          <label>Organization role<select name="organizationRole"><option value="agent">Agent · property access only</option><option value="manager">Manager · organization and property access</option></select></label>
+          <label class="check-row"><input name="canManageProperties" type="checkbox" checked> Allow access to linked properties</label>
+          <p class="professional-help">The agent must accept the invitation before access becomes active.</p>
+          <p class="form-error" role="alert"></p><button type="submit" class="primary">Invite selected agent</button>
+        </form></section>
+        <button type="button" class="outline-btn" id="manageOwnerCreatedAgents">Manage owner-created agent accounts</button>
+        <button type="button" class="outline-btn" id="addOrganizationFromAgentPage">Add organization</button>`,
+        ()=>void openOwnerOrganizationManager(businessId));
+    }
+
+    content.querySelectorAll('[data-owner-agent-profile]').forEach(button=>button.addEventListener('click',()=>void openOwnerOrganizationAgentsScreen(businessId,Number(button.dataset.ownerAgentProfile))));
+    content.querySelectorAll('[data-owner-agent-access]').forEach(form=>form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const button=form.querySelector('button[type="submit"]');
+      button.disabled=true;
+      try{
+        const role=form.elements.organizationRole.value;
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${businessId}/agents/${encodeURIComponent(form.dataset.ownerAgentAccess)}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({
+          organizationRole:role,
+          canManageOrganization:role==='manager',
+          canManageProperties:role==='manager'||form.elements.canManageProperties.checked
+        })});
+        showToast('Agent role and access updated.');
+        await openOwnerOrganizationAgentsScreen(businessId,agentUserId);
+      }catch(error){form.querySelector('.form-error')?.remove();showToast(error.message,'error');button.disabled=false}
+    }));
+    content.querySelectorAll('[data-org-agent-status]').forEach(button=>button.addEventListener('click',async()=>{
       button.disabled=true;
       try{
         const csrf=(await apiJson('/api/auth/csrf')).token;
-        await apiJson(`/api/owner/organizations/${organization.id}/agents/${button.dataset.orgStatus}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status:button.dataset.status})});
-        showToast(button.dataset.status==='suspended'?'Agent access suspended.':button.dataset.status==='accepted'?'Agent access reactivated.':'Agent access removed.');
-        await openOwnerOrganizationManager(organization.id);
+        await apiJson(`/api/owner/organizations/${businessId}/agents/${encodeURIComponent(button.dataset.orgAgentAssignment)}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({status:button.dataset.orgAgentStatus})});
+        showToast(button.dataset.orgAgentStatus==='revoked'?'Agent removed from organization.':button.dataset.orgAgentStatus==='accepted'?'Agent access reactivated.':'Agent access suspended.');
+        await openOwnerOrganizationAgentsScreen(businessId,agentUserId);
       }catch(error){showToast(error.message,'error');button.disabled=false}
     }));
-    const agentInviteForm=content.querySelector('#ownerOrganizationAgentForm');
-    agentInviteForm?.querySelectorAll('[data-owner-agent-choice]').forEach(button=>button.addEventListener('click',()=>{
-      agentInviteForm.elements.agentId.value=button.dataset.ownerAgentChoice;
-      agentInviteForm.querySelectorAll('[data-owner-agent-choice]').forEach(choice=>choice.classList.toggle('is-selected',choice===button));
-      agentInviteForm.elements.contact.value='';
-    }));
-    agentInviteForm?.elements.contact.addEventListener('input',()=>{
-      if(agentInviteForm.elements.contact.value.trim()){
-        agentInviteForm.elements.agentId.value='';
-        agentInviteForm.querySelectorAll('[data-owner-agent-choice]').forEach(choice=>choice.classList.remove('is-selected'));
-      }
-    });
-    agentInviteForm?.addEventListener('submit',async event=>{
-      event.preventDefault();
-      const form=event.currentTarget,errorNode=form.querySelector('.form-error'),button=form.querySelector('button[type="submit"]');
-      errorNode.textContent='';
-      const agentId=Number(form.elements.agentId.value)||null;
-      const contact=String(form.elements.contact.value||'').trim();
-      if(!agentId&&!contact){errorNode.textContent='Choose an agent account or enter their registered email or phone.';return}
+    content.querySelectorAll('[data-org-access-request]').forEach(button=>button.addEventListener('click',async()=>{
       button.disabled=true;
       try{
         const csrf=(await apiJson('/api/auth/csrf')).token;
-        await apiJson(`/api/owner/organizations/${organization.id}/agents`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({agentId,contact,organizationRole:form.elements.organizationRole.value,canManageProperties:true})});
-        showToast('Organization invitation sent.');
-        await openOwnerOrganizationManager(organization.id);
-      }catch(error){errorNode.textContent=error.message;button.disabled=false}
+        await apiJson(`/api/owner/organizations/${businessId}/agents/${encodeURIComponent(button.dataset.orgAccessRequest)}`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({accessRequestDecision:button.dataset.decision})});
+        showToast(button.dataset.decision==='approved'?'Additional organization access approved.':'Access request declined.');
+        await openOwnerOrganizationAgentsScreen(businessId,agentUserId);
+      }catch(error){showToast(error.message,'error');button.disabled=false}
+    }));
+    content.querySelectorAll('[data-org-agent-message]').forEach(button=>button.addEventListener('click',()=>openAgentMessage(button.dataset.orgAgentMessage,button.dataset.orgAgentName||'agent')));
+    content.querySelector('[data-owner-created-agent-manage]')?.addEventListener('click',()=>openOwnerTeamWorkspace(businessId));
+    content.querySelector('#manageOwnerCreatedAgents')?.addEventListener('click',()=>openOwnerTeamWorkspace(businessId));
+    content.querySelector('#addOrganizationFromAgentPage')?.addEventListener('click',()=>void openOwnerOrganizationManager(null,true));
+    content.querySelectorAll('[data-owner-org-agent-choice]').forEach(button=>button.addEventListener('click',()=>{
+      const form=content.querySelector('#ownerOrganizationAgentInviteForm');
+      form.elements.agentId.value=button.dataset.ownerOrgAgentChoice;
+      form.querySelectorAll('[data-owner-org-agent-choice]').forEach(choice=>choice.classList.toggle('is-selected',choice===button));
+      form.elements.contact.value='';
+    }));
+    const inviteForm=content.querySelector('#ownerOrganizationAgentInviteForm');
+    inviteForm?.elements.contact.addEventListener('input',()=>{
+      if(inviteForm.elements.contact.value.trim()){
+        inviteForm.elements.agentId.value='';
+        inviteForm.querySelectorAll('[data-owner-org-agent-choice]').forEach(choice=>choice.classList.remove('is-selected'));
+      }
     });
-    content.querySelector('#ownerOrganizationCreatedAgents')?.addEventListener('click',()=>openOwnerTeamWorkspace(organization.id));
+    inviteForm?.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const button=inviteForm.querySelector('button[type="submit"]'),errorBox=inviteForm.querySelector('.form-error');
+      const agentId=Number(inviteForm.elements.agentId.value)||null,contact=String(inviteForm.elements.contact.value||'').trim();
+      if(!agentId&&!contact){errorBox.textContent='Select an agent profile or enter the agent’s registered email or phone.';return}
+      button.disabled=true;errorBox.textContent='';
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        await apiJson(`/api/owner/organizations/${businessId}/agents`,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({
+          agentId,contact,organizationRole:inviteForm.elements.organizationRole.value,
+          canManageOrganization:inviteForm.elements.organizationRole.value==='manager',
+          canManageProperties:inviteForm.elements.organizationRole.value==='manager'||inviteForm.elements.canManageProperties.checked
+        })});
+        showToast('Organization agent invitation sent.');
+        await openOwnerOrganizationAgentsScreen(businessId);
+      }catch(error){errorBox.textContent=error.message;button.disabled=false}
+    });
   }catch(error){
-    showToast(`Organization management could not be loaded: ${error.message}`,'error');
+    openOwnerPage(`<p class="eyebrow">Owner workspace</p><h2>Agent management unavailable</h2><p class="form-error" role="alert">${escapeHtml(error.message)}</p><button type="button" class="primary" id="retryOwnerAgentManagement">Try again</button>`,
+      ()=>void openOwnerWorkspace());
+    content.querySelector('#retryOwnerAgentManagement')?.addEventListener('click',()=>void openOwnerOrganizationAgentsScreen(businessId,agentUserId));
   }
 }
 
@@ -3142,7 +3556,12 @@ async function openOwnerAgentAssignment(listingId){
 
 async function openOwnerTeamWorkspace(businessId=null){
   try{
-    const result=await apiJson('/api/agent/settings');
+    const [result,catalog]=await Promise.all([
+      apiJson('/api/agent/settings'),
+      apiJson('/api/owner/organizations')
+    ]);
+    const organization=businessId?(catalog.organizations||[]).find(item=>Number(item.id)===Number(businessId)):null;
+    if(businessId&&!organization)throw new Error('This organization is not available in your owner workspace.');
     const members=result.subagents||[],permissions=result.permissions||[];
     const permissionMarkup=(selected=[])=>permissions.map(permission=>`<label><input type="checkbox" value="${escapeHtml(permission.key)}" ${selected.includes(permission.key)?'checked':''}> ${escapeHtml(permission.label)}</label>`).join('');
     const memberMarkup=members.map(member=>`<article class="professional-workspace-section owner-team-card" data-owner-member="${escapeHtml(member.id)}">
@@ -3155,7 +3574,8 @@ async function openOwnerTeamWorkspace(businessId=null){
         <option value="revoked" ${member.status==='revoked'?'selected':''}>Revoked</option>
       </select></label><button class="outline-btn" type="button" data-save-team="${escapeHtml(member.id)}">Save access</button>
     </article>`).join('')||'<p class="professional-empty">No agents have been added to your team yet.</p>';
-    openModal(`<p class="eyebrow">Owner workspace</p><h2>Manage your agents</h2><p>New team accounts remain locked until founder approval. Assign only the property and customer actions each team member needs.</p>
+    const organizationHeader=organization?`<div class="owner-management-profile-head"><img src="${escapeHtml(safeMediaUrl(organization.profileImageUrl||'/assets/ezgif-frame-018.jpg'))}" alt="${escapeHtml(organization.legalName)} profile photo"><div><p class="eyebrow">Organization</p><h2>${escapeHtml(organization.legalName)}</h2><p>Owner-created team accounts</p></div></div>`:'';
+    openOwnerPage(`${organizationHeader}<p class="eyebrow">Owner workspace</p><h2>Manage owner-created agents</h2><p>New team accounts remain locked until founder approval. Assign only the property and customer actions each team member needs.</p>
       <div class="owner-team-list">${memberMarkup}</div>
       <section class="professional-workspace-section"><p class="eyebrow">Add a team member</p><h3>Create an agent account</h3><form id="ownerCreateAgentForm">
         ${businessId?`<input type="hidden" name="businessId" value="${escapeHtml(businessId)}">`:''}
@@ -3164,7 +3584,8 @@ async function openOwnerTeamWorkspace(businessId=null){
         <label>Team label<input name="label" maxlength="120" required></label><label>Profile photo<input name="profilePic" type="file" accept="image/jpeg,image/png,image/webp,image/avif"></label><label>Temporary password (minimum 12 characters)<input name="password" type="password" minlength="12" required></label>
         <fieldset><legend>Allowed actions</legend>${permissionMarkup([])}</fieldset>
         <p class="form-error" role="alert"></p><button type="submit" class="primary">Create agent account</button></form>
-      </section>`);
+      </section>`,
+      ()=>businessId?void openOwnerOrganizationAgentsScreen(businessId):void openOwnerOrganizationAgentsScreen(null));
     content.querySelectorAll('[data-save-team]').forEach(button=>button.addEventListener('click',async()=>{
       const card=button.closest('[data-owner-member]');
       const selected=[...card.querySelectorAll('input[type="checkbox"]:checked')].map(input=>input.value);
@@ -3193,7 +3614,8 @@ async function openOwnerTeamWorkspace(businessId=null){
       }catch(error){errorNode.textContent=error.message;button.disabled=false}
     };
   }catch(error){
-    openModal(`<p class="eyebrow">Owner workspace</p><h2>Team settings unavailable</h2><p class="professional-help">${escapeHtml(error.message||'Team settings could not be loaded.')}</p><button type="button" class="primary" id="ownerTeamSettingsRetry">Try again</button>`);
+    openOwnerPage(`<p class="eyebrow">Owner workspace</p><h2>Team settings unavailable</h2><p class="professional-help">${escapeHtml(error.message||'Team settings could not be loaded.')}</p><button type="button" class="primary" id="ownerTeamSettingsRetry">Try again</button>`,
+      ()=>businessId?void openOwnerOrganizationAgentsScreen(businessId):void openOwnerWorkspace());
     content.querySelector('#ownerTeamSettingsRetry')?.addEventListener('click',()=>void openOwnerTeamWorkspace(businessId));
   }
 }

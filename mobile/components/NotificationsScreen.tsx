@@ -444,6 +444,25 @@ export default function NotificationsScreen() {
                     </AnimatedPressable>
                   </View>
                 ) : null}
+                {user.roles.includes('property_owner')
+                  && notification.type === 'organization_access_request'
+                  && businessId ? (
+                  <Link href={`/owner-organization-agents?businessId=${businessId}` as Href} asChild>
+                    <AnimatedPressable accessibilityRole="button" style={StyleSheet.flatten([styles.actionButton, { backgroundColor: theme.tintSoft }])}>
+                      <Text style={[styles.actionText, { color: theme.tint }]}>Review organization access request</Text>
+                    </AnimatedPressable>
+                  </Link>
+                ) : null}
+                {user.roles.includes('agent')
+                  && !(user.roles.includes('property_owner') && notification.type === 'organization_access_request')
+                  && (notification.type.startsWith('organization_agent_')
+                    || notification.type.startsWith('organization_access_request')) ? (
+                  <Link href="/agent-organization-invitations" asChild>
+                    <AnimatedPressable accessibilityRole="button" style={StyleSheet.flatten([styles.actionButton, { backgroundColor: theme.tintSoft }])}>
+                      <Text style={[styles.actionText, { color: theme.tint }]}>Open organization access</Text>
+                    </AnimatedPressable>
+                  </Link>
+                ) : null}
                 {notification.type === 'listing_agent_invitation' && listingInvitationId ? (
                   <View style={styles.invitationActions}>
                     <AnimatedPressable

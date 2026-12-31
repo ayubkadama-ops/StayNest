@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Text, View } from '@/components/Themed';
 import VerifiedBadge from '@/components/VerifiedBadge';
+import RoleAvatar from '@/components/RoleAvatar';
 import {
   getAgentDirectory,
   getLiveMarketplaceListings,
@@ -243,18 +244,12 @@ export default function AgentsScreen() {
                 href={{ pathname: '/agent-profile', params: { id: String(item.id) } }}
                 asChild>
                 <Pressable accessibilityRole="button" style={styles.card}>
-                  {item.profileImageUrl ? (
-                    <Image
-                      source={{ uri: resolveMediaUrl(item.profileImageUrl, 160) ?? undefined }}
-                      style={styles.avatar}
-                    />
-                  ) : (
-                    <View style={styles.avatarFallback}>
-                      <Text style={styles.avatarInitials}>
-                        {item.firstName.charAt(0)}{item.lastName.charAt(0)}
-                      </Text>
-                    </View>
-                  )}
+                  <RoleAvatar
+                    imageUrl={resolveMediaUrl(item.profileImageUrl, 160)}
+                    name={[item.firstName, item.lastName].filter(Boolean).join(' ')}
+                    roles={['agent']}
+                    size={42}
+                  />
                   <View style={styles.cardCopy}>
                     <View style={styles.nameRow}>
                       <Text numberOfLines={1} style={styles.name}>

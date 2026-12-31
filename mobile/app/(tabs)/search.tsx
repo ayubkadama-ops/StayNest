@@ -11,6 +11,7 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Text, View } from '@/components/Themed';
+import RoleAvatar from '@/components/RoleAvatar';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import {
@@ -196,13 +197,7 @@ export default function SearchTabScreen() {
                 backgroundColor: theme.surface,
                 borderColor: theme.surfaceBorder,
               }, pressed && styles.pressed]}>
-              {image ? (
-                <Image accessibilityLabel={`${name} profile photo`} source={{ uri: image }} style={styles.agentImage} />
-              ) : (
-                <View style={styles.agentFallback}>
-                  <Text style={styles.fallbackText}>{name.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</Text>
-                </View>
-              )}
+              <RoleAvatar imageUrl={image} name={name} roles={['agent']} size={42} />
               <View style={styles.resultCopy}>
                 <Text style={[styles.resultEyebrow, { color: theme.tint }]}>Agent</Text>
                 <Text style={[styles.resultTitle, { color: theme.text }]}>{name}</Text>

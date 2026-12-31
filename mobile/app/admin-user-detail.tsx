@@ -18,6 +18,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import AdminImagePreview from '@/components/AdminImagePreview';
 import AdminWorkspaceHeader from '@/components/AdminWorkspaceHeader';
+import RoleAvatar from '@/components/RoleAvatar';
 import {
   assignAdminUserRole,
   decideAdminBusiness,
@@ -344,12 +345,10 @@ export default function AdminUserDetailScreen() {
         <View style={styles.profileHeader}>
           {avatar ? (
             <AdminImagePreview title={`${fullName || 'User'} profile photo`} imageUrl={avatar}>
-              <Image accessibilityLabel={`${fullName || 'User'} profile photo`} source={{ uri: avatar }} style={styles.avatar} />
+              <RoleAvatar imageUrl={avatar} name={fullName} roles={account.roles} size={72} />
             </AdminImagePreview>
           ) : (
-            <View style={styles.avatarFallback}>
-              <Text style={styles.avatarText}>{`${account.firstName[0] || ''}${account.lastName[0] || ''}`.toUpperCase() || 'U'}</Text>
-            </View>
+            <RoleAvatar name={fullName} roles={account.roles} size={72} />
           )}
           <View style={styles.profileCopy}>
             <Text style={styles.eyebrow}>ACCOUNT #{account.id}</Text>
@@ -493,7 +492,14 @@ export default function AdminUserDetailScreen() {
                 ))}
                 {organization.agents.length ? organization.agents.map((agent) => (
                   <View key={`${organization.id}-${agent.userId}`} style={styles.agentRow}>
-                    {agent.profileImageUrl ? <Image source={{ uri: resolveMediaUrl(agent.profileImageUrl, 80) || undefined }} style={styles.agentAvatar} /> : null}
+                    {agent.profileImageUrl ? (
+                      <RoleAvatar
+                        imageUrl={resolveMediaUrl(agent.profileImageUrl, 80)}
+                        name={[agent.firstName, agent.lastName].filter(Boolean).join(' ')}
+                        roles={['agent']}
+                        size={34}
+                      />
+                    ) : null}
                     <View style={styles.organizationCopy}>
                       <Text style={styles.detailValue}>{[agent.firstName, agent.lastName].filter(Boolean).join(' ') || agent.email || `Agent #${agent.userId}`}</Text>
                       <Text style={styles.meta}>{[agent.city, agent.organizationRole, agent.status].filter(Boolean).join(' · ')}</Text>

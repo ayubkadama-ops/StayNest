@@ -277,6 +277,10 @@ export type OwnerManagedOrganization = OwnerOrganization & {
     organizationRole: 'manager' | 'agent';
     canManageOrganization: boolean;
     canManageProperties: boolean;
+    accessRequestStatus: 'pending' | 'approved' | 'declined' | null;
+    requestedOrganizationRole: 'manager' | 'agent' | null;
+    requestedCanManageProperties: boolean | null;
+    accessRequestedAt: string | null;
   }[];
 };
 
@@ -641,6 +645,7 @@ export type SessionUser = {
   firstName: string;
   lastName: string;
   roles: string[];
+  activeRole: string | null;
   isSubAgent: boolean;
   permissions: string[];
   isImpersonating: boolean;
@@ -1922,6 +1927,13 @@ function parseSessionUser(value: unknown): SessionUser {
     if (typeof role !== 'string') throw new Error('The server returned an invalid user role.');
     return role;
   });
+  if (value.activeRole !== undefined && value.activeRole !== null && typeof value.activeRole !== 'string') {
+    throw new Error('The server returned an invalid active role.');
+  }
+  const activeRole = typeof value.activeRole === 'string' ? value.activeRole : roles[0] ?? null;
+  if (activeRole !== null && !roles.includes(activeRole)) {
+    throw new Error('The server returned an active role the account does not have.');
+  }
   const permissions = Array.isArray(value.permissions)
     ? value.permissions.map((permission) => {
       if (typeof permission !== 'string') {
@@ -1952,6 +1964,7 @@ function parseSessionUser(value: unknown): SessionUser {
     firstName: nullableString(value.firstName, 'first name') ?? '',
     lastName: nullableString(value.lastName, 'last name') ?? '',
     roles,
+    activeRole,
     isSubAgent: value.isSubAgent === true,
     isImpersonating: false,
     requirePasswordChange: value.requirePasswordChange === true,
@@ -2044,6 +2057,14 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   if (payload.user === null) return null;
   const user = parseSessionUser(payload.user);
   return { ...user, isImpersonating: payload.impersonating === true };
+}
+
+export async function setActiveRole(role: 'agent' | 'property_owner'): Promise<SessionUser> {
+  const payload = await csrfProtectedJson('/api/auth/active-role', 'POST', { role });
+  if (!isRecord(payload) || !isRecord(payload.user)) {
+    throw new Error('The server did not confirm the selected role.');
+  }
+  return parseSessionUser(payload.user);
 }
 
 export async function getTenantProfile(): Promise<TenantProfile> {
@@ -3015,6 +3036,21 @@ export async function getOwnerOrganizations(): Promise<OwnerOrganizations> {
           organizationRole: item.organizationRole === 'manager' ? 'manager' : 'agent',
           canManageOrganization: item.canManageOrganization === true,
           canManageProperties: item.canManageProperties === true,
+          accessRequestStatus: item.accessRequestStatus === 'pending'
+            || item.accessRequestStatus === 'approved'
+            || item.accessRequestStatus === 'declined'
+            ? item.accessRequestStatus
+            : null,
+          requestedOrganizationRole: item.requestedOrganizationRole === 'manager'
+            || item.requestedOrganizationRole === 'agent'
+            ? item.requestedOrganizationRole
+            : null,
+          requestedCanManageProperties: item.requestedCanManageProperties === true
+            ? true
+            : item.requestedCanManageProperties === false
+              ? false
+              : null,
+          accessRequestedAt: nullableString(item.accessRequestedAt, 'organization access request date'),
         };
       }),
     };
@@ -3152,6 +3188,7 @@ export async function updateOrganizationAgent(
     organizationRole?: 'manager' | 'agent';
     canManageOrganization?: boolean;
     canManageProperties?: boolean;
+    accessRequestDecision?: 'approved' | 'declined';
   },
 ): Promise<void> {
   const payload = await patchJson(`/api/owner/organizations/${businessId}/agents/${invitationId}`, input);
@@ -3248,11 +3285,20 @@ export type OrganizationInvitation = {
   id: number;
   organizationId: number;
   status: string;
+  organizationRole: 'manager' | 'agent';
   canManageOrganization: boolean;
   canManageProperties: boolean;
   invitedAt: string;
+  respondedAt: string | null;
   organizationName: string;
+  organizationStatus: string;
+  profileImageUrl: string | null;
   ownerName: string;
+  inviterName: string;
+  accessRequestStatus: 'pending' | 'approved' | 'declined' | null;
+  requestedOrganizationRole: 'manager' | 'agent' | null;
+  requestedCanManageProperties: boolean | null;
+  accessRequestedAt: string | null;
 };
 
 export async function getOrganizationInvitations(): Promise<OrganizationInvitation[]> {
@@ -3264,12 +3310,31 @@ export async function getOrganizationInvitations(): Promise<OrganizationInvitati
       id: requiredId(item.id),
       organizationId: requiredId(item.organizationId),
       status: nullableString(item.status, 'organization invitation status') || 'pending',
+      organizationRole: item.organizationRole === 'manager' ? 'manager' : 'agent',
       canManageOrganization: item.canManageOrganization === true,
       canManageProperties: item.canManageProperties === true,
       invitedAt: nullableString(item.invitedAt, 'invitation date') || '',
+      respondedAt: nullableString(item.respondedAt, 'invitation response date'),
       organizationName: nullableString(item.organizationName, 'organization name') || '',
-      ownerName: [nullableString(item.ownerFirstName, 'owner first name'), nullableString(item.ownerLastName, 'owner last name')]
-        .filter(Boolean).join(' '),
+      organizationStatus: nullableString(item.organizationStatus, 'organization status') || 'unknown',
+      profileImageUrl: nullableString(item.profileImageUrl, 'organization profile image'),
+      ownerName: nullableString(item.ownerName, 'organization owner name') || 'Organization owner',
+      inviterName: nullableString(item.inviterName, 'organization inviter name') || 'Organization manager',
+      accessRequestStatus: item.accessRequestStatus === 'pending'
+        || item.accessRequestStatus === 'approved'
+        || item.accessRequestStatus === 'declined'
+        ? item.accessRequestStatus
+        : null,
+      requestedOrganizationRole: item.requestedOrganizationRole === 'manager'
+        || item.requestedOrganizationRole === 'agent'
+        ? item.requestedOrganizationRole
+        : null,
+      requestedCanManageProperties: item.requestedCanManageProperties === true
+        ? true
+        : item.requestedCanManageProperties === false
+          ? false
+          : null,
+      accessRequestedAt: nullableString(item.accessRequestedAt, 'access request date'),
     };
   });
 }
@@ -3278,6 +3343,153 @@ export async function decideOrganizationInvitation(id: number, status: 'accepted
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid organization invitation.');
   const payload = await postJson(`/api/agent/organization-invitations/${id}/decision`, { status }, true);
   if (!isRecord(payload) || payload.status !== status) throw new Error('The server did not confirm your organization invitation response.');
+}
+
+export type AgentOrganizationDetails = {
+  organization: {
+    id: number;
+    legalName: string;
+    publicDescription: string;
+    profileImageUrl: string | null;
+    countryCode: string | null;
+    status: string;
+    ownerId: number;
+    ownerName: string;
+  };
+  access: {
+    invitationId: number;
+    organizationRole: 'manager' | 'agent';
+    canManageOrganization: boolean;
+    canManageProperties: boolean;
+    accessRequestStatus: 'pending' | 'approved' | 'declined' | null;
+    requestedOrganizationRole: 'manager' | 'agent' | null;
+    requestedCanManageProperties: boolean | null;
+    accessRequestedAt: string | null;
+  };
+  properties: {
+    id: number;
+    title: string;
+    city: string | null;
+    status: string;
+    transactionType: string | null;
+    bookingMode: string | null;
+    assignedAgentId: number | null;
+    propertyType: string;
+    canManage: boolean;
+  }[];
+  members: {
+    id: number;
+    userId: number;
+    status: string;
+    organizationRole: 'manager' | 'agent';
+    canManageOrganization: boolean;
+    canManageProperties: boolean;
+    accessRequestStatus: 'pending' | 'approved' | 'declined' | null;
+    requestedOrganizationRole: 'manager' | 'agent' | null;
+    requestedCanManageProperties: boolean | null;
+    accessRequestedAt: string | null;
+    profileImageUrl: string | null;
+    name: string;
+  }[];
+};
+
+export async function getAgentOrganization(businessId: number): Promise<AgentOrganizationDetails> {
+  if (!Number.isSafeInteger(businessId) || businessId < 1) throw new Error('Choose a valid organization.');
+  const payload = await getJson(`/api/agent/organizations/${businessId}`);
+  if (!isRecord(payload) || !isRecord(payload.organization) || !isRecord(payload.access)
+    || !Array.isArray(payload.properties) || !Array.isArray(payload.members)) {
+    throw new Error('The server returned an invalid organization workspace.');
+  }
+  const organization = payload.organization;
+  const access = payload.access;
+  return {
+    organization: {
+      id: requiredId(organization.id),
+      legalName: nullableString(organization.legalName, 'organization name') || 'Organization',
+      publicDescription: nullableString(organization.publicDescription, 'organization description') || '',
+      profileImageUrl: nullableString(organization.profileImageUrl, 'organization profile image'),
+      countryCode: nullableString(organization.countryCode, 'organization country'),
+      status: nullableString(organization.status, 'organization status') || 'unknown',
+      ownerId: requiredId(organization.ownerId),
+      ownerName: nullableString(organization.ownerName, 'organization owner name') || 'Organization owner',
+    },
+    access: {
+      invitationId: requiredId(access.invitationId),
+      organizationRole: access.organizationRole === 'manager' ? 'manager' : 'agent',
+      canManageOrganization: access.canManageOrganization === true,
+      canManageProperties: access.canManageProperties === true,
+      accessRequestStatus: access.accessRequestStatus === 'pending'
+        || access.accessRequestStatus === 'approved'
+        || access.accessRequestStatus === 'declined'
+        ? access.accessRequestStatus
+        : null,
+      requestedOrganizationRole: access.requestedOrganizationRole === 'manager'
+        || access.requestedOrganizationRole === 'agent'
+        ? access.requestedOrganizationRole
+        : null,
+      requestedCanManageProperties: access.requestedCanManageProperties === true
+        ? true
+        : access.requestedCanManageProperties === false
+          ? false
+          : null,
+      accessRequestedAt: nullableString(access.accessRequestedAt, 'access request date'),
+    },
+    properties: payload.properties.map((item): AgentOrganizationDetails['properties'][number] => {
+      if (!isRecord(item)) throw new Error('The server returned an invalid organization property.');
+      return {
+        id: requiredId(item.id),
+        title: nullableString(item.title, 'property title') || 'Untitled property',
+        city: nullableString(item.city, 'property city'),
+        status: nullableString(item.status, 'property status') || 'unknown',
+        transactionType: nullableString(item.transactionType, 'property transaction type'),
+        bookingMode: nullableString(item.bookingMode, 'property booking mode'),
+        assignedAgentId: item.assignedAgentId === null || item.assignedAgentId === undefined
+          ? null
+          : requiredId(item.assignedAgentId),
+        propertyType: nullableString(item.propertyType, 'property category') || 'Property',
+        canManage: item.canManage === true,
+      };
+    }),
+    members: payload.members.map((item): AgentOrganizationDetails['members'][number] => {
+      if (!isRecord(item)) throw new Error('The server returned an invalid organization member.');
+      return {
+        id: requiredId(item.id),
+        userId: requiredId(item.userId),
+        status: nullableString(item.status, 'organization member status') || 'unknown',
+        organizationRole: item.organizationRole === 'manager' ? 'manager' : 'agent',
+        canManageOrganization: item.canManageOrganization === true,
+        canManageProperties: item.canManageProperties === true,
+        accessRequestStatus: item.accessRequestStatus === 'pending'
+          || item.accessRequestStatus === 'approved'
+          || item.accessRequestStatus === 'declined'
+          ? item.accessRequestStatus
+          : null,
+        requestedOrganizationRole: item.requestedOrganizationRole === 'manager'
+          || item.requestedOrganizationRole === 'agent'
+          ? item.requestedOrganizationRole
+          : null,
+        requestedCanManageProperties: item.requestedCanManageProperties === true
+          ? true
+          : item.requestedCanManageProperties === false
+            ? false
+            : null,
+        accessRequestedAt: nullableString(item.accessRequestedAt, 'access request date'),
+        profileImageUrl: nullableString(item.profileImageUrl, 'member profile image'),
+        name: nullableString(item.name, 'member name') || 'Agent',
+      };
+    }),
+  };
+}
+
+export async function requestAgentOrganizationAccess(
+  businessId: number,
+  input: { organizationRole: 'manager' | 'agent'; canManageProperties: boolean },
+): Promise<void> {
+  if (!Number.isSafeInteger(businessId) || businessId < 1) throw new Error('Choose a valid organization.');
+  const payload = await postJson(`/api/agent/organizations/${businessId}/access-requests`, input, true);
+  if (!isRecord(payload) || payload.accessRequestStatus !== 'pending') {
+    throw new Error('The server did not confirm your organization access request.');
+  }
 }
 
 export async function inviteAgentToOwnerListing(listingId: number, agentId: number): Promise<void> {

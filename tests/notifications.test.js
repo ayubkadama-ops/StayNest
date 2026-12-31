@@ -31,10 +31,11 @@ test('non-critical events map to category preferences', () => {
   assert.equal(preferenceForEvent('announcement'), 'marketing');
 });
 
-test('notification inbox is available through regular and administrator navigation', async () => {
-  const [server, navigation, web] = await Promise.all([
+test('notification inbox uses top actions instead of a bottom navigation item', async () => {
+  const [server, navigation, topActions, web] = await Promise.all([
     readFile(new URL('../server/index.js', import.meta.url), 'utf8'),
     readFile(new URL('../mobile/components/PersistentNavigation.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../mobile/components/TopBarActions.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app.js', import.meta.url), 'utf8'),
   ]);
   const routeStart = server.indexOf("app.get('/api/notifications',");
@@ -42,7 +43,10 @@ test('notification inbox is available through regular and administrator navigati
   assert.ok(routeStart >= 0 && routeEnd > routeStart);
   assert.match(server.slice(routeStart, routeEnd), /requireAuth/);
   assert.doesNotMatch(server.slice(routeStart, routeEnd), /requireRole|requireAgentAccess/);
-  assert.equal((navigation.match(/key: 'notifications', label: 'Notifications'/g) || []).length, 2);
+  assert.equal((navigation.match(/key: 'notifications', label: 'Notifications'/g) || []).length, 0);
+  assert.match(topActions, /router\.push\('\/notifications'\)/);
+  assert.match(topActions, /getSystemNotificationUnreadCount/);
+  assert.match(topActions, /unreadNotifications > 0/);
   assert.match(web, /async function openNotifications\(\)/);
 });
 

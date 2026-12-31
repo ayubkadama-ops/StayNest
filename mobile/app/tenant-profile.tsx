@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import RoleAvatar from '@/components/RoleAvatar';
 import {
   getTenantProfile,
   resolveMediaUrl,
@@ -47,8 +48,6 @@ export default function TenantProfileScreen() {
   const [city, setCity] = useState('');
   const [bio, setBio] = useState('');
   const [selectedPhoto, setSelectedPhoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
-  const [avatarFailed, setAvatarFailed] = useState(false);
-  const [failedFollowingAvatars, setFailedFollowingAvatars] = useState<Record<number, boolean>>({});
   const [failedWishlistImages, setFailedWishlistImages] = useState<Record<number, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -60,10 +59,6 @@ export default function TenantProfileScreen() {
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const isTenant = Boolean(user?.roles.includes('tenant'));
-
-  useEffect(() => {
-    setAvatarFailed(false);
-  }, [profile?.avatarUrl]);
 
   const loadProfile = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -138,7 +133,6 @@ export default function TenantProfileScreen() {
         return;
       }
       setSelectedPhoto(asset);
-      setAvatarFailed(false);
     } catch (requestError: unknown) {
       setPhotoError(requestError instanceof Error ? requestError.message : 'The photo picker could not be opened.');
     }
@@ -161,7 +155,6 @@ export default function TenantProfileScreen() {
         avatarUrl = await uploadTenantProfilePhoto(new File(selectedPhoto.uri), filename);
         setProfile((current) => current ? { ...current, avatarUrl } : current);
         setSelectedPhoto(null);
-        setAvatarFailed(false);
       }
       const input: TenantProfileInput = { firstName, lastName, phone, city, bio };
       const updated = await updateTenantProfile(input);
@@ -203,13 +196,7 @@ export default function TenantProfileScreen() {
     setEditorOpen(false);
   };
 
-  const avatarUri = selectedPhoto?.uri
-    ?? (avatarFailed ? null : resolveMediaUrl(profile?.avatarUrl ?? null, 320));
-  const initials = [profile?.firstName, profile?.lastName]
-    .map((name) => name?.trim().charAt(0))
-    .filter(Boolean)
-    .join('')
-    .toUpperCase() || 'MG';
+  const avatarUri = selectedPhoto?.uri ?? resolveMediaUrl(profile?.avatarUrl ?? null, 320);
   const profileName = [profile?.firstName, profile?.lastName].filter(Boolean).join(' ') || 'Your profile';
 
   return (
@@ -254,18 +241,7 @@ export default function TenantProfileScreen() {
             </View>
 
             <View style={styles.profileCard}>
-              {avatarUri ? (
-                <Image
-                  accessibilityLabel="Profile photo"
-                  onError={() => setAvatarFailed(true)}
-                  source={{ uri: avatarUri }}
-                  style={styles.avatar}
-                />
-              ) : (
-                <View accessibilityLabel="Profile photo placeholder" style={styles.avatarFallback}>
-                  <Text style={styles.avatarInitials}>{initials}</Text>
-                </View>
-              )}
+              <RoleAvatar imageUrl={avatarUri} name={profileName} roles={['tenant']} size={120} />
               <Text style={styles.profileEyebrow}>Tenant profile</Text>
               <Text accessibilityRole="header" style={styles.title}>{profileName}</Text>
               <Text style={styles.bioText}>
@@ -334,20 +310,12 @@ export default function TenantProfileScreen() {
                 return (
                   <Link key={agent.id} href={{ pathname: '/agent-profile', params: { id: String(agent.id) } }} asChild>
                     <Pressable accessibilityRole="link" style={styles.followedAgent}>
-                      {agentPhotoUrl && !failedFollowingAvatars[agent.id] ? (
-                        <Image
-                          accessibilityLabel={`${agent.firstName} ${agent.lastName} profile photo`}
-                          onError={() => setFailedFollowingAvatars((current) => ({ ...current, [agent.id]: true }))}
-                          source={{ uri: agentPhotoUrl }}
-                          style={styles.smallAvatar}
-                        />
-                      ) : (
-                        <View style={styles.smallAvatarFallback}>
-                          <Text style={styles.smallAvatarInitials}>
-                            {[agent.firstName, agent.lastName].map((name) => name.charAt(0)).join('').toUpperCase() || 'A'}
-                          </Text>
-                        </View>
-                      )}
+                      <RoleAvatar
+                        imageUrl={agentPhotoUrl}
+                        name={`${agent.firstName} ${agent.lastName}`}
+                        roles={['agent']}
+                        size={34}
+                      />
                       <View style={styles.agentCopy}>
                         <Text style={styles.agentName}>
                           {[agent.firstName, agent.lastName].filter(Boolean).join(' ') || 'Makazi Go agent'}
@@ -397,13 +365,7 @@ export default function TenantProfileScreen() {
                   </Pressable>
                 </View>
                 <View style={styles.photoEditor}>
-                  {avatarUri ? (
-                    <Image accessibilityLabel="Profile photo preview" source={{ uri: avatarUri }} style={styles.editorAvatar} />
-                  ) : (
-                    <View style={styles.editorAvatarFallback}>
-                      <Text style={styles.avatarInitials}>{initials}</Text>
-                    </View>
-                  )}
+                  <RoleAvatar imageUrl={avatarUri} name={profileName} roles={['tenant']} size={72} />
                   <Pressable accessibilityRole="button" disabled={saving} onPress={() => void choosePhoto()} style={styles.secondaryButton}>
                     <Text style={styles.secondaryButtonText}>{selectedPhoto ? 'Choose a different photo' : 'Choose profile photo'}</Text>
                   </Pressable>

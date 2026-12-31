@@ -209,6 +209,12 @@ CREATE TABLE business_agent_invitations (
   organization_role ENUM('manager','agent') NOT NULL DEFAULT 'agent',
   can_manage_organization BOOLEAN NOT NULL DEFAULT FALSE,
   can_manage_properties BOOLEAN NOT NULL DEFAULT FALSE,
+  access_request_status ENUM('pending','approved','declined') NULL DEFAULT NULL,
+  requested_organization_role ENUM('manager','agent') NULL,
+  requested_can_manage_properties BOOLEAN NULL,
+  access_requested_at DATETIME NULL,
+  access_resolved_at DATETIME NULL,
+  access_resolved_by_user_id BIGINT UNSIGNED NULL,
   invited_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   responded_at DATETIME NULL,
   CONSTRAINT fk_business_agent_invitation_business FOREIGN KEY (business_id) REFERENCES businesses(id) ON DELETE CASCADE,
@@ -216,7 +222,8 @@ CREATE TABLE business_agent_invitations (
   CONSTRAINT fk_business_agent_invitation_owner FOREIGN KEY (invited_by_user_id) REFERENCES users(id) ON DELETE CASCADE,
   UNIQUE KEY uq_business_agent (business_id, agent_user_id),
   INDEX idx_business_agent_invitations_agent (agent_user_id, status, invited_at),
-  INDEX idx_business_agent_membership (business_id, status, organization_role)
+  INDEX idx_business_agent_membership (business_id, status, organization_role),
+  INDEX idx_business_agent_access_requests (business_id, access_request_status, access_requested_at)
 ) ENGINE=InnoDB;
 
 CREATE TABLE property_types (

@@ -25,6 +25,7 @@ import { getGa4Analytics } from './google-analytics.js';
 import { OAuth2Client } from 'google-auth-library';
 import { googleMobileRedirectUri, isValidGoogleMobileRedirectUri, verifyGoogleIdToken } from './google-oauth.js';
 import { professionalApprovalFailure, requiresProfessionalApproval } from './professional-approval.js';
+import { canSelectActiveRole, resolveActiveRole } from './active-role.js';
 import { createProfessionalDirectoryPlan } from './professional-directory.js';
 import { ADMIN_ACCESS_FEATURES, canAccessAdminFeature } from './admin-access.js';
 import { applySchemaMigrations } from './schema-migrations.js';
@@ -814,6 +815,16 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
         roles.push('tenant');
       }
       await connection.commit();
+      await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
+      req.session.cookie.maxAge = 1000 * 60 * 60 * 8;
+      req.session.csrfToken = crypto.randomBytes(32).toString('hex');
+      req.session.user = {
+        id: user.id,
+        firstName: user.firstName || firstName,
+        lastName: user.lastName || lastName,
+        roles
+      };
+      await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
       if (mobileRedirectUri && isValidGoogleMobileRedirectUri(mobileRedirectUri)) {
         const code = await createGoogleAuthHandoff(pool, {
           googleId,
@@ -824,10 +835,6 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
         }, user.id);
         return res.redirect(googleMobileRedirectUri(mobileRedirectUri, { code }));
       }
-      await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
-      req.session.cookie.maxAge = 1000 * 60 * 60 * 8;
-      req.session.csrfToken = crypto.randomBytes(32).toString('hex');
-      req.session.user = { id: user.id, firstName: user.firstName || firstName, lastName: user.lastName || lastName, roles };
       return res.redirect('/index.html?auth=google');
     } catch (error) {
       await connection.rollback();
@@ -1326,7 +1333,8 @@ const requireOrganizationListingAccess = async (req, res, next) => {
     }
     if (!listing.businessId) return next();
     const [[membership]] = await pool.execute(
-      `SELECT status,organization_role role
+      `SELECT status,organization_role role,
+         can_manage_properties canManageProperties
        FROM business_agent_invitations
        WHERE business_id=? AND agent_user_id=?`,
       [listing.businessId, req.session.user.id],
@@ -1334,7 +1342,9 @@ const requireOrganizationListingAccess = async (req, res, next) => {
     if (membership?.status !== 'accepted') {
       return res.status(403).json({ error: 'You do not have active access to this organization.' });
     }
-    if (membership.role === 'manager' || Number(listing.agentId) === Number(req.session.user.id)) return next();
+    if (membership.role === 'manager'
+      || membership.canManageProperties === true || membership.canManageProperties === 1
+      || Number(listing.agentId) === Number(req.session.user.id)) return next();
     return res.status(403).json({ error: 'This listing is not assigned to you.' });
   } catch (error) {
     return next(error);
@@ -1588,7 +1598,9 @@ async function getOwnerOrganizationsData(database, userId) {
     `SELECT sa.business_id businessId, sa.id assignmentId, sa.subagent_user_id userId,
        sa.label, sa.status, u.email, p.first_name firstName, p.last_name lastName,
        p.avatar_url profileImageUrl, p.city,
-       'owner_created' source, 'agent' organizationRole, FALSE canManageOrganization, TRUE canManageProperties
+       'owner_created' source, 'agent' organizationRole, FALSE canManageOrganization, TRUE canManageProperties,
+       NULL accessRequestStatus, NULL requestedOrganizationRole,
+       NULL requestedCanManageProperties, NULL accessRequestedAt
      FROM agent_subaccounts sa JOIN users u ON u.id=sa.subagent_user_id
      JOIN user_profiles p ON p.user_id=u.id
      WHERE sa.main_agent_user_id=? AND sa.business_id IN (${placeholders})
@@ -1599,14 +1611,18 @@ async function getOwnerOrganizationsData(database, userId) {
        COALESCE(NULLIF(ap.profile_image_url,''),p.avatar_url) profileImageUrl, p.city, 'independent' source,
        invitation.organization_role organizationRole,
        invitation.can_manage_organization canManageOrganization,
-       invitation.can_manage_properties canManageProperties
+       invitation.can_manage_properties canManageProperties,
+       invitation.access_request_status accessRequestStatus,
+       invitation.requested_organization_role requestedOrganizationRole,
+       invitation.requested_can_manage_properties requestedCanManageProperties,
+       invitation.access_requested_at accessRequestedAt
      FROM business_agent_invitations invitation
      JOIN users u ON u.id=invitation.agent_user_id
      LEFT JOIN user_profiles p ON p.user_id=u.id
      LEFT JOIN agent_profiles ap ON ap.user_id=u.id
-     WHERE invitation.invited_by_user_id=? AND invitation.business_id IN (${placeholders})
+     WHERE invitation.business_id IN (${placeholders})
      ORDER BY businessId, lastName, firstName`,
-    [userId, ...businessIds, userId, ...businessIds]
+    [userId, ...businessIds, ...businessIds]
   );
   return {
     organizations: businesses.map((business) => ({
@@ -1622,6 +1638,13 @@ async function getOwnerOrganizationsData(database, userId) {
         organizationRole: agent.organizationRole || 'agent',
         canManageOrganization: agent.canManageOrganization === true || agent.canManageOrganization === 1,
         canManageProperties: agent.canManageProperties === true || agent.canManageProperties === 1,
+        accessRequestStatus: agent.accessRequestStatus || null,
+        requestedOrganizationRole: agent.requestedOrganizationRole || null,
+        requestedCanManageProperties: agent.requestedCanManageProperties === null
+          || agent.requestedCanManageProperties === undefined
+          ? null
+          : agent.requestedCanManageProperties === true || agent.requestedCanManageProperties === 1,
+        accessRequestedAt: agent.accessRequestedAt || null,
       })),
       documents: documents.filter((document) => Number(document.businessId) === Number(business.id)).map((document) => ({
         ...document,
@@ -2032,7 +2055,7 @@ app.get('/api/auth/me', (req, res, next) => req.session.user?.id ? requireAuth(r
     );
     if (!fresh) return res.json({ user: null, impersonating: Boolean(req.session.impersonator) });
     const roles = sessionUser.isSubAgent ? sessionUser.roles : fresh.roles ? fresh.roles.split(',') : [];
-    const activeRole = roles[0] || null;
+    const activeRole = resolveActiveRole(sessionUser.activeRole, roles);
     req.session.user = {
       ...sessionUser,
       ...fresh,
@@ -2046,9 +2069,28 @@ app.get('/api/auth/me', (req, res, next) => req.session.user?.id ? requireAuth(r
         ? approvalContact
         : null
     };
-    delete req.session.activeRole;
     res.json({ user: req.session.user, impersonating: Boolean(req.session.impersonator) });
   } catch (error) { next(error); }
+});
+
+app.post('/api/auth/active-role', requireAuth, async (req, res, next) => {
+  const role = typeof req.body.role === 'string' ? req.body.role : '';
+  const roles = Array.isArray(req.session.user.roles) ? req.session.user.roles : [];
+  if (!['agent', 'property_owner'].includes(role)) {
+    return res.status(400).json({ error: 'Choose a supported professional role.' });
+  }
+  if (!canSelectActiveRole(role, roles)) {
+    return res.status(403).json({ error: 'This account does not have access to that role.' });
+  }
+  req.session.user.activeRole = role;
+  try {
+    await new Promise((resolve, reject) => {
+      req.session.save(error => error ? reject(error) : resolve());
+    });
+    res.json({ user: req.session.user });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get('/api/tenant/profile', requireAuth, requireRole('tenant'), async (req, res, next) => {
@@ -2236,10 +2278,35 @@ app.get('/api/agents/:id/following', async (req, res, next) => {
 app.get('/api/agents', async (req, res, next) => {
   try {
     const { page, limit, offset } = boundedPage(req.query, { defaultLimit: 30, maxLimit: 100 });
+    const directory = createProfessionalDirectoryPlan(req.query);
+    if (directory.error) return res.status(400).json({ error: directory.error });
+    const organizationSearch = directory.query
+      ? `AND (
+          CONCAT(p.first_name,' ',p.last_name) LIKE ? OR p.city LIKE ?
+          OR ap.agency_name LIKE ? OR ap.bio LIKE ? OR sa.label LIKE ?
+          OR EXISTS (
+            SELECT 1 FROM business_agent_invitations searchableInvitation
+            JOIN businesses searchableBusiness ON searchableBusiness.id=searchableInvitation.business_id
+            WHERE searchableInvitation.agent_user_id=u.id AND searchableInvitation.status='accepted'
+              AND searchableBusiness.status='verified' AND searchableBusiness.public_profile_enabled=TRUE
+              AND (searchableBusiness.legal_name LIKE ? OR searchableBusiness.public_description LIKE ?)
+          )
+        )`
+      : '';
     const [agents] = await pool.query(
       `SELECT u.id, COALESCE(p.first_name, 'Makazi Go') firstName, COALESCE(p.last_name, 'Agent') lastName, p.city,
         COALESCE(NULLIF(ap.profile_image_url,''),NULLIF(p.avatar_url,'')) profileImageUrl,
         ap.bio, ap.agency_name agencyName,
+        (SELECT GROUP_CONCAT(DISTINCT publicBusiness.legal_name ORDER BY publicBusiness.legal_name SEPARATOR ', ')
+         FROM business_agent_invitations publicInvitation
+         JOIN businesses publicBusiness ON publicBusiness.id=publicInvitation.business_id
+         WHERE publicInvitation.agent_user_id=u.id AND publicInvitation.status='accepted'
+           AND publicBusiness.status='verified' AND publicBusiness.public_profile_enabled=TRUE) organizationNames,
+        (SELECT COUNT(DISTINCT publicInvitation.business_id)
+         FROM business_agent_invitations publicInvitation
+         JOIN businesses publicBusiness ON publicBusiness.id=publicInvitation.business_id
+         WHERE publicInvitation.agent_user_id=u.id AND publicInvitation.status='accepted'
+           AND publicBusiness.status='verified' AND publicBusiness.public_profile_enabled=TRUE) organizationCount,
         (u.last_login_at >= UTC_TIMESTAMP() - INTERVAL 15 MINUTE) online,
         MAX(ab.badge_label) badgeLabel,
         ap.followers_count followers,
@@ -2256,15 +2323,25 @@ app.get('/api/agents', async (req, res, next) => {
        LEFT JOIN agent_badges ab ON ab.agent_user_id=u.id AND ab.starts_at<=UTC_TIMESTAMP() AND (ab.expires_at IS NULL OR ab.expires_at>UTC_TIMESTAMP())
        LEFT JOIN listings l ON l.agent_user_id=u.id AND l.status="published"
        LEFT JOIN (SELECT listing_id, COUNT(*) likes FROM listing_likes GROUP BY listing_id) ll ON ll.listing_id=l.id
+       LEFT JOIN agent_subaccounts sa ON sa.subagent_user_id=u.id AND sa.status='active'
        LEFT JOIN (
          SELECT agent_user_id,AVG(rating) average_rating,COUNT(*) review_count
          FROM agent_reviews WHERE status='published' GROUP BY agent_user_id
        ) ar ON ar.agent_user_id=u.id
        WHERE u.status="active" AND r.name="agent"
+         ${organizationSearch}
        GROUP BY u.id, p.first_name, p.last_name, p.city, p.avatar_url, u.last_login_at, ap.profile_image_url, ap.bio, ap.agency_name, ap.followers_count, ar.average_rating, ar.review_count
-       ORDER BY rankScore DESC, p.first_name ASC, p.last_name ASC, u.id ASC LIMIT ${limit} OFFSET ${offset}`
+       ORDER BY ${directory.orderBy} LIMIT ${limit} OFFSET ${offset}`,
+      directory.like ? Array(7).fill(directory.like) : [],
     );
-    res.json({ agents, page, limit, algorithm: 'followers+listings+ratings+engagement' });
+    res.json({
+      agents,
+      page,
+      limit,
+      sort: directory.sort,
+      query: directory.query,
+      algorithm: 'followers+listings+ratings+engagement'
+    });
   } catch (error) { next(error); }
 });
 
@@ -2625,6 +2702,11 @@ app.get('/api/search', async (req, res, next) => {
         `SELECT u.id, p.first_name firstName, p.last_name lastName, p.city,
           COALESCE(NULLIF(ap.profile_image_url,''),NULLIF(p.avatar_url,'')) profileImageUrl,
           ap.bio, ap.agency_name agencyName,
+          (SELECT GROUP_CONCAT(DISTINCT publicBusiness.legal_name ORDER BY publicBusiness.legal_name SEPARATOR ', ')
+           FROM business_agent_invitations publicInvitation
+           JOIN businesses publicBusiness ON publicBusiness.id=publicInvitation.business_id
+           WHERE publicInvitation.agent_user_id=u.id AND publicInvitation.status='accepted'
+             AND publicBusiness.status='verified' AND publicBusiness.public_profile_enabled=TRUE) organizationNames,
           ap.followers_count followers, MAX(ab.badge_label) badgeLabel, MAX(sa.label) subagentLabel
          FROM users u
          JOIN user_profiles p ON p.user_id=u.id
@@ -2634,10 +2716,17 @@ app.get('/api/search', async (req, res, next) => {
          LEFT JOIN agent_badges ab ON ab.agent_user_id=u.id AND ab.starts_at<=UTC_TIMESTAMP() AND (ab.expires_at IS NULL OR ab.expires_at>UTC_TIMESTAMP())
          LEFT JOIN agent_subaccounts sa ON sa.subagent_user_id=u.id AND sa.status="active"
          WHERE u.status="active" AND r.name="agent"
-           AND (CONCAT(p.first_name, " ", p.last_name) LIKE ? OR ap.agency_name LIKE ? OR ap.bio LIKE ? OR sa.label LIKE ?)
+           AND (CONCAT(p.first_name, " ", p.last_name) LIKE ? OR ap.agency_name LIKE ? OR ap.bio LIKE ? OR sa.label LIKE ?
+             OR EXISTS (
+               SELECT 1 FROM business_agent_invitations searchableInvitation
+               JOIN businesses searchableBusiness ON searchableBusiness.id=searchableInvitation.business_id
+               WHERE searchableInvitation.agent_user_id=u.id AND searchableInvitation.status='accepted'
+                 AND searchableBusiness.status='verified' AND searchableBusiness.public_profile_enabled=TRUE
+                 AND (searchableBusiness.legal_name LIKE ? OR searchableBusiness.public_description LIKE ?)
+             ))
          GROUP BY u.id, p.first_name, p.last_name, p.city, p.avatar_url, ap.profile_image_url, ap.bio, ap.agency_name, ap.followers_count
          ORDER BY p.first_name, p.last_name LIMIT 30`,
-        [like, like, like, like]
+        [like, like, like, like, like, like]
       );
       return res.json({ type, agents });
     }
@@ -3679,6 +3768,16 @@ app.post('/api/owner/organizations/:id/agents', requireAuth, requireOrganization
        WHERE business_id=? AND agent_user_id=? FOR UPDATE`,
       [businessId, agentId],
     );
+    if (['pending', 'accepted', 'suspended'].includes(existingInvitation?.status)) {
+      await connection.rollback();
+      return res.status(409).json({
+        error: existingInvitation.status === 'pending'
+          ? 'An invitation is already waiting for this agent.'
+          : existingInvitation.status === 'suspended'
+            ? 'This agent has suspended membership. Reactivate it from organization access controls.'
+            : 'This agent already has access to the organization.',
+      });
+    }
     const alreadyCounted = ['pending', 'accepted'].includes(existingInvitation?.status);
     await assertPlanLimit(
       connection,
@@ -3695,7 +3794,11 @@ app.post('/api/owner/organizations/:id/agents', requireAuth, requireOrganization
        ON DUPLICATE KEY UPDATE invited_by_user_id=VALUES(invited_by_user_id),
          organization_role=VALUES(organization_role),
          status='pending', can_manage_organization=VALUES(can_manage_organization),
-         can_manage_properties=VALUES(can_manage_properties), invited_at=UTC_TIMESTAMP(), responded_at=NULL`,
+         can_manage_properties=VALUES(can_manage_properties),
+         access_request_status=NULL, requested_organization_role=NULL,
+         requested_can_manage_properties=NULL, access_requested_at=NULL,
+         access_resolved_at=NULL, access_resolved_by_user_id=NULL,
+         invited_at=UTC_TIMESTAMP(), responded_at=NULL`,
       [businessId, agentId, req.session.user.id, organizationRole, canManageOrganization, canManageProperties]
     );
     const [[invitation]] = await connection.execute(
@@ -3747,13 +3850,21 @@ app.patch('/api/owner/organizations/:id/agents/:invitationId', requireAuth, requ
     : null;
   const permissionUpdate = typeof req.body.canManageOrganization === 'boolean'
     && typeof req.body.canManageProperties === 'boolean';
-  if (!businessId || !invitationId || (!status && !organizationRole && !permissionUpdate)) {
+  const accessRequestDecision = ['approved', 'declined'].includes(req.body.accessRequestDecision)
+    ? req.body.accessRequestDecision
+    : null;
+  if (!businessId || !invitationId
+    || (!status && !organizationRole && !permissionUpdate && !accessRequestDecision)
+    || (accessRequestDecision && (status || organizationRole || permissionUpdate))) {
     return res.status(400).json({ error: 'Choose a valid organization-agent update.' });
   }
   try {
     const [[result]] = await pool.execute(
       `SELECT invitation.id, invitation.agent_user_id agentUserId,
-         invitation.status currentStatus, business.owner_user_id ownerId
+         invitation.status currentStatus, invitation.access_request_status accessRequestStatus,
+         invitation.requested_organization_role requestedOrganizationRole,
+         invitation.requested_can_manage_properties requestedCanManageProperties,
+         business.owner_user_id ownerId
        FROM business_agent_invitations invitation
        JOIN businesses business ON business.id=invitation.business_id
        WHERE invitation.id=? AND invitation.business_id=?
@@ -3761,10 +3872,40 @@ app.patch('/api/owner/organizations/:id/agents/:invitationId', requireAuth, requ
       [invitationId, businessId]
     );
     if (!result) return res.status(404).json({ error: 'Organization agent assignment not found.' });
+    if (accessRequestDecision
+      && (result.accessRequestStatus !== 'pending' || result.currentStatus !== 'accepted')) {
+      return res.status(409).json({ error: 'This organization access request is no longer pending.' });
+    }
     if (status === 'accepted' && result.currentStatus !== 'suspended') {
       return res.status(409).json({ error: 'Only a suspended organization agent can be reactivated.' });
     }
-    if (status === 'suspended' || status === 'accepted') {
+    if (accessRequestDecision) {
+      const [update] = await pool.execute(
+        `UPDATE business_agent_invitations SET
+           access_request_status=?, access_resolved_at=UTC_TIMESTAMP(),
+           access_resolved_by_user_id=?,
+           organization_role=IF(?='approved',COALESCE(requested_organization_role,organization_role),organization_role),
+           can_manage_organization=IF(?='approved',COALESCE(requested_organization_role='manager',can_manage_organization),can_manage_organization),
+           can_manage_properties=IF(?='approved',COALESCE(requested_can_manage_properties,can_manage_properties),can_manage_properties)
+         WHERE id=? AND business_id=? AND access_request_status='pending'`,
+        [accessRequestDecision, req.session.user.id, accessRequestDecision,
+          accessRequestDecision, accessRequestDecision, invitationId, businessId],
+      );
+      if (!update.affectedRows) {
+        return res.status(409).json({ error: 'This organization access request is no longer pending.' });
+      }
+      await audit(req, `owner_organization_access_request_${accessRequestDecision}`,
+        'business_agent_invitation', invitationId,
+        { businessId, agentId: Number(result.agentUserId) });
+      void notifyUser(result.agentUserId, {
+        type: `organization_access_request_${accessRequestDecision}`,
+        title: accessRequestDecision === 'approved' ? 'Organization access updated' : 'Access request declined',
+        body: accessRequestDecision === 'approved'
+          ? 'Your organization access request was approved.'
+          : 'Your organization access request was declined.',
+        data: { organizationId: businessId, invitationId },
+      }).catch(error => console.error('Organization access-request notification failed:', error.message));
+    } else if (status === 'suspended' || status === 'accepted') {
       const connection = await pool.getConnection();
       try {
         await connection.beginTransaction();
@@ -3779,7 +3920,11 @@ app.patch('/api/owner/organizations/:id/agents/:invitationId', requireAuth, requ
           );
         }
         await connection.execute(
-          'UPDATE business_agent_invitations SET status=?,responded_at=UTC_TIMESTAMP() WHERE id=? AND business_id=?',
+          `UPDATE business_agent_invitations SET status=?,responded_at=UTC_TIMESTAMP(),
+             access_request_status=NULL,requested_organization_role=NULL,
+             requested_can_manage_properties=NULL,access_requested_at=NULL,
+             access_resolved_at=NULL,access_resolved_by_user_id=NULL
+           WHERE id=? AND business_id=?`,
           [status, invitationId, businessId],
         );
         await audit(req, `owner_organization_agent_${status}`, 'business_agent_invitation',
@@ -3833,7 +3978,11 @@ app.patch('/api/owner/organizations/:id/agents/:invitationId', requireAuth, requ
         data: { organizationId: businessId, agentId: Number(result.agentUserId) },
       }).catch(error => console.error('Organization suspension notification failed:', error.message));
     }
-    res.json({ ok: true, status: status || 'updated' });
+    res.json({
+      ok: true,
+      status: accessRequestDecision || status || 'updated',
+      accessRequestStatus: accessRequestDecision || undefined,
+    });
   } catch (error) { next(error); }
 });
 
@@ -3844,16 +3993,211 @@ app.get('/api/agent/organization-invitations', requireAuth, requireRole('agent')
          invitation.status, invitation.organization_role organizationRole,
          invitation.can_manage_organization canManageOrganization,
          invitation.can_manage_properties canManageProperties, invitation.invited_at invitedAt,
-         business.legal_name organizationName, ownerProfile.first_name ownerFirstName,
-         ownerProfile.last_name ownerLastName
+         invitation.responded_at respondedAt,
+         invitation.access_request_status accessRequestStatus,
+         invitation.requested_organization_role requestedOrganizationRole,
+         invitation.requested_can_manage_properties requestedCanManageProperties,
+         invitation.access_requested_at accessRequestedAt,
+         business.legal_name organizationName, business.status organizationStatus,
+         business.profile_image_url profileImageUrl, business.owner_user_id ownerId,
+         ownerProfile.first_name ownerFirstName, ownerProfile.last_name ownerLastName,
+         inviterProfile.first_name inviterFirstName, inviterProfile.last_name inviterLastName
        FROM business_agent_invitations invitation
        JOIN businesses business ON business.id=invitation.business_id
-       JOIN user_profiles ownerProfile ON ownerProfile.user_id=invitation.invited_by_user_id
-       WHERE invitation.agent_user_id=? AND invitation.status IN ('pending','accepted')
-       ORDER BY invitation.status='pending' DESC, invitation.invited_at DESC`,
+       LEFT JOIN user_profiles ownerProfile ON ownerProfile.user_id=business.owner_user_id
+       LEFT JOIN user_profiles inviterProfile ON inviterProfile.user_id=invitation.invited_by_user_id
+       WHERE invitation.agent_user_id=?
+       ORDER BY FIELD(invitation.status,'pending','accepted','suspended','declined','revoked'),
+         invitation.invited_at DESC`,
       [req.session.user.id]
     );
-    res.json({ invitations });
+    res.json({
+      invitations: invitations.map(invitation => ({
+        ...invitation,
+        canManageOrganization: invitation.canManageOrganization === true || invitation.canManageOrganization === 1,
+        canManageProperties: invitation.canManageProperties === true || invitation.canManageProperties === 1,
+        requestedCanManageProperties: invitation.requestedCanManageProperties === null
+          || invitation.requestedCanManageProperties === undefined
+          ? null
+          : invitation.requestedCanManageProperties === true || invitation.requestedCanManageProperties === 1,
+        ownerName: [invitation.ownerFirstName, invitation.ownerLastName].filter(Boolean).join(' ') || 'Organization owner',
+        inviterName: [invitation.inviterFirstName, invitation.inviterLastName].filter(Boolean).join(' ') || 'Organization manager',
+      })),
+    });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/agent/organizations/:id', requireAuth, requireRole('agent'), async (req, res, next) => {
+  const businessId = positiveId(req.params.id);
+  if (!businessId) return res.status(404).json({ error: 'Accepted organization not found.' });
+  try {
+    const [[membership]] = await pool.execute(
+      `SELECT invitation.id invitationId, invitation.organization_role organizationRole,
+         invitation.can_manage_organization canManageOrganization,
+         invitation.can_manage_properties canManageProperties,
+         invitation.access_request_status accessRequestStatus,
+         invitation.requested_organization_role requestedOrganizationRole,
+         invitation.requested_can_manage_properties requestedCanManageProperties,
+         invitation.access_requested_at accessRequestedAt,
+         business.legal_name legalName, business.public_description publicDescription,
+         business.profile_image_url profileImageUrl, business.country_code countryCode,
+         business.status organizationStatus, business.owner_user_id ownerId,
+         ownerProfile.first_name ownerFirstName, ownerProfile.last_name ownerLastName
+       FROM business_agent_invitations invitation
+       JOIN businesses business ON business.id=invitation.business_id
+       LEFT JOIN user_profiles ownerProfile ON ownerProfile.user_id=business.owner_user_id
+       WHERE invitation.business_id=? AND invitation.agent_user_id=?
+         AND invitation.status='accepted' AND business.business_type='owner'`,
+      [businessId, req.session.user.id],
+    );
+    if (!membership) return res.status(404).json({ error: 'Accepted organization not found.' });
+
+    const canManageOrganization = membership.organizationRole === 'manager'
+      || membership.canManageOrganization === true || membership.canManageOrganization === 1;
+    const canManageProperties = canManageOrganization
+      || membership.canManageProperties === true || membership.canManageProperties === 1;
+    const [properties] = await pool.execute(
+      `SELECT listing.id, listing.title, listing.city, listing.status,
+         listing.transaction_type transactionType, listing.booking_mode bookingMode,
+         listing.agent_id assignedAgentId, propertyType.name propertyType
+       FROM listings listing
+       JOIN property_types propertyType ON propertyType.id=listing.property_type_id
+       WHERE listing.business_id=? AND listing.deleted_at IS NULL
+         AND (?=1 OR listing.agent_id=?)
+       ORDER BY listing.updated_at DESC`,
+      [businessId, canManageProperties ? 1 : 0, req.session.user.id],
+    );
+    const [members] = await pool.execute(
+      `SELECT invitation.id, invitation.agent_user_id userId, invitation.status,
+         invitation.organization_role organizationRole,
+         invitation.can_manage_organization canManageOrganization,
+         invitation.can_manage_properties canManageProperties,
+         invitation.access_request_status accessRequestStatus,
+         invitation.requested_organization_role requestedOrganizationRole,
+         invitation.requested_can_manage_properties requestedCanManageProperties,
+         invitation.access_requested_at accessRequestedAt,
+         profile.first_name firstName, profile.last_name lastName,
+         COALESCE(NULLIF(agentProfile.profile_image_url,''),profile.avatar_url) profileImageUrl
+       FROM business_agent_invitations invitation
+       LEFT JOIN user_profiles profile ON profile.user_id=invitation.agent_user_id
+       LEFT JOIN agent_profiles agentProfile ON agentProfile.user_id=invitation.agent_user_id
+       WHERE invitation.business_id=? AND (?=1 OR invitation.agent_user_id=?)
+       ORDER BY invitation.status='accepted' DESC, profile.last_name, profile.first_name`,
+      [businessId, canManageOrganization ? 1 : 0, req.session.user.id],
+    );
+    res.json({
+      organization: {
+        id: businessId,
+        legalName: membership.legalName,
+        publicDescription: membership.publicDescription,
+        profileImageUrl: membership.profileImageUrl,
+        countryCode: membership.countryCode,
+        status: membership.organizationStatus,
+        ownerId: Number(membership.ownerId),
+        ownerName: [membership.ownerFirstName, membership.ownerLastName].filter(Boolean).join(' ') || 'Organization owner',
+      },
+      access: {
+        invitationId: Number(membership.invitationId),
+        organizationRole: membership.organizationRole,
+        canManageOrganization,
+        canManageProperties,
+        accessRequestStatus: membership.accessRequestStatus || null,
+        requestedOrganizationRole: membership.requestedOrganizationRole || null,
+        requestedCanManageProperties: membership.requestedCanManageProperties === null
+          || membership.requestedCanManageProperties === undefined
+          ? null
+          : membership.requestedCanManageProperties === true || membership.requestedCanManageProperties === 1,
+        accessRequestedAt: membership.accessRequestedAt || null,
+      },
+      properties: properties.map(property => ({
+        ...property,
+        canManage: canManageProperties || Number(property.assignedAgentId) === Number(req.session.user.id),
+      })),
+      members: members.map(member => ({
+        ...member,
+        canManageOrganization: member.canManageOrganization === true || member.canManageOrganization === 1,
+        canManageProperties: member.canManageProperties === true || member.canManageProperties === 1,
+        requestedCanManageProperties: member.requestedCanManageProperties === null
+          || member.requestedCanManageProperties === undefined
+          ? null
+          : member.requestedCanManageProperties === true || member.requestedCanManageProperties === 1,
+        name: [member.firstName, member.lastName].filter(Boolean).join(' ') || 'Agent',
+      })),
+    });
+  } catch (error) { next(error); }
+});
+
+app.post('/api/agent/organizations/:id/access-requests', requireAuth, requireRole('agent'), async (req, res, next) => {
+  const businessId = positiveId(req.params.id);
+  const requestedRole = ['manager', 'agent'].includes(req.body.organizationRole)
+    ? req.body.organizationRole
+    : null;
+  if (!businessId || !requestedRole || typeof req.body.canManageProperties !== 'boolean') {
+    return res.status(400).json({ error: 'Choose a valid additional organization access request.' });
+  }
+  try {
+    const [[membership]] = await pool.execute(
+      `SELECT invitation.id, invitation.organization_role organizationRole,
+         invitation.can_manage_properties canManageProperties,
+         invitation.access_request_status accessRequestStatus,
+         business.owner_user_id ownerId, business.legal_name legalName
+       FROM business_agent_invitations invitation
+       JOIN businesses business ON business.id=invitation.business_id
+       WHERE invitation.business_id=? AND invitation.agent_user_id=?
+         AND invitation.status='accepted' AND business.business_type='owner'`,
+      [businessId, req.session.user.id],
+    );
+    if (!membership) return res.status(404).json({ error: 'Accepted organization not found.' });
+    if (membership.accessRequestStatus === 'pending') {
+      return res.status(409).json({ error: 'An organization access request is already pending.' });
+    }
+    const requestsManager = requestedRole === 'manager' && membership.organizationRole !== 'manager';
+    const requestsPropertyControl = req.body.canManageProperties
+      && membership.canManageProperties !== true && membership.canManageProperties !== 1;
+    if (!requestsManager && !requestsPropertyControl) {
+      return res.status(400).json({ error: 'Request access that is not already granted.' });
+    }
+    const roleToRequest = requestsManager ? 'manager' : membership.organizationRole;
+    const propertiesToRequest = requestsPropertyControl
+      || membership.canManageProperties === true || membership.canManageProperties === 1;
+    const [update] = await pool.execute(
+      `UPDATE business_agent_invitations SET
+         access_request_status='pending', requested_organization_role=?,
+         requested_can_manage_properties=?, access_requested_at=UTC_TIMESTAMP(),
+         access_resolved_at=NULL, access_resolved_by_user_id=NULL
+       WHERE id=? AND status='accepted'
+         AND (access_request_status IS NULL OR access_request_status IN ('approved','declined'))`,
+      [roleToRequest, propertiesToRequest, membership.id],
+    );
+    if (!update.affectedRows) {
+      return res.status(409).json({ error: 'An organization access request is already pending.' });
+    }
+    await audit(req, 'agent_organization_access_requested', 'business_agent_invitation',
+      membership.id, { businessId, requestedRole: roleToRequest, canManageProperties: propertiesToRequest });
+    const [managers] = await pool.execute(
+      `SELECT agent_user_id userId FROM business_agent_invitations
+       WHERE business_id=? AND status='accepted' AND can_manage_organization=TRUE`,
+      [businessId],
+    );
+    const notificationRecipients = new Set([
+      Number(membership.ownerId),
+      ...managers.map(manager => Number(manager.userId)),
+    ]);
+    for (const recipientId of notificationRecipients) {
+      if (!recipientId) continue;
+      void notifyUser(recipientId, {
+        type: 'organization_access_request',
+        title: 'Organization access requested',
+        body: `${req.session.user.firstName || 'An agent'} requested additional access to ${membership.legalName}.`,
+        data: { organizationId: businessId, invitationId: Number(membership.id), agentId: req.session.user.id },
+      }).catch(error => console.error('Organization access-request notification failed:', error.message));
+    }
+    res.status(201).json({
+      ok: true,
+      accessRequestStatus: 'pending',
+      requestedOrganizationRole: roleToRequest,
+      requestedCanManageProperties: propertiesToRequest,
+    });
   } catch (error) { next(error); }
 });
 
@@ -3868,18 +4212,39 @@ app.post('/api/agent/organization-invitations/:id/decision', requireAuth, requir
       [status, invitationId, req.session.user.id]
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Pending organization invitation not found.' });
+    const outcomeTitle = status === 'accepted' ? 'Organization invitation accepted' : 'Organization invitation declined';
+    const outcomeBody = status === 'accepted'
+      ? 'You accepted the organization invitation. Your assigned organization access is now active.'
+      : 'You declined the organization invitation.';
+    try {
+      await pool.execute(
+        `UPDATE notifications SET type=?,title=?,body=?,read_at=COALESCE(read_at,UTC_TIMESTAMP())
+         WHERE user_id=? AND type='organization_agent_invitation'
+           AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.organizationInvitationId'))=?`,
+        [`organization_agent_invitation_${status}_confirmed`, outcomeTitle, outcomeBody, req.session.user.id, String(invitationId)],
+      );
+    } catch (notificationError) {
+      console.error('Organization invitation notification could not be updated:', notificationError.message);
+    }
     const [[invitation]] = await pool.execute(
-      `SELECT business_id businessId, invited_by_user_id ownerId
-       FROM business_agent_invitations WHERE id=?`,
+      `SELECT invitation.business_id businessId, invitation.invited_by_user_id inviterId,
+         business.owner_user_id ownerId
+       FROM business_agent_invitations invitation
+       JOIN businesses business ON business.id=invitation.business_id
+       WHERE invitation.id=?`,
       [invitationId]
     );
     await audit(req, `organization_agent_invitation_${status}`, 'business_agent_invitation', invitationId, invitation);
-    void notifyUser(invitation.ownerId, {
+    const recipients = new Set([Number(invitation.ownerId), Number(invitation.inviterId)]);
+    for (const recipientId of recipients) {
+      if (!recipientId) continue;
+      void notifyUser(recipientId, {
       type: `organization_agent_invitation_${status}`,
       title: status === 'accepted' ? 'Agent accepted organization invitation' : 'Agent declined organization invitation',
       body: `${req.session.user.firstName || 'An agent'} ${status} your organization invitation.`,
       data: { organizationInvitationId: invitationId, businessId: Number(invitation.businessId), agentId: req.session.user.id },
-    }).catch(error => console.error('Organization invitation decision notification failed:', error.message));
+      }).catch(error => console.error('Organization invitation decision notification failed:', error.message));
+    }
     void notifyUser(req.session.user.id, {
       type: `organization_agent_invitation_${status}_confirmed`,
       title: status === 'accepted' ? 'Organization invitation accepted' : 'Organization invitation declined',
@@ -5261,11 +5626,15 @@ app.post('/api/owner/listings/:id/invite-agent', requireAuth, requireAgentAccess
          permissions_json=VALUES(permissions_json),invited_at=UTC_TIMESTAMP(),responded_at=NULL`,
       [listingId, agentOwnerId(req), agentId]
     );
+    const [[invitation]] = await pool.execute(
+      'SELECT id FROM listing_agent_invitations WHERE listing_id=? AND owner_user_id=? AND agent_user_id=?',
+      [listingId, agentOwnerId(req), agentId],
+    );
     await notifyUser(agentId, {
       type: 'listing_agent_invitation',
       title: 'Property management invitation',
       body: 'A property owner invited you to manage one of their listings.',
-      data: { listingId, ownerId: agentOwnerId(req) }
+      data: { listingId, ownerId: agentOwnerId(req), invitationId: Number(invitation.id) }
     });
     await audit(req, 'listing_agent_invitation_sent', 'listing', listingId, { agentId });
     res.status(201).json({ ok: true, status: 'pending' });
@@ -5457,6 +5826,20 @@ app.post('/api/agent/invitations/:id/decision', requireAuth, requireAgentAccess(
       'UPDATE listing_agent_invitations SET status=?,responded_at=UTC_TIMESTAMP() WHERE id=?',
       [status, invitationId]
     );
+    const outcomeTitle = status === 'accepted' ? 'Property invitation accepted' : 'Property invitation declined';
+    const outcomeBody = status === 'accepted'
+      ? 'You accepted the property management invitation. Your access is now active.'
+      : 'You declined the property management invitation.';
+    try {
+      await pool.execute(
+        `UPDATE notifications SET type=?,title=?,body=?,read_at=COALESCE(read_at,UTC_TIMESTAMP())
+         WHERE user_id=? AND type='listing_agent_invitation'
+           AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.invitationId'))=?`,
+        [`listing_agent_invitation_${status}`, outcomeTitle, outcomeBody, agentOwnerId(req), String(invitationId)],
+      );
+    } catch (notificationError) {
+      console.error('Property invitation notification could not be updated:', notificationError.message);
+    }
     if (status === 'accepted') {
       await pool.execute('UPDATE listings SET managing_agent_id=? WHERE id=? AND owner_user_id=?', [agentOwnerId(req), invitation.listing_id, invitation.owner_user_id]);
     }

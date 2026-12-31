@@ -81,6 +81,11 @@ test('property marketplace migrations are part of the startup sequence', () => {
     SCHEMA_MIGRATIONS.indexOf('owner-organizations-repair-migration.sql')
       < SCHEMA_MIGRATIONS.indexOf('organization-membership-migration.sql')
   );
+  assert.ok(SCHEMA_MIGRATIONS.includes('organization-agent-access-requests-migration.sql'));
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('organization-membership-migration.sql')
+      < SCHEMA_MIGRATIONS.indexOf('organization-agent-access-requests-migration.sql')
+  );
   assert.ok(
     SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
       > SCHEMA_MIGRATIONS.indexOf('agent-profile-columns-repair-migration.sql')
@@ -89,6 +94,61 @@ test('property marketplace migrations are part of the startup sequence', () => {
     SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
       > SCHEMA_MIGRATIONS.indexOf('sub-agent-migration.sql')
   );
+});
+
+test('organization access request migration is safe when schema.sql already contains its columns', async () => {
+  const migration = await readFile(
+    new URL('../database/organization-agent-access-requests-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const columns = new Set([
+    'access_request_status',
+    'requested_organization_role',
+    'requested_can_manage_properties',
+    'access_requested_at',
+    'access_resolved_at',
+    'access_resolved_by_user_id',
+  ]);
+  const statements = [];
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+    async query(sql, values = []) {
+      if (sql.startsWith('SELECT checksum FROM schema_migrations')) return [[], []];
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+        return [columns.has(values[1]) ? [{ COLUMN_NAME: values[1] }] : [], []];
+      }
+      if (sql.includes('INFORMATION_SCHEMA.STATISTICS')) {
+        return [[{ INDEX_NAME: 'idx_business_agent_access_requests' }], []];
+      }
+      const addedColumn = sql.match(/^ALTER TABLE business_agent_invitations\s+ADD COLUMN (\w+)/i)?.[1];
+      if (addedColumn && columns.has(addedColumn)) {
+        const error = new Error('Duplicate column');
+        error.code = 'ER_DUP_FIELDNAME';
+        throw error;
+      }
+      if (addedColumn) columns.add(addedColumn);
+      if (/^ALTER TABLE business_agent_invitations\s+ADD INDEX idx_business_agent_access_requests/i.test(sql)) {
+        const error = new Error('Duplicate key name');
+        error.code = 'ER_DUP_KEYNAME';
+        throw error;
+      }
+      statements.push(sql);
+      return [{ affectedRows: 1 }, []];
+    },
+  };
+
+  await applySchemaMigrations(
+    pool,
+    'database',
+    ['organization-agent-access-requests-migration.sql'],
+    async () => migration,
+  );
+
+  assert.ok(statements.some((statement) => statement.startsWith('INSERT INTO schema_migrations')));
+  assert.ok(!statements.some((statement) => /^ALTER TABLE business_agent_invitations\s+ADD COLUMN/i.test(statement)));
 });
 
 test('grouped inventory migration creates owner-scoped groups and a nullable listing link', async () => {
