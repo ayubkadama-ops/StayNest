@@ -20,6 +20,7 @@ import { boundedPage, isValidDate, nonEmptyString, positiveId, registrationDetai
 import { geocodeAddress } from './geocoding.js';
 import { notifyUser, queueEmail, verifyUnsubscribeToken, startNotificationWorker } from './notifications.js';
 import { canPlaceBooking } from './booking-access.js';
+import { isBookingKindAllowed } from './booking-policy.js';
 import { startNotificationScheduler } from './notification-scheduler.js';
 import { getGa4Analytics } from './google-analytics.js';
 import { OAuth2Client } from 'google-auth-library';
@@ -669,6 +670,27 @@ app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, skip: req 
 const signupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'staynest-api' }));
+const analyticsEventLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false });
+app.post('/api/analytics/events', analyticsEventLimiter, async (req, res, next) => {
+  try {
+    const eventName = String(req.body?.eventName || '');
+    const allowedEvents = new Set(['search', 'listing_view', 'booking_start', 'booking_request']);
+    const category = String(req.body?.propertyCategory || 'all').trim().toLowerCase();
+    const allowedCategories = new Set(['all', 'house', 'apartment', 'room', 'hotel', 'short_stay', 'land', 'commercial', 'venue']);
+    if (!allowedEvents.has(eventName) || !allowedCategories.has(category)) {
+      return res.status(400).json({ error: 'Choose a supported analytics event and property category.' });
+    }
+    await pool.execute(
+      `INSERT INTO analytics_funnel_daily (event_date,event_name,property_category,event_count)
+       VALUES (UTC_DATE(),?,?,1)
+       ON DUPLICATE KEY UPDATE event_count=event_count+1`,
+      [eventName, category]
+    );
+    res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+});
 app.get('/api/public-config', async (_req, res, next) => {
   try {
     const publicKeys = ['contact_email', 'contact_phone', 'social_facebook_url', 'social_instagram_url', 'social_linkedin_url', 'social_tiktok_url', 'social_whatsapp_url', 'social_youtube_url'];
@@ -4704,7 +4726,6 @@ app.get('/api/organizations/:id', async (req, res, next) => {
 
 app.get('/api/account/bookings', requireAuth, async (req, res, next) => {
   try {
-    await pool.execute('UPDATE bookings SET status="completed" WHERE guest_user_id=? AND status="confirmed" AND check_out < UTC_DATE()', [req.session.user.id]);
     const [rows] = await pool.execute(
       `SELECT b.id, b.booking_code, b.booking_kind, b.appointment_at, b.check_in, b.check_out,
         b.rental_period, b.rental_periods, b.rental_rate, b.start_time, b.end_time, b.event_type,
@@ -5024,7 +5045,7 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
       basePrice: Number(categoryDetails.value?.basePrice || 0),
       addons: []
     } : null;
-    const bookingMode = value('bookingMode', listing.booking_mode || 'request');
+    const bookingMode = 'request';
     let venueAvailability = null;
     if (isVenue && categoryDetails.value?.openingHours) {
       try {
@@ -5065,11 +5086,6 @@ app.patch('/api/agent/listings/:id', requireAuth, requireAgentAccess('listings.m
     if (categoryDetails.error || authorization.error) {
       await connection.rollback();
       return res.status(400).json({ error: categoryDetails.error || authorization.error });
-    }
-    if (!['request', 'instant'].includes(bookingMode)
-      || (journey.transactionType !== 'stay' && journey.transactionType !== 'both' && bookingMode !== 'request')) {
-      await connection.rollback();
-      return res.status(400).json({ error: 'Choose a valid booking mode for this listing journey' });
     }
     if (isVenue) {
       const { maxGuests: guestCapacity } = occupancy.value;
@@ -5319,6 +5335,105 @@ app.patch('/api/agent/listings/:id/availability', requireAuth, requireAgentAcces
   } finally { connection.release(); }
 });
 
+app.get('/api/agent/listings/:id/blocked-dates', requireAuth, requireAgentAccess('listings.manage'), requireOrganizationListingAccess, async (req, res, next) => {
+  try {
+    const listingId = positiveId(req.params.id);
+    if (!listingId) return res.status(400).json({ error: 'Choose a valid property.' });
+    const [rows] = await pool.execute(
+      `SELECT id,available_from availableFrom,available_to availableTo,note
+       FROM listing_availability WHERE listing_id=? AND status='blocked'
+       ORDER BY available_from,id`,
+      [listingId]
+    );
+    res.json({ blockedDates: rows.map(row => ({
+      id: Number(row.id),
+      availableFrom: row.availableFrom instanceof Date ? row.availableFrom.toISOString().slice(0, 10) : String(row.availableFrom).slice(0, 10),
+      availableTo: row.availableTo instanceof Date ? row.availableTo.toISOString().slice(0, 10) : String(row.availableTo).slice(0, 10),
+      note: row.note || null
+    })) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/agent/listings/:id/blocked-dates', requireAuth, requireAgentAccess('listings.manage'), requireOrganizationListingAccess, async (req, res, next) => {
+  const connection = await pool.getConnection();
+  let transactionOpen = false;
+  try {
+    const listingId = positiveId(req.params.id);
+    const availableFrom = String(req.body?.availableFrom || '');
+    const availableTo = String(req.body?.availableTo || '');
+    const note = String(req.body?.note || '').trim().slice(0, 255) || null;
+    if (!listingId || !isValidDate(availableFrom) || !isValidDate(availableTo)
+      || availableTo <= availableFrom || availableFrom < new Date().toISOString().slice(0, 10)) {
+      return res.status(400).json({ error: 'Choose a future date range with an end date after the start date.' });
+    }
+    await connection.beginTransaction();
+    transactionOpen = true;
+    const [[listing]] = await connection.execute(
+      `SELECT id FROM listings WHERE id=? AND deleted_at IS NULL
+       AND status IN ('published','unpublished') FOR UPDATE`,
+      [listingId]
+    );
+    if (!listing) {
+      await connection.rollback();
+      transactionOpen = false;
+      return res.status(404).json({ error: 'Published or unavailable property not found.' });
+    }
+    const [conflicts] = await connection.execute(
+      `SELECT id FROM bookings
+       WHERE listing_id=? AND booking_kind IN ('stay','rental','venue')
+         AND status IN ('pending','payment_pending','confirmed')
+         AND ((booking_kind='venue' AND check_in>=? AND check_in<?)
+           OR (booking_kind IN ('stay','rental') AND check_in<? AND check_out>?))
+       LIMIT 1 FOR UPDATE`,
+      [listingId, availableFrom, availableTo, availableTo, availableFrom]
+    );
+    if (conflicts.length) {
+      await connection.rollback();
+      transactionOpen = false;
+      return res.status(409).json({ error: 'The selected range overlaps an active booking.' });
+    }
+    const [result] = await connection.execute(
+      `INSERT INTO listing_availability (listing_id,available_from,available_to,status,note)
+       VALUES (?,?,?,'blocked',?)`,
+      [listingId, availableFrom, availableTo, note]
+    );
+    await audit(req, 'listing_dates_blocked', 'listing', listingId, {
+      availabilityId: Number(result.insertId),
+      availableFrom,
+      availableTo
+    }, connection);
+    await connection.commit();
+    transactionOpen = false;
+    res.status(201).json({
+      blockedDate: { id: Number(result.insertId), availableFrom, availableTo, note }
+    });
+  } catch (error) {
+    if (transactionOpen) await connection.rollback();
+    next(error);
+  } finally {
+    connection.release();
+  }
+});
+
+app.delete('/api/agent/listings/:id/blocked-dates/:availabilityId', requireAuth, requireAgentAccess('listings.manage'), requireOrganizationListingAccess, async (req, res, next) => {
+  try {
+    const listingId = positiveId(req.params.id);
+    const availabilityId = positiveId(req.params.availabilityId);
+    if (!listingId || !availabilityId) return res.status(400).json({ error: 'Choose a valid property and date range.' });
+    const [result] = await pool.execute(
+      `DELETE FROM listing_availability WHERE id=? AND listing_id=? AND status='blocked'`,
+      [availabilityId, listingId]
+    );
+    if (!result.affectedRows) return res.status(404).json({ error: 'Blocked date range not found.' });
+    await audit(req, 'listing_dates_unblocked', 'listing', listingId, { availabilityId });
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.get('/api/agent/summary', requireAuth, requireAgentAccess('listings.manage'), async (req, res, next) => {
   try {
     const ownerId = agentOwnerId(req);
@@ -5550,7 +5665,8 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
   let savePhase = 'validate_listing';
   let numericFields = [];
   try {
-    const { title, description, city, addressLine1, countryCode = 'TZ', structureType, privacyType, bookingMode = 'request', documentType = 'business_license', documentCountry = 'TZ', documentLast4 } = req.body;
+    const { title, description, city, addressLine1, countryCode = 'TZ', structureType, privacyType, documentType = 'business_license', documentCountry = 'TZ', documentLast4 } = req.body;
+    const bookingMode = 'request';
     const journey = validateListingJourney({
       transactionType: req.body.transactionType,
       propertyType: req.body.propertyType,
@@ -5647,8 +5763,6 @@ app.post('/api/agent/listings', requireAuth, requireAgentAccess('listings.create
     if (['land', 'commercial'].includes(journey.propertyType) && (propertySize !== null || furnished)) return res.status(400).json({ error: 'Use the category-specific land or commercial area fields for this property' });
     if (!document) return res.status(400).json({ error: 'Agent registration document is required before publishing a property' });
     if (media.length < 5) return res.status(400).json({ error: 'Upload at least five estate photos or videos' });
-    if (!['request', 'instant'].includes(bookingMode)) return res.status(400).json({ error: 'Choose a valid booking mode' });
-    if (journey.transactionType !== 'stay' && journey.transactionType !== 'both' && bookingMode !== 'request') return res.status(400).json({ error: 'Only short stays can use instant booking' });
     if (structureType && !['house', 'apartment', 'room', 'land_plot', 'guesthouse', 'serviced_apartment', 'hotel', 'commercial', 'venue'].includes(structureType)) return res.status(400).json({ error: 'Choose a valid structure type' });
     if (privacyType && !['entire_place', 'private_room', 'shared_room'].includes(privacyType)) return res.status(400).json({ error: 'Choose a valid privacy type' });
     if (!['national_id', 'passport', 'drivers_license', 'business_license'].includes(documentType)) return res.status(400).json({ error: 'Invalid registration document type' });
@@ -6045,8 +6159,8 @@ app.patch('/api/bookings/:id/reschedule', requireAuth, requireBookingCustomer, a
     await connection.beginTransaction();
     transactionOpen = true;
     const [[booking]] = await connection.execute(
-      `SELECT b.id, b.listing_id listingId, b.guests, b.payment_status paymentStatus,
-        l.max_guests maxGuests, l.nightly_price nightlyPrice, l.cleaning_fee cleaningFee,
+      `SELECT b.id, b.listing_id listingId, b.host_user_id hostId, b.guests, b.payment_status paymentStatus,
+        l.title, l.max_guests maxGuests, l.nightly_price nightlyPrice, l.cleaning_fee cleaningFee,
         l.min_stay_nights minimumNights, l.transaction_type transactionType, l.currency listingCurrency
        FROM bookings b JOIN listings l ON l.id=b.listing_id
        WHERE b.id=? AND b.guest_user_id=? AND b.booking_kind="stay"
@@ -6125,6 +6239,13 @@ app.patch('/api/bookings/:id/reschedule', requireAuth, requireBookingCustomer, a
     await connection.commit();
     transactionOpen = false;
     await audit(req, 'booking_rescheduled', 'booking', req.params.id);
+    void notifyUser(booking.hostId, {
+      type: 'booking_rescheduled',
+      title: 'Booking dates changed',
+      body: `${booking.title || 'A guest'} now requests ${checkIn} to ${checkOut}. Review the updated request.`,
+      data: { bookingId: Number(booking.id), listingId: Number(booking.listingId), status: 'pending' },
+      dedupeKey: `booking-rescheduled:${booking.id}:${Date.now()}`
+    }).catch(error => console.error('Booking reschedule notification could not be queued:', error.message));
     res.json({ ok: true, status: 'pending', nights: quote.nights, totalAmount: quote.total });
   } catch (error) {
     if (transactionOpen) await connection.rollback();
@@ -6747,10 +6868,6 @@ app.get('/api/listings/:id/details', async (req, res, next) => {
     );
     let reviewBookings = [];
     if (req.session.user?.roles?.includes('tenant')) {
-      await pool.execute(
-        'UPDATE bookings SET status="completed" WHERE guest_user_id=? AND status="confirmed" AND check_out < UTC_DATE()',
-        [req.session.user.id]
-      );
       [reviewBookings] = await pool.execute(
         `SELECT b.id, b.created_at createdAt
          FROM bookings b JOIN listings l ON l.id=b.listing_id
@@ -7039,10 +7156,6 @@ app.patch('/api/listings/:id/reviews/:reviewId', requireAuth, async (req, res, n
 
 app.get('/api/account/reviewable-bookings', requireAuth, requireRole('tenant'), async (req, res, next) => {
   try {
-    await pool.execute(
-      'UPDATE bookings SET status="completed" WHERE guest_user_id=? AND status="confirmed" AND check_out < UTC_DATE()',
-      [req.session.user.id]
-    );
     const [bookings] = await pool.execute(
       `SELECT b.id bookingId, b.check_in checkIn, b.check_out checkOut, l.id listingId, l.title listingTitle,
         b.host_user_id agentId,
@@ -7375,6 +7488,22 @@ app.get('/api/admin/analytics', requireAuth, requireAdminAccess('analytics'), as
   } catch (error) {
     console.error('Admin analytics unavailable:', error.message);
     res.json({ available: false, error: 'Analytics data is temporarily unavailable.' });
+  }
+});
+
+app.get('/api/admin/analytics/funnel', requireAuth, requireAdminAccess('analytics'), async (_req, res, next) => {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT event_name eventName, SUM(event_count) eventCount
+       FROM analytics_funnel_daily
+       WHERE event_date >= UTC_DATE() - INTERVAL 29 DAY
+       GROUP BY event_name`
+    );
+    const totals = { search: 0, listing_view: 0, booking_start: 0, booking_request: 0 };
+    for (const row of rows) totals[row.eventName] = Number(row.eventCount) || 0;
+    res.json({ days: 30, totals });
+  } catch (error) {
+    next(error);
   }
 });
 
@@ -9392,6 +9521,10 @@ app.post('/api/admin/listings/:id/verification', requireAuth, requireAdminAccess
       await connection.rollback();
       return res.status(404).json({ error: 'Listing not found' });
     }
+    if (!isBookingKindAllowed(listing, bookingKind)) {
+      await connection.rollback();
+      return res.status(400).json({ error: 'This property does not support the selected request type' });
+    }
     let [[verification]] = await connection.execute(
       'SELECT * FROM listing_verifications WHERE listing_id=? FOR UPDATE',
       [listingId]
@@ -9769,7 +9902,7 @@ app.post('/api/bookings', requireAuth, requireBookingCustomer, async (req, res, 
     const [listingRows] = await connection.execute(
       `SELECT l.id,l.owner_user_id,l.agent_user_id,l.managing_agent_id,l.title,l.currency,l.transaction_type,
               l.nightly_price,l.monthly_price,l.yearly_price,l.cleaning_fee,l.min_stay_nights,l.max_guests,pt.name propertyType,
-              l.seated_capacity,l.standing_capacity,l.venue_rules,l.venue_pricing,l.venue_availability
+              l.rental_mode rentalMode,l.seated_capacity,l.standing_capacity,l.venue_rules,l.venue_pricing,l.venue_availability
        FROM listings l JOIN property_types pt ON pt.id=l.property_type_id
        WHERE l.id=? AND l.status="published" FOR UPDATE`,
       [validListingId]
@@ -9796,6 +9929,18 @@ app.post('/api/bookings', requireAuth, requireBookingCustomer, async (req, res, 
       guests = guestValidation.guestCount;
     }
     let booking;
+    if (bookingKind === 'stay') {
+      const [blockedRows] = await connection.execute(
+        `SELECT id FROM listing_availability
+         WHERE listing_id=? AND status='blocked' AND available_from<? AND available_to>?
+         LIMIT 1`,
+        [validListingId, checkOut, checkIn]
+      );
+      if (blockedRows.length) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Those dates are unavailable for this property.' });
+      }
+    }
     if (isRental) {
       try {
         booking = calculateRentalBooking({
@@ -9809,6 +9954,16 @@ app.post('/api/bookings', requireAuth, requireBookingCustomer, async (req, res, 
       } catch (error) {
         await connection.rollback();
         return res.status(400).json({ error: error.message });
+      }
+      const [blockedRows] = await connection.execute(
+        `SELECT id FROM listing_availability
+         WHERE listing_id=? AND status='blocked' AND available_from<? AND available_to>?
+         LIMIT 1`,
+        [validListingId, checkOut, checkIn]
+      );
+      if (blockedRows.length) {
+        await connection.rollback();
+        return res.status(409).json({ error: 'Those dates are unavailable for this property.' });
       }
       const [overlaps] = await connection.execute(
         `SELECT id FROM bookings
@@ -9827,7 +9982,7 @@ app.post('/api/bookings', requireAuth, requireBookingCustomer, async (req, res, 
         return res.status(400).json({ error: 'Venue booking requests require a venue listing' });
       }
       const [blockedRows] = await connection.execute(
-        'SELECT available_from,available_to FROM listing_availability WHERE listing_id=? AND status="blocked" AND available_from<=? AND available_to>=?',
+        'SELECT available_from,available_to FROM listing_availability WHERE listing_id=? AND status="blocked" AND available_from<=? AND available_to>?',
         [listing.id, checkIn, checkIn]
       );
       const [confirmedRows] = await connection.execute(
@@ -10119,7 +10274,7 @@ app.get(['/explore', '/explore/'], async (_req, res, next) => {
 });
 app.get(['/privacy', '/terms', '/help'], (req, res) => {
   const pages = {
-    '/privacy': ['Privacy at Makazi Go', 'We use account, booking, and device information only to provide secure marketplace features. Contact support to request access or correction of your data.'],
+    '/privacy': ['Privacy at Makazi Go', 'Optional analytics are off until you opt in. On the website, Google Analytics may use cookies and device identifiers; Makazi Go stores daily booking-funnel totals without account or listing identifiers. In the mobile app, only aggregate daily funnel totals are recorded. You can change these choices later in Cookie settings on the website or Optional analytics in app settings. Contact support to request access or correction of your account data.'],
     '/terms': ['Makazi Go terms', 'Makazi Go connects guests with property professionals. Listing information, availability, and booking requests are subject to host confirmation and the applicable laws of Tanzania.'],
     '/help': ['Makazi Go help center', 'Need help with a listing, account, or booking? Contact support and include the listing title and request ID so our team can assist you quickly.']
   };

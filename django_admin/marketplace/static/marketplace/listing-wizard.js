@@ -230,13 +230,13 @@
   const updateCategory = () => {
     const allowedTransactions = {
       land_plot: ['sale'],
-      commercial: ['sale'],
-      house: ['sale', 'stay'],
-      apartment: ['rent', 'stay'],
-      serviced_apartment: ['rent', 'stay'],
+      commercial: ['sale', 'rent'],
+      house: ['sale', 'rent', 'stay', 'both'],
+      apartment: ['rent', 'stay', 'both'],
+      serviced_apartment: ['rent', 'stay', 'both'],
       room: ['rent', 'stay', 'both'],
-      hotel: ['rent', 'stay', 'both'],
-      guesthouse: ['rent', 'stay', 'both'],
+      hotel: ['stay'],
+      guesthouse: ['stay'],
       venue: ['stay']
     };
     const labels = {
@@ -271,7 +271,9 @@
       field('propertySize').value = '';
       field('furnished').value = '';
     }
-    field('rentalMode').value = field('transactionType').value === 'stay' ? 'short_term' : 'long_term';
+    field('rentalMode').value = field('transactionType').value === 'stay'
+      ? 'short_term'
+      : field('transactionType').value === 'both' ? 'both' : 'long_term';
     field('bookingMode').value = field('transactionType').value === 'stay' ? field('bookingMode').value || 'request' : 'request';
     field('privacyType').value = isLeaseCategory ? '' : field('privacyType').value || 'entire_place';
     updatePriceFields();
@@ -280,13 +282,13 @@
       : isLand
       ? 'Land is for sale. Add the plot size, land use, and title information reported by the advertiser.'
       : isCommercial
-        ? 'Commercial properties are for sale. Add the floor area and intended business use.'
+          ? 'Commercial properties can be listed for sale or long-term rent. Add the floor area and intended business use.'
         : category.value === 'house'
-          ? 'Homes can be listed for sale or offered as short stays.'
+            ? 'Homes can be listed for sale, long-term rent, short stays, or both rental terms.'
           : isApartment
-            ? 'Apartments can be offered as a long-term rental or a short stay.'
+              ? 'Apartments can be offered as a long-term rental, a short stay, or both rental terms.'
             : ['hotel', 'guesthouse'].includes(category.value)
-              ? 'Hotels and guesthouses can offer short stays, long stays, or both.'
+                ? 'Hotels and guesthouses are available for short stays.'
               : 'Choose an offer available for this property type.';
   };
   const addItem = (name, value) => {

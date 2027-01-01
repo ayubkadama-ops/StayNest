@@ -27,6 +27,7 @@ const eventCopy = {
   booking_lapsed: ['Your booking request expired', 'The host did not respond before the request expired. You can send a new request or browse similar homes.'],
   booking_request: ['A guest sent a booking request', 'A guest is waiting for your response. Review the dates and respond from your bookings.'],
   booking_review_request: ['How was your stay?', 'Your stay has ended. Share a review to help other guests and hosts.'],
+  booking_rescheduled: ['A guest changed booking dates', 'Review the updated dates and respond to the booking request.'],
   listing_hidden_plan_limit: ['Your listing plan limit changed', 'Existing published listings remain visible. Your plan limit applies when adding new listings.'],
   listing_pending_review: ['Your listing was submitted', 'Your listing is under review. We will email you when its status changes.'],
   listing_published: ['Your listing is approved', 'Your listing is now published and visible to guests.'],

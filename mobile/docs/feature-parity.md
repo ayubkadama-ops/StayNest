@@ -143,7 +143,7 @@ Web-surface reconciliation: the legacy Vite `app.js` loads this endpoint for its
 | Method / endpoint | Access and CSRF | Contract and verified behavior |
 |---|---|---|
 | `GET /api/account/summary` | `requireAuth` plus exact `tenant` role; GET is CSRF-exempt. | Returns `{ role: 'tenant', upcomingBookings, savedHomes, searchAlerts }`. Upcoming includes bookings in `pending`, `payment_pending`, or `confirmed` states. |
-| `GET /api/account/bookings` | `requireAuth`; no tenant-only role guard, so it returns only the current account’s guest bookings for any authenticated role. GET is CSRF-exempt. | Returns `{ bookings }` with booking identity/code/kind, appointment or stay dates, total/currency/status/created date, listing id/title/slug. Before reading, it changes that user’s confirmed bookings with `check_out < UTC_DATE()` to `completed`; this GET therefore has a state-changing side effect. |
+| `GET /api/account/bookings` | `requireAuth`; no tenant-only role guard, so it returns only the current account’s guest bookings for any authenticated role. GET is CSRF-exempt. | Returns `{ bookings }` with booking identity/code/kind, appointment or stay dates, total/currency/status/created date, listing id/title/slug. Completion is handled by the notification scheduler so reading bookings does not suppress the completion notification. |
 | `GET /api/account/saved-listings` | `requireAuth` plus exact `tenant` role; GET is CSRF-exempt. | Returns `{ listings }` for the current tenant’s non-deleted saved listings, including title/location/currency/prices/rating/review count/cover URL. Ordered newest saved first. |
 | `POST /api/bookings/:id/cancel` | `requireAuth`, ownership restricted to `guest_user_id`; CSRF required. | Cancels only the current user’s `pending`, `payment_pending`, or `confirmed` booking. Optional `reason` defaults to `Guest cancellation` and is capped at 500 characters. Deletes booking date locks, writes an audit event, and returns `{ ok: true }`; no matching active booking returns `404`. |
 
@@ -182,8 +182,8 @@ Web-surface reconciliation: listing discovery/detail queries return like counts 
 | Method / endpoint | Access and CSRF | Contract and verified behavior |
 |---|---|---|
 | `GET /api/listings/discover` | Public; GET is CSRF-exempt. | Filters published, non-deleted listings by text/location hierarchy, category/journey, period- and currency-aware price, bedrooms/bathrooms, size, furnishing, amenities, availability, and agent verification. Sort supports newest, comparable-price low/high, popular, and relevance. `page` and `limit` are validated and bounded; response includes normalized filters and pagination metadata. Public map fields are rounded `locationLatitude`/`locationLongitude`; exact coordinate columns are omitted. Rows also include listing facts, amenities, rating, agent attribution, cover URL, and session-specific `saved` state. |
-| `GET /api/listings/:id/details` | Public; GET is CSRF-exempt. | Returns `{ listing, media, reviews, reviewBookings, similar }` only for a published, non-deleted listing; otherwise `404`. Listing includes price/property/agent/verification fields, amenities and `saved` state; raw coordinates are removed and only approximate public coordinates are returned. Media is ordered cover-first, reviews are the latest 20 published reviews, similar listings are capped at six, and eligible tenant `reviewBookings` are included. For signed-in tenants, this read also marks past confirmed bookings completed before selecting eligible review bookings. |
-| `GET /api/account/reviewable-bookings` | Authenticated tenant; GET is CSRF-exempt. | Marks past confirmed bookings completed, then returns bounded completed stays with the booking-time host, listing/host review IDs, and review statuses. It excludes stays where the viewer owns the listing or was the host. |
+| `GET /api/listings/:id/details` | Public; GET is CSRF-exempt. | Returns `{ listing, media, reviews, reviewBookings, similar }` only for a published, non-deleted listing; otherwise `404`. Listing includes price/property/agent/verification fields, amenities and `saved` state; raw coordinates are removed and only approximate public coordinates are returned. Media is ordered cover-first, reviews are the latest 20 published reviews, similar listings are capped at six, and eligible tenant `reviewBookings` are included. |
+| `GET /api/account/reviewable-bookings` | Authenticated tenant; GET is CSRF-exempt. | Returns bounded completed stays with the booking-time host, listing/host review IDs, and review statuses. It excludes stays where the viewer owns the listing or was the host. Completion is advanced by the scheduler. |
 | `POST /api/listings/:id/reviews` | Authenticated user; CSRF required. | Requires a completed booking for the listing, rejects owner/agent self-reviews and duplicate booking reviews, validates 1–5 stars and a 10–5000-character comment, and creates a `pending_review` property review. Only admin-published reviews affect listing aggregates. |
 | `POST /api/agents/:id/reviews` | Authenticated tenant; CSRF required. | Requires a completed booking hosted by the selected user, blocks owner/host self-reviews and duplicates, validates rating/comment, and creates a `pending_review` agent review. |
 | `POST /api/agents/:id/reviews/:reviewId/reply` | Authenticated listing manager; CSRF required. | Allows only the reviewed agent to publish one bounded response to a published agent review. |
@@ -316,6 +316,9 @@ Web-surface reconciliation: legacy Vite calls `/api/showcase/posts` to populate 
 | POST | `/api/agent/subagents` | Main agent / create or invite sub-agent | Not started |
 | PATCH | `/api/agent/subagents/:id` | Main agent / manage sub-agent and permissions | Not started |
 | POST | `/api/agent/listings` | Agent / create listing and upload content | Not started |
+| GET | `/api/agent/listings/:id/blocked-dates` | Listing manager / read unavailable date ranges | Implemented in Express and mobile inventory |
+| POST | `/api/agent/listings/:id/blocked-dates` | Listing manager / block an unbooked date range | Implemented in Express and mobile inventory |
+| DELETE | `/api/agent/listings/:id/blocked-dates/:availabilityId` | Listing manager / remove a blocked date range | Implemented in Express and mobile inventory |
 | GET | `/api/agent/bookings` | Agent / booking queue | Not started |
 | POST | `/api/agent/bookings/:id/decision` | Agent / booking decision | Not started |
 | GET | `/api/posts` | Public / posts feed | Not started |
@@ -362,6 +365,8 @@ Web-surface reconciliation: legacy Vite calls `/api/showcase/posts` to populate 
 | POST | `/api/admin/gate` | Administrator / admin gate | Not started |
 | GET | `/api/admin/settings` | Administrator / settings | Not started |
 | GET | `/api/admin/analytics` | Administrator / analytics | Not started |
+| POST | `/api/analytics/events` | Public / consented anonymous funnel event | Implemented; opt-in only, rate-limited, no stored user/listing/device IDs |
+| GET | `/api/admin/analytics/funnel` | Administrator / 30-day aggregate funnel totals | Implemented |
 | PATCH | `/api/admin/settings` | Administrator / update settings | In progress |
 | PATCH | `/api/admin/features/:featureKey` | Administrator / feature flag | In progress |
 | PATCH | `/api/admin/email-templates/:templateKey` | Administrator / email template | In progress |

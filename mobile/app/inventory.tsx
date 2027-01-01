@@ -18,13 +18,17 @@ import RoleAvatar from '@/components/RoleAvatar';
 import { Text, View } from '@/components/Themed';
 import {
   archiveAgentListing,
+  addBlockedDateRange,
   getAgentDirectory,
   getAgentListings,
+  getBlockedDateRanges,
   inviteAgentToOwnerListing,
   revokeAgentFromOwnerListing,
+  removeBlockedDateRange,
   updateAgentListingAvailability,
   type AgentDirectoryItem,
   type AgentListing,
+  type BlockedDateRange,
 } from '@/constants/marketplaceApi';
 
 const inventoryStatuses = [
@@ -83,6 +87,14 @@ export default function InventoryScreen() {
   const [busyListingId, setBusyListingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [calendarListingId, setCalendarListingId] = useState<number | null>(null);
+  const [blockedDates, setBlockedDates] = useState<BlockedDateRange[]>([]);
+  const [blockedFrom, setBlockedFrom] = useState('');
+  const [blockedTo, setBlockedTo] = useState('');
+  const [blockedNote, setBlockedNote] = useState('');
+  const [calendarBusy, setCalendarBusy] = useState(false);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [calendarNotice, setCalendarNotice] = useState<string | null>(null);
 
   const loadInventory = useCallback(async (refresh = false) => {
     if (!canManageListings) {
@@ -134,6 +146,66 @@ export default function InventoryScreen() {
 
   const retry = () => {
     setRefreshKey((key) => key + 1);
+  };
+
+  const toggleCalendar = async (listingId: number) => {
+    if (calendarListingId === listingId) {
+      setCalendarListingId(null);
+      setCalendarError(null);
+      setCalendarNotice(null);
+      return;
+    }
+    setCalendarListingId(listingId);
+    setCalendarError(null);
+    setCalendarNotice(null);
+    setCalendarBusy(true);
+    try {
+      setBlockedDates(await getBlockedDateRanges(listingId));
+    } catch (requestError: unknown) {
+      setCalendarError(requestError instanceof Error ? requestError.message : 'Availability could not be loaded.');
+    } finally {
+      setCalendarBusy(false);
+    }
+  };
+
+  const addBlockedRange = async (listingId: number) => {
+    if (calendarBusy) return;
+    setCalendarBusy(true);
+    setCalendarError(null);
+    setCalendarNotice(null);
+    try {
+      const range = await addBlockedDateRange({
+        listingId,
+        availableFrom: blockedFrom,
+        availableTo: blockedTo,
+        note: blockedNote,
+      });
+      setBlockedDates((current) => [...current, range].sort((a, b) => a.availableFrom.localeCompare(b.availableFrom)));
+      setBlockedFrom('');
+      setBlockedTo('');
+      setBlockedNote('');
+      setCalendarNotice('Dates blocked. New stay, rental, and venue requests will be checked against this range.');
+    } catch (requestError: unknown) {
+      setCalendarError(requestError instanceof Error ? requestError.message : 'The date range could not be blocked.');
+    } finally {
+      setCalendarBusy(false);
+    }
+  };
+
+  const removeBlockedRange = async (listingId: number, availabilityId: number) => {
+    if (calendarBusy) return;
+    setCalendarBusy(true);
+    setCalendarError(null);
+    setCalendarNotice(null);
+    try {
+      await removeBlockedDateRange(listingId, availabilityId);
+      setBlockedDates((current) => current.filter((range) => range.id !== availabilityId));
+      setCalendarNotice('Blocked dates removed.');
+    } catch (requestError: unknown) {
+      setCalendarError(requestError instanceof Error ? requestError.message : 'The blocked dates could not be removed.');
+    } finally {
+      setCalendarBusy(false);
+    }
   };
 
   const chooseAgent = async (listingId: number) => {
@@ -386,6 +458,17 @@ export default function InventoryScreen() {
                   </Pressable>
                 ) : null}
                 {item.inventoryStatus !== 'archived' ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={calendarBusy}
+                    onPress={() => void toggleCalendar(item.id)}
+                    style={styles.secondaryButton}>
+                    <Text style={styles.secondaryText}>
+                      {calendarListingId === item.id ? 'Close calendar' : 'Availability calendar'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {item.inventoryStatus !== 'archived' ? (
                   <Pressable accessibilityRole="button" disabled={busy} onPress={() => archive(item)} style={styles.dangerButton}>
                     <Text style={styles.dangerText}>{busy ? 'Saving…' : 'Archive'}</Text>
                   </Pressable>
@@ -403,6 +486,34 @@ export default function InventoryScreen() {
                   </>
                 ) : null}
               </View>
+              {calendarListingId === item.id ? (
+                <View style={styles.calendarPanel}>
+                  <Text style={styles.calendarTitle}>Block unavailable dates</Text>
+                  <Text style={styles.meta}>Use YYYY-MM-DD. The end date is not included; active bookings cannot be blocked.</Text>
+                  <View style={styles.dateInputs}>
+                    <TextInput accessibilityLabel="Unavailable start date" autoCapitalize="none" onChangeText={setBlockedFrom} placeholder="Start · 2026-10-01" style={styles.dateInput} value={blockedFrom} />
+                    <TextInput accessibilityLabel="Unavailable end date, not included" autoCapitalize="none" onChangeText={setBlockedTo} placeholder="End · 2026-10-03" style={styles.dateInput} value={blockedTo} />
+                  </View>
+                  <TextInput accessibilityLabel="Optional unavailable dates note" onChangeText={setBlockedNote} placeholder="Optional note" style={styles.dateInput} value={blockedNote} />
+                  <Pressable accessibilityRole="button" disabled={calendarBusy} onPress={() => void addBlockedRange(item.id)} style={[styles.primaryButton, calendarBusy && styles.disabledButton]}>
+                    <Text style={styles.primaryText}>{calendarBusy ? 'Saving…' : 'Block date range'}</Text>
+                  </Pressable>
+                  {calendarBusy && !blockedDates.length ? <ActivityIndicator color="#087f5b" /> : null}
+                  {blockedDates.map((range) => (
+                    <View key={range.id} style={styles.blockedDateRow}>
+                      <View style={styles.titleWrap}>
+                        <Text style={styles.secondaryText}>{range.availableFrom} to {range.availableTo} (end excluded)</Text>
+                        {range.note ? <Text style={styles.meta}>{range.note}</Text> : null}
+                      </View>
+                      <Pressable accessibilityRole="button" disabled={calendarBusy} onPress={() => void removeBlockedRange(item.id, range.id)} style={styles.dangerButton}>
+                        <Text style={styles.dangerText}>Unblock</Text>
+                      </Pressable>
+                    </View>
+                  ))}
+                  {calendarError ? <Text accessibilityRole="alert" style={styles.errorText}>{calendarError}</Text> : null}
+                  {calendarNotice ? <Text accessibilityRole="status" style={styles.notice}>{calendarNotice}</Text> : null}
+                </View>
+              ) : null}
               {agentPickerListingId === item.id ? (
                 <View style={styles.agentChoices}>
                   {agentChoices.map((agent) => (
@@ -475,6 +586,12 @@ const styles = StyleSheet.create({
   dangerButton: { minHeight: 38, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: '#e7b6af', borderRadius: 10, backgroundColor: '#fff2f0' },
   dangerText: { color: '#9b2c20', fontSize: 12, fontWeight: '700' },
   agentChoices: { gap: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#e3eae6' },
+  calendarPanel: { gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#e3eae6' },
+  calendarTitle: { color: '#174b38', fontSize: 14, fontWeight: '800' },
+  dateInputs: { flexDirection: 'row', gap: 8 },
+  dateInput: { minHeight: 40, flex: 1, paddingHorizontal: 10, borderWidth: 1, borderColor: '#d8e2db', borderRadius: 10, color: '#173222', backgroundColor: '#fff' },
+  blockedDateRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingVertical: 6, borderTopWidth: 1, borderTopColor: '#edf1ee' },
+  disabledButton: { opacity: 0.6 },
   agentChoice: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 10, backgroundColor: '#f5f8f6' },
   agentCopy: { flex: 1, gap: 2 },
   closePicker: { alignSelf: 'flex-start', paddingVertical: 6 },

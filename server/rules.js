@@ -99,11 +99,11 @@ export function validateListingJourney({
   }
   const allowedTransactions = {
     land: ['sale'],
-    commercial: ['sale'],
-    house: ['sale', 'stay'],
-    apartment: ['rent', 'stay'],
+    commercial: ['sale', 'rent'],
+    house: ['sale', 'rent', 'stay', 'both'],
+    apartment: ['rent', 'stay', 'both'],
     room: ['rent', 'stay', 'both'],
-    hotel: ['rent', 'stay', 'both'],
+    hotel: ['stay'],
     short_stay: ['stay'],
     venue: ['stay']
   }[resolvedType];

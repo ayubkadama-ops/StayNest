@@ -1,9 +1,34 @@
 import Constants from 'expo-constants';
 import { DeviceEventEmitter } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { emitProfessionalApprovalNotice, type ApprovalContact } from '@/constants/professionalApprovalEvents';
 
 const DEFAULT_API_TIMEOUT_MS = 45_000;
 const UPLOAD_REQUEST_TIMEOUT_MS = 120_000;
+const ANALYTICS_CONSENT_KEY = 'makazi.analytics_consent.v1';
+
+export async function getAnalyticsConsent(): Promise<boolean> {
+  return (await AsyncStorage.getItem(ANALYTICS_CONSENT_KEY)) === 'granted';
+}
+
+export async function setAnalyticsConsent(enabled: boolean): Promise<boolean> {
+  await AsyncStorage.setItem(ANALYTICS_CONSENT_KEY, enabled ? 'granted' : 'denied');
+  return enabled;
+}
+
+export async function trackFunnelEvent(
+  eventName: 'search' | 'listing_view' | 'booking_start' | 'booking_request',
+  propertyCategory = 'all',
+): Promise<boolean> {
+  if (!(await getAnalyticsConsent())) return false;
+  const response = await fetchWithNetworkError(apiUrl('/api/analytics/events'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ eventName, propertyCategory }),
+  }, 5_000);
+  if (!response.ok) return false;
+  return true;
+}
 
 export type RentalMode = '' | 'short_term' | 'long_term';
 export type ListingTransaction = '' | 'sale' | 'rent' | 'stay';
@@ -102,6 +127,13 @@ export type ListingMedia = {
   mediaType: string | null;
   mediaUrl: string;
   caption: string | null;
+};
+
+export type BlockedDateRange = {
+  id: number;
+  availableFrom: string;
+  availableTo: string;
+  note: string | null;
 };
 
 export type RecommendedProfessional = {
@@ -974,7 +1006,7 @@ export type AgentListingInput = {
   commercialUse: string;
   structureType: string;
   privacyType: string;
-  bookingMode: 'request' | 'instant';
+  bookingMode: 'request';
   categoryDetails: Record<string, string | number>;
   amenities: string[];
   advertisingAuthorization: string;
@@ -1407,6 +1439,16 @@ export type AdminGoogleAnalytics = {
   trafficSources: { source: string; sessions: number }[];
 };
 
+export type AdminFunnelAnalytics = {
+  days: number;
+  totals: {
+    search: number;
+    listing_view: number;
+    booking_start: number;
+    booking_request: number;
+  };
+};
+
 export type AdminAccessFeature =
   | 'overview'
   | 'users'
@@ -1637,6 +1679,12 @@ function requiredId(value: unknown): number {
     throw new Error('The listings response contains an invalid listing id.');
   }
   return id;
+}
+
+function requiredString(value: unknown, field: string): string {
+  const parsed = nullableString(value, field);
+  if (!parsed) throw new Error(`The server returned an invalid ${field}.`);
+  return parsed;
 }
 
 function parseListing(value: unknown): ListingSummary {
@@ -4162,6 +4210,61 @@ export async function updateAgentListingAvailability(id: number, available: bool
   return payload.status;
 }
 
+export async function getBlockedDateRanges(listingId: number): Promise<BlockedDateRange[]> {
+  if (!Number.isSafeInteger(listingId) || listingId < 1) throw new Error('Choose a valid property.');
+  const payload = await getJson(`/api/agent/listings/${listingId}/blocked-dates`);
+  if (!isRecord(payload) || !Array.isArray(payload.blockedDates)) {
+    throw new Error('The server returned invalid blocked date ranges.');
+  }
+  return payload.blockedDates.map((value) => {
+    if (!isRecord(value)) throw new Error('The server returned an invalid blocked date range.');
+    return {
+      id: requiredId(value.id),
+      availableFrom: requiredString(value.availableFrom, 'blocked date start'),
+      availableTo: requiredString(value.availableTo, 'blocked date end'),
+      note: nullableString(value.note, 'blocked date note'),
+    };
+  });
+}
+
+export async function addBlockedDateRange(input: {
+  listingId: number;
+  availableFrom: string;
+  availableTo: string;
+  note?: string;
+}): Promise<BlockedDateRange> {
+  if (!Number.isSafeInteger(input.listingId) || input.listingId < 1) throw new Error('Choose a valid property.');
+  const payload = await csrfProtectedJson(
+    `/api/agent/listings/${input.listingId}/blocked-dates`,
+    'POST',
+    { availableFrom: input.availableFrom, availableTo: input.availableTo, note: input.note || '' },
+  );
+  if (!isRecord(payload) || !isRecord(payload.blockedDate)) {
+    throw new Error('The server did not confirm the blocked date range.');
+  }
+  const value = payload.blockedDate;
+  return {
+    id: requiredId(value.id),
+    availableFrom: requiredString(value.availableFrom, 'blocked date start'),
+    availableTo: requiredString(value.availableTo, 'blocked date end'),
+    note: nullableString(value.note, 'blocked date note'),
+  };
+}
+
+export async function removeBlockedDateRange(listingId: number, availabilityId: number): Promise<void> {
+  if (!Number.isSafeInteger(listingId) || listingId < 1
+    || !Number.isSafeInteger(availabilityId) || availabilityId < 1) {
+    throw new Error('Choose a valid property and date range.');
+  }
+  const payload = await csrfProtectedJson(
+    `/api/agent/listings/${listingId}/blocked-dates/${availabilityId}`,
+    'DELETE',
+  );
+  if (!isRecord(payload) || payload.ok !== true) {
+    throw new Error('The server did not confirm removing the blocked date range.');
+  }
+}
+
 export async function uploadAgentListingMedia(
   listingId: number,
   files: { file: Blob; filename: string }[],
@@ -5299,6 +5402,7 @@ export async function getAdminGoogleAnalytics(): Promise<AdminGoogleAnalytics> {
   if (!isRecord(payload) || typeof payload.available !== 'boolean') {
     throw new Error('The server returned an invalid analytics response.');
   }
+
   const topPagesPayload = payload.topPages ?? [];
   const trafficSourcesPayload = payload.trafficSources ?? [];
   if (!Array.isArray(topPagesPayload) || !Array.isArray(trafficSourcesPayload)) {
@@ -5328,6 +5432,22 @@ export async function getAdminGoogleAnalytics(): Promise<AdminGoogleAnalytics> {
     pageViews7: payload.pageViews7 === undefined ? null : requiredCount(payload.pageViews7, 'page views in 7 days'),
     topPages,
     trafficSources,
+  };
+}
+
+export async function getAdminFunnelAnalytics(): Promise<AdminFunnelAnalytics> {
+  const payload = await getJson('/api/admin/analytics/funnel');
+  if (!isRecord(payload) || !isRecord(payload.totals)) {
+    throw new Error('The server returned invalid funnel analytics.');
+  }
+  return {
+    days: requiredCount(payload.days, 'analytics period'),
+    totals: {
+      search: requiredCount(payload.totals.search, 'searches'),
+      listing_view: requiredCount(payload.totals.listing_view, 'listing views'),
+      booking_start: requiredCount(payload.totals.booking_start, 'booking starts'),
+      booking_request: requiredCount(payload.totals.booking_request, 'booking requests'),
+    },
   };
 }
 

@@ -103,14 +103,16 @@ async function notifyUpcomingStays() {
   const [checkouts] = await pool.query(
     `SELECT b.id,b.guest_user_id guestId,l.id listingId,l.title
      FROM bookings b JOIN listings l ON l.id=b.listing_id
-     WHERE b.status='completed' AND b.check_out=DATE_SUB(UTC_DATE(),INTERVAL 1 DAY)
-     ORDER BY b.id LIMIT 200`
+     WHERE b.status='completed' AND b.booking_kind IN ('stay','rental','venue')
+       AND b.check_out<UTC_DATE()
+       AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.event_key=CONCAT('booking-review:',b.id))
+     ORDER BY b.check_out,b.id LIMIT 200`
   );
   for (const booking of checkouts) {
     await notifyUser(booking.guestId, {
       type: 'booking_review_request',
-      title: 'Share a review of your stay',
-      body: `Your stay at ${booking.title || 'your booked listing'} has ended. Leave a review for the host and help future guests.`,
+      title: 'Share your booking experience',
+      body: `Your booking at ${booking.title || 'your booked listing'} has ended. Leave a review for the host and help future guests.`,
       data: { bookingId: Number(booking.id), listingId: Number(booking.listingId) },
       dedupeKey: `booking-review:${booking.id}`
     });

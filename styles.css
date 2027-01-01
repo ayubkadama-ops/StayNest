@@ -4474,6 +4474,16 @@ footer > div:not(.footer-brand):not(.footer-bottom) a:hover {
   color: #222222 !important;
 }
 
+.cookie-settings-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .maintenance-banner, .impersonation-banner {
   position: relative;
   z-index: 35;

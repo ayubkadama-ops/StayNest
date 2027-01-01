@@ -38,7 +38,7 @@ const initialForm: ListingForm = {
   propertyType: 'house',
   structureType: 'house',
   privacyType: 'entire_place',
-  bookingMode: 'request',
+  bookingMode: 'request' as const,
   transactionType: 'stay',
   rentalMode: 'short_term',
   city: '',
@@ -75,11 +75,11 @@ const initialForm: ListingForm = {
 const categoryChoices = listingCategories.map(({ value, label }) => [value, label] as const);
 const allowedTransactionOptions: Record<ListingCategory, readonly (readonly [ListingForm['transactionType'], string])[]> = {
   land: [['sale', 'Buy']],
-  commercial: [['sale', 'Buy']],
-  house: [['sale', 'Buy'], ['stay', 'Short stay']],
-  apartment: [['rent', 'Long stay'], ['stay', 'Short stay']],
+  commercial: [['sale', 'Buy'], ['rent', 'Long-term rent']],
+  house: [['sale', 'Buy'], ['rent', 'Long-term rent'], ['stay', 'Short stay'], ['both', 'Short and long stay']],
+  apartment: [['rent', 'Long-term rent'], ['stay', 'Short stay'], ['both', 'Short and long stay']],
   room: [['rent', 'Long stay'], ['stay', 'Short stay'], ['both', 'Short and long stay']],
-  hotel: [['rent', 'Long stay'], ['stay', 'Short stay'], ['both', 'Short and long stay']],
+  hotel: [['stay', 'Short stay']],
   venue: [['stay', 'Date and time booking']],
 };
 
@@ -210,7 +210,7 @@ export default function AgentListingScreen() {
             propertyType,
             structureType: listing.structureType || propertyType,
             privacyType: listing.privacyType || 'entire_place',
-            bookingMode: listing.bookingMode === 'instant' ? 'instant' : 'request',
+            bookingMode: 'request',
             categoryDetails: listing.categoryDetails || {},
             city: listing.city || '',
             addressLine1: listing.addressLine1 || '',
@@ -267,7 +267,7 @@ export default function AgentListingScreen() {
         ...current,
         propertyType: nextType,
         structureType: nextType === 'land' ? 'land_plot' : nextType,
-        bookingMode: ['stay', 'both'].includes(nextTransaction) ? current.bookingMode : 'request',
+        bookingMode: 'request' as const,
         categoryDetails: {},
         plotSize: '',
         plotSizeUnit: nextType === 'land' ? 'sqm' : '',
@@ -579,20 +579,15 @@ export default function AgentListingScreen() {
           <Text style={styles.label}>Offer</Text>
           <ChoiceRow values={allowedTransactions} selected={form.transactionType} onSelect={transactionChange} />
           <Text style={styles.bodyText}>
-            {form.propertyType === 'land' ? 'Land is listed for sale only.'
-              : form.propertyType === 'commercial' ? 'Commercial properties are listed for sale only.'
-                : form.propertyType === 'house' ? 'Homes can be listed for sale or offered for short stays.'
-                  : form.propertyType === 'apartment' ? 'Apartments can be rented long term or offered for short stays.'
-                    : form.propertyType === 'hotel' ? 'Hotels can offer short stays, long stays, or both.'
+            {form.propertyType === 'land' ? 'Land supports viewings only.'
+            : form.propertyType === 'commercial' ? 'Commercial properties can be sold or rented long term.'
+              : form.propertyType === 'house' ? 'Homes can be sold, rented long term, or offered for short stays.'
+                : form.propertyType === 'apartment' ? 'Apartments can be rented long term or offered for short stays.'
+                  : form.propertyType === 'hotel' ? 'Hotels support short stays only.'
                       : form.propertyType === 'venue' ? 'Venues are booked for a selected date and time.'
                         : 'Choose an offer that matches how this property is used.'}
           </Text>
-          {['stay', 'both'].includes(form.transactionType) ? (
-            <>
-              <Text style={styles.label}>Booking mode</Text>
-              <ChoiceRow values={ [['request', 'Request approval'], ['instant', 'Instant booking']] } selected={form.bookingMode} onSelect={(value) => setField('bookingMode', value)} />
-            </>
-          ) : null}
+          <Text style={styles.bodyText}>Every request is sent to the responsible owner or agent for approval.</Text>
           {!['land', 'commercial', 'venue'].includes(form.propertyType) ? (
             <>
               <Text style={styles.label}>Space offered</Text>

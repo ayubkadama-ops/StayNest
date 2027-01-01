@@ -20,10 +20,12 @@ import {
   clearRecommendationHistory,
   disableTwoFactor,
   enableTwoFactor,
+  getAnalyticsConsent,
   getRecommendationPreferences,
   getNotificationPreferences,
   requestAccountDeletion,
   setRecommendationPersonalization,
+  setAnalyticsConsent,
   updateNotificationPreferences,
   type NotificationPreferences,
 } from '@/constants/marketplaceApi';
@@ -54,6 +56,9 @@ export default function AccountSettingsScreen() {
   const [historyBusy, setHistoryBusy] = useState(false);
   const [recommendationsError, setRecommendationsError] = useState<string | null>(null);
   const [recommendationsMessage, setRecommendationsMessage] = useState<string | null>(null);
+  const [analyticsConsent, setAnalyticsConsentState] = useState<boolean | null>(null);
+  const [analyticsConsentBusy, setAnalyticsConsentBusy] = useState(false);
+  const [analyticsConsentError, setAnalyticsConsentError] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -97,6 +102,18 @@ export default function AccountSettingsScreen() {
     } finally {
       setRecommendationsLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getAnalyticsConsent()
+      .then((enabled) => { if (active) setAnalyticsConsentState(enabled); })
+      .catch((requestError: unknown) => {
+        if (active) setAnalyticsConsentError(
+          requestError instanceof Error ? requestError.message : 'Analytics preference could not be loaded.',
+        );
+      });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -146,6 +163,21 @@ export default function AccountSettingsScreen() {
       );
     } finally {
       setRecommendationsBusy(false);
+    }
+  };
+
+  const updateAnalyticsConsent = async (enabled: boolean) => {
+    if (analyticsConsentBusy) return;
+    setAnalyticsConsentBusy(true);
+    setAnalyticsConsentError(null);
+    try {
+      setAnalyticsConsentState(await setAnalyticsConsent(enabled));
+    } catch (requestError: unknown) {
+      setAnalyticsConsentError(
+        requestError instanceof Error ? requestError.message : 'Analytics preference could not be saved.',
+      );
+    } finally {
+      setAnalyticsConsentBusy(false);
     }
   };
 
@@ -407,6 +439,42 @@ export default function AccountSettingsScreen() {
               {recommendationsError ? (
                 <Text accessibilityRole="alert" style={styles.error}>{recommendationsError}</Text>
               ) : null}
+            </View>
+
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>Optional analytics</Text>
+              <Text style={styles.intro}>
+                Off by default. When enabled, Makazi Go records daily totals for searches, listing views, and booking requests without account, device, or listing identifiers.
+              </Text>
+              {analyticsConsent === null && !analyticsConsentError ? (
+                <ActivityIndicator color="#087f5b" style={styles.preferenceLoader} />
+              ) : analyticsConsent !== null ? (
+                <View style={styles.preferenceRow}>
+                  <Text style={styles.preferenceLabel}>Share anonymous usage totals</Text>
+                  <Switch
+                    accessibilityLabel="Share anonymous usage totals"
+                    disabled={analyticsConsentBusy}
+                    onValueChange={(enabled) => void updateAnalyticsConsent(enabled)}
+                    trackColor={{ false: '#cbd5ce', true: '#8ac9a5' }}
+                    value={analyticsConsent}
+                  />
+                </View>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setAnalyticsConsentError(null);
+                    void getAnalyticsConsent()
+                      .then(setAnalyticsConsentState)
+                      .catch((requestError: unknown) => setAnalyticsConsentError(
+                        requestError instanceof Error ? requestError.message : 'Analytics preference could not be loaded.',
+                      ));
+                  }}
+                  style={styles.secondaryButton}>
+                  <Text style={styles.secondaryText}>Retry loading analytics preference</Text>
+                </Pressable>
+              )}
+              {analyticsConsentError ? <Text accessibilityRole="alert" style={styles.error}>{analyticsConsentError}</Text> : null}
             </View>
 
             <View style={styles.card}>

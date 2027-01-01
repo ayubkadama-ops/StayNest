@@ -23,6 +23,7 @@ import AnimatedPressable from '@/components/AnimatedPressable';
 import { Text, View } from '@/components/Themed';
 import { useAuth } from '@/components/AuthProvider';
 import { playHaptic } from '@/constants/haptics';
+import { getAllowedBookingKinds } from '@/constants/bookingPolicy';
 import {
   createBookingRequest,
   getListingDetails,
@@ -32,6 +33,7 @@ import {
   resolveMediaUrl,
   setListingLiked,
   setListingSaved,
+  trackFunnelEvent,
   type BookingRequestReceipt,
   type ListingDetails,
 } from '@/constants/marketplaceApi';
@@ -131,6 +133,8 @@ export default function ListingScreen() {
       .then((result) => {
         if (active) {
           setDetails(result);
+          void trackFunnelEvent('listing_view', result.listing.propertyType || 'all')
+            .catch((requestError: unknown) => console.warn('Analytics event could not be recorded.', requestError));
           setRentalPeriod(result.listing.monthlyPrice && result.listing.monthlyPrice > 0 ? 'monthly' : 'yearly');
           setSelectedMedia(result.media.find((item) => item.mediaType !== 'video')?.mediaUrl
             ?? result.listing.coverUrl);
@@ -196,20 +200,15 @@ export default function ListingScreen() {
     galleryBaseScale.value = 1;
   }, [galleryBaseScale, galleryScale, selectedMedia]);
   const agentName = [listing?.agentFirstName, listing?.agentLastName].filter(Boolean).join(' ');
-  const canRequestStay = ['stay', 'both'].includes(listing?.transactionType || '');
-  const canRequestRental = ['rent', 'both'].includes(listing?.transactionType || '')
-    && ['long_term', 'both'].includes(listing?.rentalMode || '')
+  const allowedBookingKinds = listing ? getAllowedBookingKinds(listing) : [];
+  const canRequestStay = allowedBookingKinds.includes('stay');
+  const canRequestRental = allowedBookingKinds.includes('rental')
     && ((listing?.monthlyPrice ?? 0) > 0 || (listing?.yearlyPrice ?? 0) > 0);
+  const visibleBookingKinds = allowedBookingKinds.filter((kind) => kind !== 'rental' || canRequestRental);
   const isVenue = listing?.propertyType === 'venue';
-  const activeBookingKind = isVenue
-    ? 'venue'
-    : canRequestStay && canRequestRental
-      ? bookingKind === 'rental' || bookingKind === 'viewing' ? bookingKind : 'stay'
-      : canRequestStay
-        ? bookingKind === 'viewing' ? 'viewing' : 'stay'
-        : canRequestRental
-          ? bookingKind === 'viewing' ? 'viewing' : 'rental'
-          : 'viewing';
+  const activeBookingKind = visibleBookingKinds.includes(bookingKind)
+    ? bookingKind
+    : visibleBookingKinds[0] || 'viewing';
   const stayQuote = getStayQuote(checkIn, checkOut, listing?.nightlyPrice, listing?.cleaningFee, listing?.minStayNights);
   const rentalRate = rentalPeriod === 'monthly' ? listing?.monthlyPrice : listing?.yearlyPrice;
   const rentalQuote = getRentalQuote(rentalStartDate, rentalPeriod, rentalPeriods, rentalRate);
@@ -247,6 +246,8 @@ export default function ListingScreen() {
     }
     if (bookingInFlight.current) return;
     bookingInFlight.current = true;
+    void trackFunnelEvent('booking_start', listing.propertyType || 'all')
+      .catch((requestError: unknown) => console.warn('Analytics event could not be recorded.', requestError));
     setBookingSubmitting(true);
     setBookingError(null);
     try {
@@ -290,6 +291,8 @@ export default function ListingScreen() {
           idempotencyKey: requestKey,
         });
       setBookingReceipt(receipt);
+      void trackFunnelEvent('booking_request', listing.propertyType || 'all')
+        .catch((requestError: unknown) => console.warn('Analytics event could not be recorded.', requestError));
       idempotencyKey.current = null;
     } catch (requestError: unknown) {
       void playHaptic('error');
@@ -569,37 +572,27 @@ export default function ListingScreen() {
               {listing.rentalMode ? <Fact label="Stay" value={listing.rentalMode.replace('_', ' ')} /> : null}
             </View>
 
-            <Section title={isVenue ? 'Request this venue' : canRequestRental ? 'Request a stay, rental, or viewing' : 'Request a stay or viewing'}>
+            <Section title={isVenue ? 'Request this venue' : 'Request this property'}>
               <Text style={styles.bodyText}>
                 Requests go to the responsible agent for review. A booking is not confirmed until the agent accepts it. Rental totals are quotes only; no payment is charged when you submit a request.
               </Text>
-              {!isVenue ? (
+              {visibleBookingKinds.length > 1 ? (
                 <View style={styles.bookingModeRow}>
-                  {canRequestStay ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: activeBookingKind === 'stay' }}
-                      onPress={() => changeBookingField(() => setBookingKind('stay'))}
-                      style={[styles.bookingModeButton, activeBookingKind === 'stay' && styles.bookingModeSelected]}>
-                      <Text style={[styles.bookingModeText, activeBookingKind === 'stay' && styles.bookingModeSelectedText]}>Request a stay</Text>
-                    </Pressable>
-                  ) : null}
-                  {canRequestRental ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: activeBookingKind === 'rental' }}
-                      onPress={() => changeBookingField(() => setBookingKind('rental'))}
-                      style={[styles.bookingModeButton, activeBookingKind === 'rental' && styles.bookingModeSelected]}>
-                      <Text style={[styles.bookingModeText, activeBookingKind === 'rental' && styles.bookingModeSelectedText]}>Long-term rental</Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: activeBookingKind === 'viewing' }}
-                    onPress={() => changeBookingField(() => setBookingKind('viewing'))}
-                    style={[styles.bookingModeButton, activeBookingKind === 'viewing' && styles.bookingModeSelected]}>
-                    <Text style={[styles.bookingModeText, activeBookingKind === 'viewing' && styles.bookingModeSelectedText]}>Request a viewing</Text>
-                  </Pressable>
+                  {visibleBookingKinds.map((kind) => {
+                    const label = kind === 'stay' ? 'Request a stay'
+                      : kind === 'rental' ? 'Long-term rental'
+                        : kind === 'venue' ? 'Venue booking' : 'Request a viewing';
+                    return (
+                      <Pressable
+                        key={kind}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: activeBookingKind === kind }}
+                        onPress={() => changeBookingField(() => setBookingKind(kind))}
+                        style={[styles.bookingModeButton, activeBookingKind === kind && styles.bookingModeSelected]}>
+                        <Text style={[styles.bookingModeText, activeBookingKind === kind && styles.bookingModeSelectedText]}>{label}</Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
               ) : null}
               {activeBookingKind === 'stay' ? (

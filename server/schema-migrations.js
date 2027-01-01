@@ -63,7 +63,9 @@ export const SCHEMA_MIGRATIONS = Object.freeze([
   'property-groups-migration.sql',
   'owner-agent-access-requests-migration.sql',
   'owner-agent-access-requests-repair-migration.sql',
-  'owner-public-profile-migration.sql'
+  'owner-public-profile-migration.sql',
+  'booking-approval-policy-migration.sql',
+  'consented-analytics-migration.sql'
 ]);
 
 async function columnExists(pool, tableName, columnName) {

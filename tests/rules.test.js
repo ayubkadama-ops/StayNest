@@ -50,6 +50,24 @@ test('venue booking validates capacity, duration, blocked dates, and overlap buf
   }).error, /overlaps/i);
 });
 
+test('listing journey supports the agreed category-specific transaction options', () => {
+  const common = { rentalMode: 'long_term' };
+  assert.equal(validateListingJourney({
+    ...common, propertyType: 'house', transactionType: 'rent', monthlyPrice: 1000,
+  }).error, undefined);
+  assert.equal(validateListingJourney({
+    ...common, propertyType: 'commercial', transactionType: 'rent', yearlyPrice: 10000,
+    floorArea: 100, commercialUse: 'retail',
+  }).error, undefined);
+  assert.equal(validateListingJourney({
+    ...common, propertyType: 'apartment', transactionType: 'both',
+    rentalMode: 'both', nightlyPrice: 100, monthlyPrice: 1000,
+  }).error, undefined);
+  assert.match(validateListingJourney({
+    ...common, propertyType: 'hotel', transactionType: 'rent', monthlyPrice: 1000,
+  }).error, /does not support/i);
+});
+
 test('owner and assigned agent can respond to their listing bookings only', () => {
   const listing = { ownerUserId: 10, agentUserId: 20, managingAgentId: 30 };
   assert.equal(canRespondToListingBooking(10, listing), true);
@@ -297,7 +315,7 @@ test('listing journeys enforce dedicated sale, rental, and stay prices', () => {
   }).error, /category does not support/);
 });
 
-test('land and commercial listings require structured category facts and support sale only', () => {
+test('land and commercial listings require structured category facts and support their allowed offers', () => {
   const land = validateListingJourney({
     transactionType: 'sale',
     structureType: 'land_plot',
@@ -321,13 +339,15 @@ test('land and commercial listings require structured category facts and support
   assert.equal(commercial.propertyType, 'commercial');
   assert.equal(commercial.floorArea, 120);
   assert.equal(commercial.commercialUse, 'retail');
-  assert.match(validateListingJourney({
+  const commercialRental = validateListingJourney({
     transactionType: 'rent',
     structureType: 'commercial',
     monthlyPrice: '2000000',
     floorArea: '120',
     commercialUse: 'retail'
-  }).error, /category does not support/);
+  });
+  assert.equal(commercialRental.transactionType, 'rent');
+  assert.equal(commercialRental.floorArea, 120);
   assert.match(validateListingJourney({
     transactionType: 'sale',
     structureType: 'land_plot',
@@ -346,7 +366,7 @@ test('legacy stay and combined-rental submissions remain classifiable', () => {
   }).transactionType, 'stay');
   assert.equal(validateListingJourney({
     rentalMode: 'both',
-    structureType: 'hotel',
+    structureType: 'room',
     nightlyPrice: '80000',
     monthlyPrice: '1000000'
   }).transactionType, 'both');
@@ -356,13 +376,15 @@ test('property categories restrict listing journeys to their supported use cases
   const validJourneys = [
     ['land_plot', 'sale', { salePrice: '1000000', plotSize: '300', plotSizeUnit: 'sqm', landUse: 'Residential', titleStatus: 'unknown' }],
     ['commercial', 'sale', { salePrice: '1000000', floorArea: '100', commercialUse: 'retail' }],
+    ['commercial', 'rent', { monthlyPrice: '1000000', floorArea: '100', commercialUse: 'retail' }],
     ['hotel', 'stay', { nightlyPrice: '100000' }],
-    ['hotel', 'rent', { monthlyPrice: '1000000' }],
     ['venue', 'stay', { nightlyPrice: '100000' }],
     ['house', 'sale', { salePrice: '1000000' }],
     ['house', 'stay', { nightlyPrice: '100000' }],
     ['apartment', 'rent', { monthlyPrice: '1000000' }],
     ['apartment', 'stay', { nightlyPrice: '100000' }],
+    ['apartment', 'both', { rentalMode: 'both', nightlyPrice: '100000', monthlyPrice: '1000000' }],
+    ['house', 'rent', { monthlyPrice: '1000000' }],
   ];
   for (const [structureType, transactionType, prices] of validJourneys) {
     assert.equal(validateListingJourney({
@@ -372,10 +394,9 @@ test('property categories restrict listing journeys to their supported use cases
   for (const [structureType, transactionType, prices] of [
     ['land_plot', 'rent', { monthlyPrice: '1000000' }],
     ['commercial', 'stay', { nightlyPrice: '100000' }],
+    ['hotel', 'rent', { monthlyPrice: '1000000' }],
     ['venue', 'sale', { salePrice: '1000000' }],
-    ['house', 'rent', { monthlyPrice: '1000000' }],
     ['apartment', 'sale', { salePrice: '1000000' }],
-    ['apartment', 'both', { rentalMode: 'both', nightlyPrice: '100000', monthlyPrice: '1000000' }],
   ]) {
     assert.match(validateListingJourney({
       structureType, transactionType, ...prices

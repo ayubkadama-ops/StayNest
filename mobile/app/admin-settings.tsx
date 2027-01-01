@@ -23,6 +23,7 @@ import {
   deleteAdminIpRule,
   getAdminAnnouncements,
   getAdminAccessAccounts,
+  getAdminFunnelAnalytics,
   getAdminGoogleAnalytics,
   getAdminInsights,
   getAdminMonetizationPlans,
@@ -40,6 +41,7 @@ import {
   type AdminAnnouncement,
   type AdminEmailTemplate,
   type AdminGoogleAnalytics,
+  type AdminFunnelAnalytics,
   type AdminInsights,
   type AdminIpRule,
   type AdminMonetizationPlan,
@@ -625,6 +627,7 @@ function AnnouncementSettings({
 function AnalyticsSettings() {
   const [insights, setInsights] = useState<AdminInsights | null>(null);
   const [analytics, setAnalytics] = useState<AdminGoogleAnalytics | null>(null);
+  const [funnel, setFunnel] = useState<AdminFunnelAnalytics | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -632,11 +635,12 @@ function AnalyticsSettings() {
     let active = true;
     setLoading(true);
     setError(null);
-    void Promise.all([getAdminInsights(), getAdminGoogleAnalytics()])
-      .then(([insightData, analyticsData]) => {
+    void Promise.all([getAdminInsights(), getAdminGoogleAnalytics(), getAdminFunnelAnalytics()])
+      .then(([insightData, analyticsData, funnelData]) => {
         if (active) {
           setInsights(insightData);
           setAnalytics(analyticsData);
+          setFunnel(funnelData);
         }
       })
       .catch((requestError: unknown) => {
@@ -664,6 +668,18 @@ function AnalyticsSettings() {
           {insights.security.map((item) => (
             <Text key={item.eventType} style={styles.bodyText}>{item.eventType.replaceAll('_', ' ')}: {item.count}</Text>
           ))}
+        </>
+      ) : null}
+      {funnel ? (
+        <>
+          <Text style={styles.sectionTitle}>Consent-based booking funnel · {funnel.days} days</Text>
+          <Text style={styles.bodyText}>Anonymous daily totals only; no account or listing identifiers are stored.</Text>
+          <View style={styles.metricsGrid}>
+            <Metric label="Searches" value={funnel.totals.search} />
+            <Metric label="Listing views" value={funnel.totals.listing_view} />
+            <Metric label="Booking starts" value={funnel.totals.booking_start} />
+            <Metric label="Requests submitted" value={funnel.totals.booking_request} />
+          </View>
         </>
       ) : null}
       {analytics?.available ? (

@@ -36,6 +36,7 @@ import {
   type RecommendedProfessional,
   type SessionUser,
   setListingSaved,
+  trackFunnelEvent,
 } from '@/constants/marketplaceApi';
 
 const propertyCategories = [
@@ -171,6 +172,8 @@ export default function ExploreScreen() {
     listRef.current?.scrollToOffset({ offset: resultsOffset.current, animated: true });
   };
   const applyFilters = () => {
+    void trackFunnelEvent('search', draft.propertyType || 'all')
+      .catch((requestError: unknown) => console.warn('Analytics event could not be recorded.', requestError));
     setFilters({ ...draft });
     setSaveSearchMessage('');
     setListings([]);
@@ -188,6 +191,8 @@ export default function ExploreScreen() {
   };
   const chooseCategory = (propertyType: string) => {
     const nextFilters = { ...draft, propertyType };
+    void trackFunnelEvent('search', propertyType || 'all')
+      .catch((requestError: unknown) => console.warn('Analytics event could not be recorded.', requestError));
     setDraft(nextFilters);
     setFilters(nextFilters);
     setSaveSearchMessage('');

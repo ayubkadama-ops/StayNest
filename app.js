@@ -571,6 +571,7 @@ async function openListingDetails(x){
   try{
     const result=await apiJson(publicListingsApiUrl(`/api/listings/${encodeURIComponent(x.id)}/details`),publicListingsRequestOptions());
     const listing=result.listing;
+    void window.trackMakaziEvent?.('listing_view',listing.propertyType||'all');
     currentListingDetailId=Number(listing.id)||null;
     const reviews=Array.isArray(result.reviews)?result.reviews:[];
     const media=Array.isArray(result.media)&&result.media.length?result.media:[{mediaType:'image',mediaUrl:listing.coverUrl}];
@@ -694,6 +695,11 @@ function openBookingRequest(listing){
   openModal(`<p class="eyebrow">Booking request</p><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml([listing.neighborhood,listing.city].filter(Boolean).join(', '))} · ${escapeHtml(moneyLabel(listing))}</p><p class="search-note">The exact address remains private until the host confirms your request. Sending a request does not guarantee availability.</p><form id="bookingRequestForm"><label>Request type<select name="bookingKind" ${canStay?'':'disabled'}>${canStay?'<option value="stay">Request a stay</option><option value="viewing">Request a viewing</option>':'<option value="viewing">Request a viewing</option>'}</select></label><div id="stayRequestFields"><label>Check-in<input name="checkIn" type="date" min="${todayValue}" ${canStay?'required':''}></label><label>Check-out<input name="checkOut" type="date" min="${todayValue}" ${canStay?'required':''}></label><label>Guests<input name="guests" type="number" min="1" max="${Math.max(1,Number(listing.maxGuests||20))}" value="1" required></label></div><div id="viewingRequestFields" hidden><label>Preferred viewing time<input name="appointmentAt" type="datetime-local"></label><p class="search-note">The host will confirm a suitable time. Viewings do not reserve overnight dates.</p></div><p id="bookingEstimate" class="search-note"></p><p class="form-error" role="alert"></p><button class="primary" type="submit">Send ${initialKind==='stay'?'stay':'viewing'} request <span>→</span></button></form>`);
   const form=content.querySelector('#bookingRequestForm');
   const kind=form.elements.bookingKind;
+  if(Array.isArray(listing.bookingOptions)){
+    kind.replaceChildren(...listing.bookingOptions.map(value=>new Option(value==='stay'?'Request a stay':'Request a viewing',value)));
+    kind.disabled=listing.bookingOptions.length===1;
+    kind.value=listing.initialBookingKind||listing.bookingOptions[0];
+  }
   const stayFields=form.querySelector('#stayRequestFields');
   const viewingFields=form.querySelector('#viewingRequestFields');
   const submit=form.querySelector('button[type="submit"]');
@@ -747,6 +753,7 @@ function openBookingRequest(listing){
       const csrf=(await apiJson('/api/auth/csrf')).token;
       const requestId=crypto.randomUUID?.();
       const result=await apiJson('/api/bookings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...(requestId?{'Idempotency-Key':requestId}:{})},body:JSON.stringify(body)});
+      void window.trackMakaziEvent?.('booking_request',listing.propertyType||'all');
       closeModal();
       showToast(`${viewing?'Viewing':'Stay'} request ${result.bookingCode} sent to the host.`);
     }catch(error){errorBox.textContent=error.message;submit.disabled=false}
@@ -777,6 +784,7 @@ function openVenueBookingRequest(listing){
       const csrf=(await apiJson('/api/auth/csrf')).token;
       const requestId=crypto.randomUUID?.();
       const result=await apiJson('/api/bookings',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...(requestId?{'Idempotency-Key':requestId}:{})},body:JSON.stringify({listingId:listing.id,bookingKind:'venue',checkIn:eventDate,startTime,endTime,guests,eventType,addons:form.elements.addons.value.split(',').map(value=>value.trim()).filter(Boolean)})});
+      void window.trackMakaziEvent?.('booking_request','venue');
       closeModal();
       showToast(`Venue request ${result.bookingCode} sent to the host.`);
     }catch(error){errorBox.textContent=error.message;submit.disabled=false}
@@ -835,6 +843,7 @@ function openRentalBookingRequest(listing){
         rentalPeriod,
         rentalPeriods,
       })});
+      void window.trackMakaziEvent?.('booking_request',listing.propertyType||'all');
       closeModal();
       showToast(`Rental request ${result.bookingCode} sent to the host.`);
     }catch(error){
@@ -845,20 +854,43 @@ function openRentalBookingRequest(listing){
 }
 const existingOpenBookingRequest=openBookingRequest;
 openBookingRequest=listing=>{
-  const hasRentalRate=Number(listing.monthlyPrice)>0||Number(listing.yearlyPrice)>0;
-  const canRent=['rent','both'].includes(listing.transactionType)&&hasRentalRate;
-  const canStay=['stay','both'].includes(listing.transactionType)&&Number(listing.nightlyPrice)>0;
-  if(!canRent)return existingOpenBookingRequest(listing);
-  if(!canStay)return openRentalBookingRequest(listing);
-  openModal(`<p class="eyebrow">Choose your booking</p><h2>${escapeHtml(listing.title)}</h2><p class="search-note">Choose a short stay or a long-term rental. You can also request a viewing before deciding.</p><div class="booking-actions"><button class="primary" type="button" id="chooseShortStay">Short stay</button><button class="outline-btn" type="button" id="chooseLongRental">Long-term rental</button></div>`);
-  content.querySelector('#chooseShortStay').addEventListener('click',()=>{
+  const category=String(listing.propertyType||listing.structureType||'').trim().toLowerCase();
+  const transaction=String(listing.transactionType||'').trim().toLowerCase();
+  const rentalMode=String(listing.rentalMode||'').trim().toLowerCase();
+  const stayAllowed=['stay','both'].includes(transaction)
+    &&['short_term','both'].includes(rentalMode)
+    &&Number(listing.nightlyPrice)>0;
+  const rentalAllowed=['rent','both'].includes(transaction)
+    &&['long_term','both'].includes(rentalMode)
+    &&(Number(listing.monthlyPrice)>0||Number(listing.yearlyPrice)>0);
+  let choices=[];
+  if(['house','apartment','room','short_stay'].includes(category)){
+    choices=[...(stayAllowed?['stay']:[]),...(rentalAllowed?['rental']:[]),'viewing'];
+  }else if(category==='hotel'){
+    choices=stayAllowed?['stay']:[];
+  }else if(category==='land'){
+    choices=['viewing'];
+  }else if(category==='commercial'){
+    choices=[...(rentalAllowed?['rental']:[]),'viewing'];
+  }else if(category==='venue'){
+    choices=['venue','viewing'];
+  }
+  if(!choices.length){showToast('This property does not have a supported request option.','error');return}
+  const selectKind=kind=>{
+    void window.trackMakaziEvent?.('booking_start',category||'all');
+    if(kind==='venue')return openVenueBookingRequest(listing);
+    if(kind==='rental')return openRentalBookingRequest(listing);
+    if(kind==='viewing')return existingOpenBookingRequest({...listing,propertyType:'',structureType:'',transactionType:'sale',nightlyPrice:0,monthlyPrice:0,yearlyPrice:0,bookingOptions:['viewing'],initialBookingKind:'viewing'});
+    return existingOpenBookingRequest({...listing,bookingOptions:choices.filter(option=>option==='stay'||option==='viewing'),initialBookingKind:'stay'});
+  };
+  if(choices.length===1){selectKind(choices[0]);return}
+  const labels={stay:'Request a stay',rental:'Long-term rental',viewing:'Request a viewing',venue:'Book this venue'};
+  openModal(`<p class="eyebrow">Booking request</p><h2>${escapeHtml(listing.title)}</h2><p class="search-note">Every request is reviewed by the responsible owner or agent before it is confirmed.</p><div class="booking-actions">${choices.map(kind=>`<button class="${kind==='stay'?'primary':'outline-btn'}" type="button" data-request-kind="${kind}">${labels[kind]}</button>`).join('')}</div>`);
+  content.querySelectorAll('[data-request-kind]').forEach(button=>button.addEventListener('click',()=>{
+    const kind=button.dataset.requestKind;
     closeModal();
-    existingOpenBookingRequest(listing);
-  });
-  content.querySelector('#chooseLongRental').addEventListener('click',()=>{
-    closeModal();
-    openRentalBookingRequest(listing);
-  });
+    selectKind(kind);
+  }));
 };
 const legacyOpenListing = openListing;
 openListing = listing => listing?._booking ? openBookingRequest(listing) : legacyOpenListing(listing);
@@ -2237,6 +2269,7 @@ runSearch=async({focusResults=false}={})=>{
     try{
       const result=await apiJson(`/api/search?type=agent&q=${encodeURIComponent(query)}`,{signal:controller.signal});
       if(controller.signal.aborted)return;
+      if(focusResults)void window.trackMakaziEvent?.('search','all');
       openModal(`<p class="eyebrow">People</p><h2>Agents matching “${escapeHtml(query)}”</h2>${result.agents.length?result.agents.map(agent=>`<button class="search-result" data-search-agent="${agent.id}">${agentAvatar(agent.profileImageUrl,agent.badgeLabel,`${agent.firstName} ${agent.lastName}`)}<span><strong>${escapeHtml(`${agent.firstName} ${agent.lastName}`)}</strong><small>${escapeHtml(agent.agencyName||agent.bio||'Makazi Go agent')}</small></span></button>`).join(''):'<p class="empty-copy">No agents match that search. Try another name or agency.</p>'}`);
       content.querySelectorAll('[data-search-agent]').forEach(button=>button.onclick=()=>{closeModal();openAgentProfile(button.dataset.searchAgent,false)});
     }catch(error){if(error.name!=='AbortError')showToast(error.message,'error')}
@@ -2247,6 +2280,7 @@ runSearch=async({focusResults=false}={})=>{
     try{
       const result=await apiJson(`/api/search?type=price&q=${encodeURIComponent(price)}`,{signal:controller.signal});
       if(controller.signal.aborted)return;
+      if(focusResults)void window.trackMakaziEvent?.('search','all');
       currentListings=Array.isArray(result.listings)?result.listings:[];
       document.querySelector('.chip.active')?.classList.remove('active');
       document.querySelector('.chip[data-filter="all"]')?.classList.add('active');
@@ -2271,6 +2305,7 @@ runSearch=async({focusResults=false}={})=>{
   try{
     const result=await apiJson(publicListingsApiUrl(`/api/listings/discover?${params}`),publicListingsRequestOptions({signal:controller.signal}));
     if(controller.signal.aborted)return;
+    if(focusResults)void window.trackMakaziEvent?.('search',params.get('propertyType')||'all');
     grid.setAttribute('aria-busy','false');
     currentListings=Array.isArray(result.listings)?result.listings:[];
     document.querySelector('.chip.active')?.classList.remove('active');
@@ -2904,10 +2939,11 @@ function renderFooterSocialLinks(config){
   footer.insertBefore(section,footer.querySelector('.footer-bottom'));
 }
 async function initStayNestConfig(){try{const config=await (window.cloudinaryConfigReady||apiJson('/api/public-config'));document.title='Makazi Go | Find your place. Make your move.';renderFooterSocialLinks(config);if(config.maintenanceMode&&!document.querySelector('.maintenance-banner')){const banner=document.createElement('div');banner.className='maintenance-banner';banner.textContent=config.maintenanceMessage;document.body.prepend(banner)}}catch(error){console.warn('Makazi Go public configuration unavailable:',error.message)}}
-function initCookieConsent(){if(localStorage.getItem('staynest_cookie_consent'))return;const banner=document.createElement('aside');banner.className='cookie-consent';banner.setAttribute('role','dialog');banner.setAttribute('aria-label','Cookie preferences');banner.innerHTML='<div><strong>Your privacy matters</strong><p>Makazi Go uses essential cookies for secure sign-in and optional analytics to improve the service.</p></div><div class="cookie-consent-actions"><button type="button" data-cookie-choice="essential">Essential only</button><button type="button" class="primary" data-cookie-choice="all">Allow analytics</button></div>';banner.querySelectorAll('[data-cookie-choice]').forEach(button=>button.addEventListener('click',()=>{localStorage.setItem('staynest_cookie_consent',button.dataset.cookieChoice);banner.remove()}));document.body.append(banner)}
+function initCookieConsent(force=false){let choice=null;try{choice=localStorage.getItem('staynest_cookie_consent')}catch{}if(!force&&choice)return;document.querySelector('.cookie-consent')?.remove();const banner=document.createElement('aside');banner.className='cookie-consent';banner.setAttribute('role','dialog');banner.setAttribute('aria-label','Cookie preferences');banner.innerHTML='<div><strong>Your privacy matters</strong><p>Optional analytics are off until you opt in. Google Analytics may use cookies and device identifiers; Makazi Go’s booking funnel stores daily totals without account or listing identifiers.</p></div><div class="cookie-consent-actions"><button type="button" data-cookie-choice="essential">Essential only</button><button type="button" class="primary" data-cookie-choice="all">Allow analytics</button></div>';banner.querySelectorAll('[data-cookie-choice]').forEach(button=>button.addEventListener('click',()=>{const saved=window.setMakaziAnalyticsConsent(button.dataset.cookieChoice);if(saved===false){showToast('Your analytics choice could not be saved. No analytics were enabled.','error');return}banner.remove()}));document.body.append(banner)}
 initStayNestConfig();
 document.addEventListener('click',event=>{if(event.target.closest('#detailSave,#detailReport')&&!requireAccount('save or report listings')){event.preventDefault();event.stopImmediatePropagation();return}},true);
 initCookieConsent();
+const cookieSettings=document.createElement('button');cookieSettings.type='button';cookieSettings.className='cookie-settings-link';cookieSettings.textContent='Cookie settings';cookieSettings.addEventListener('click',()=>initCookieConsent(true));document.querySelector('.footer-bottom')?.append(' · ',cookieSettings);
 
 document.querySelectorAll('#postsNav, .main-nav a[href="/posts.html"]').forEach(link=>link.remove());
 const marketplaceNav=document.querySelector('.topbar .main-nav');
@@ -3075,6 +3111,8 @@ function openAgentListingWizard(groupOptions={}){
   const amenityMarkup=amenityGroups.map(([group,items])=>`<fieldset class="wizard-amenity-group"><legend>${group}</legend><div class="wizard-amenity-grid">${items.map(([value,label])=>`<label class="wizard-amenity"><input type="checkbox" value="${value}" data-amenity><span class="wizard-amenity-icon" aria-hidden="true">✦</span><span>${label}</span></label>`).join('')}</div></fieldset>`).join('');
   openModal(`<div class="listing-wizard"><div class="wizard-heading"><div><p class="eyebrow">Agent workspace</p><h2>${propertyGroupId?'Add a property unit':'Create a listing'}</h2></div><span class="wizard-step-label" id="wizardStepLabel"></span></div><div class="wizard-progress" role="progressbar" aria-valuemin="1" aria-valuemax="${steps.length}" aria-valuenow="1"><span id="wizardProgress"></span></div><form id="agentListingWizard" enctype="multipart/form-data"><section class="wizard-panel" data-step="0"><h3>Where is the place?</h3><p class="search-note">Your exact address stays private until booking. Adding a map pin is optional and helps guests understand the area.</p><label>Street address<input name="addressLine1" id="listingAddress" required placeholder="Street address"></label><label>City<input name="city" required></label><div class="location-search-row"><button class="outline-btn" type="button" id="findListingLocation">Find on map</button></div><input type="hidden" name="latitude"><input type="hidden" name="longitude"><div class="listing-map-wrap"><div id="listingMap" aria-label="Optional OpenStreetMap listing location"></div><p id="listingMapStatus" class="map-status">Optional: add a map pin to show the approximate location.</p></div></section><section class="wizard-panel" data-step="1" hidden><h3>${propertyGroupId?'Add a unit to '+escapeHtml(propertyName):'What kind of place is it?'}</h3><p class="search-note">${propertyGroupId?'The category is fixed to match this named property.':'Choose the structure that best describes the listing.'}</p><label>Property journey<select name="transactionType" required><option value="stay">Stay - short-term booking</option><option value="rent">Rent - long-term lease</option><option value="sale">Buy - property for sale</option></select></label>${optionCards('structureType',availableStructureOptions)}</section><section class="wizard-panel" data-step="2" hidden><h3>How will guests use it?</h3><p class="search-note">This describes the privacy arrangement for a stay.</p>${optionCards('privacyType',privacyOptions)}</section><section class="wizard-panel" data-step="3" hidden><h3>Make room for the right stay</h3><p class="search-note">Use the steppers to set the capacity and layout.</p>${stepper('maxGuests','Maximum guests',1,999,1,2)}${stepper('bedrooms','Bedrooms',0,99,1,1)}${stepper('bathrooms','Bathrooms',0.5,99,0.5,1)}</section><section class="wizard-panel" data-step="4" hidden><h3>What makes it special?</h3><p class="search-note">Select the amenities guests will find at the place.</p>${amenityMarkup}<input type="hidden" name="amenities"></section><section class="wizard-panel" data-step="5" hidden><h3>Show the place</h3><p class="search-note">Add at least five photos. Drag cards to reorder them; the first one becomes the cover.</p><label class="wizard-file-drop" id="mediaDrop"><input name="media" type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple required><strong>Drop photos here or browse</strong><small>Minimum 5 photos</small></label><div class="wizard-media-grid" id="mediaGrid"></div><div id="mediaCaptions"></div></section><section class="wizard-panel" data-step="6" hidden><h3>Give it a name</h3><label>Title<input name="title" maxlength="180" required placeholder="A memorable name for this place"></label><label>Description / caption<textarea name="description" maxlength="5000" required placeholder="Tell guests what makes the place feel like home."></textarea></label></section><section class="wizard-panel" data-step="7" hidden><h3>Set your pricing</h3><label>Sale price (TZS)<input name="salePrice" type="number" min="1" step="0.01"></label><label>Rental duration<select name="rentalMode"><option value="short_term">Short-term — nightly</option><option value="long_term">Long-term — monthly/yearly</option><option value="both">Both short-term and long-term</option></select></label><div class="wizard-price-grid"><label>Nightly price<input name="nightlyPrice" type="number" min="1" step="0.01"></label><label>Monthly price<input name="monthlyPrice" type="number" min="1" step="0.01"></label><label>Yearly price<input name="yearlyPrice" type="number" min="1" step="0.01"></label></div></section><section class="wizard-panel" data-step="8" hidden><h3>Choose a booking mode</h3><p class="search-note">Decide whether guests can confirm instantly or need your approval.</p>${optionCards('bookingMode',[['request','Request to book'],['instant','Instant book']])}</section><section class="wizard-panel" data-step="9" hidden><h3>Review and submit</h3><div class="wizard-summary" id="wizardSummary"></div><label>Ownership or advertising authority<select name="advertisingAuthorization" required><option value="">Choose your authority</option><option value="owner">I am the property owner</option><option value="authorized_agent">I am authorized by the owner</option><option value="agency">I am advertising for an agency</option><option value="other">Other documented authority</option></select></label><label>Authorization notes (optional)<textarea name="authorizationNotes" maxlength="500" placeholder="Briefly describe your authority to advertise this property"></textarea></label><label class="check-row"><input type="checkbox" name="authorizationAttested" value="true" required> I confirm I own or am authorized to advertise this property.</label><label>Registration document<input name="document" type="file" accept=".pdf,image/jpeg,image/png" required></label><p class="search-note">Your registration document is required for review and stays private.</p></section><p class="form-error" role="alert"></p><div class="wizard-actions"><button class="outline-btn" type="button" id="wizardBack">Back</button><button class="primary" type="button" id="wizardNext">Continue <span>→</span></button></div></form></div>`);
   const form=content.querySelector('#agentListingWizard'),panels=[...form.querySelectorAll('.wizard-panel')],errorBox=form.querySelector('.form-error'),progress=content.querySelector('#wizardProgress'),stepLabel=content.querySelector('#wizardStepLabel'),back=form.querySelector('#wizardBack'),next=form.querySelector('#wizardNext');
+  form.querySelector('[data-step="8"]').innerHTML='<h3>Request approval</h3><p class="search-note">Every request is sent to the responsible owner or agent for approval.</p><input type="hidden" name="bookingMode" value="request">';
+  if(![...form.elements.transactionType.options].some(option=>option.value==='both'))form.elements.transactionType.add(new Option('Short and long stay','both'));
   let currentStep=0,marker=null,mediaFiles=[];
   const maxPhotoBytes=20*1024*1024,maxPhotoCount=10,maxOptimizedPhotoBytes=3*1024*1024;
   const categoryInput=document.createElement('input');categoryInput.type='hidden';categoryInput.name='propertyType';form.append(categoryInput);const categoryByStructure={house:'house',apartment:'apartment',room:'room',land_plot:'land',guesthouse:'hotel',serviced_apartment:'apartment',hotel:'hotel',commercial:'commercial',venue:'venue'};const syncPropertyCategory=()=>{const structure=form.querySelector('[name="structureType"]:checked')?.value;categoryInput.value=categoryByStructure[structure]||'apartment'};
@@ -3134,8 +3172,8 @@ function openAgentListingWizard(groupOptions={}){
     const transaction=form.elements.transactionType.value;
     const category=({land_plot:'land',guesthouse:'hotel',serviced_apartment:'apartment'})[currentStructure]||currentStructure;
     const allowedTransactions=({
-      land:['sale'],commercial:['sale'],house:['sale','stay'],apartment:['rent','stay'],
-      room:['rent','stay','both'],hotel:['rent','stay','both'],venue:['stay']
+      land:['sale'],commercial:['sale','rent'],house:['sale','rent','stay','both'],apartment:['rent','stay','both'],
+      room:['rent','stay','both'],hotel:['stay'],venue:['stay']
     })[category]||['sale','rent','stay'];
     [...form.elements.transactionType.options].forEach(option=>{option.disabled=!allowedTransactions.includes(option.value)});
     if(!allowedTransactions.includes(transaction))form.elements.transactionType.value=allowedTransactions[0];
@@ -3178,7 +3216,7 @@ function openAgentListingWizard(groupOptions={}){
     updateJourneyFlow();
     renderCategoryQuestions(structure);renderCategoryAmenities(structure);saveDraft();
   };
-  const visibleSteps=()=>{const sequence=[0,1,2,3,4,5,6,7,8,9];if(['land_plot','commercial'].includes(currentStructure)||!['stay','both'].includes(form.elements.transactionType.value)){sequence.splice(sequence.indexOf(2),1);sequence.splice(sequence.indexOf(8),1)}return sequence};
+  const visibleSteps=()=>{const sequence=[0,1,2,3,4,5,6,7,8,9];if(['land_plot','commercial'].includes(currentStructure)){sequence.splice(sequence.indexOf(2),1)}return sequence};
   const saveDraft=()=>{const values={};['addressLine1','city','latitude','longitude','structureType','transactionType','privacyType','maxGuests','bedrooms','beds','bathrooms','amenities','title','description','rentalMode','salePrice','nightlyPrice','monthlyPrice','yearlyPrice','bookingMode','advertisingAuthorization','authorizationNotes','authorizationAttested'].forEach(name=>{const field=form.elements[name];if(field)values[name]=field.type==='checkbox'?field.checked:field.value});if(currentStructure){categoryDetailsDraft[currentStructure]=readCategoryAnswers();categoryAmenitiesDraft[currentStructure]=[...categoryAmenitiesHost.querySelectorAll('[data-amenity]:checked')].map(input=>input.value)}values.categoryDetails=categoryDetailsDraft;values.categoryAmenities=categoryAmenitiesDraft;localStorage.setItem(draftKey,JSON.stringify(values))};
   const restoreDraft=()=>{Object.entries(draft).forEach(([name,value])=>{if(['amenities','categoryDetails','categoryAmenities'].includes(name))return;const field=form.elements[name];if(!field)return;if(field.type==='checkbox'){field.checked=Boolean(value);return}if(field instanceof RadioNodeList){const radio=[...field].find(input=>input.value===value);if(radio)radio.checked=true}else field.value=value});updateCategoryFlow();const amenities=Array.isArray(draft.amenities)?draft.amenities:String(draft.amenities||'').split(',').filter(Boolean);if(!draft.categoryAmenities)categoryAmenitiesDraft[currentStructure]=amenities;renderCategoryAmenities(currentStructure);form.elements.amenities.value=(categoryAmenitiesDraft[currentStructure]||[]).join(',');};
   form.addEventListener('change',event=>{if(event.target.name==='structureType')updateCategoryFlow();if(event.target.name==='transactionType'){const transaction=form.elements.transactionType.value;if(transaction==='sale'){form.elements.nightlyPrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}else if(transaction==='rent'){form.elements.salePrice.value='';form.elements.nightlyPrice.value=''}else if(transaction==='stay'){form.elements.salePrice.value='';form.elements.monthlyPrice.value='';form.elements.yearlyPrice.value=''}else form.elements.salePrice.value='';updateJourneyFlow();saveDraft()}});
@@ -3208,12 +3246,11 @@ function openAgentListingWizard(groupOptions={}){
     if(currentStep===5&&mediaFiles.length<5)return 'Add at least five photos';
     if(currentStep===6&&(!values.title||!values.description))return 'Add a title and description';
     if(currentStep===7){const transaction=form.elements.transactionType.value;if(transaction==='sale'&&Number(form.elements.salePrice.value)<=0)return 'Enter a valid sale price';if(transaction==='rent'&&!['monthlyPrice','yearlyPrice'].some(name=>Number(form.elements[name].value)>0))return 'Enter a monthly or yearly rent price';if(transaction==='stay'&&Number(form.elements.nightlyPrice.value)<=0)return 'Enter a valid nightly price';if(transaction==='both'&&(Number(form.elements.nightlyPrice.value)<=0||!['monthlyPrice','yearlyPrice'].some(name=>Number(form.elements[name].value)>0)))return 'Enter a nightly price and a monthly or yearly rent price'}
-    if(currentStep===8&&!form.querySelector('[name="bookingMode"]:checked'))return 'Choose a booking mode';
     if(currentStep===9&&!form.elements.advertisingAuthorization.value)return 'Choose your ownership or advertising authority';
     if(currentStep===9&&!form.elements.authorizationAttested.checked)return 'Confirm that you own or are authorized to advertise this property';
     return '';
   };
-  const updateSummary=()=>{const selected=name=>form.querySelector(`[name="${name}"]:checked`)?.parentElement?.textContent?.trim()||'Not selected';form.querySelector('#wizardSummary').innerHTML=`<dl><div><dt>Location</dt><dd>${escapeHtml([form.elements.addressLine1.value,form.elements.city.value].filter(Boolean).join(', ')||'Not added')}</dd></div><div><dt>Structure</dt><dd>${escapeHtml(selected('structureType'))}</dd></div><div><dt>Privacy</dt><dd>${escapeHtml(selected('privacyType'))}</dd></div><div><dt>Basics</dt><dd>${form.elements.maxGuests.value} guests · ${form.elements.bedrooms.value} bedrooms · ${form.elements.bathrooms.value} bathrooms</dd></div><div><dt>Amenities</dt><dd>${escapeHtml(form.elements.amenities.value||'None selected')}</dd></div><div><dt>Photos</dt><dd>${mediaFiles.length} added</dd></div><div><dt>Title</dt><dd>${escapeHtml(form.elements.title.value||'Not added')}</dd></div><div><dt>Pricing</dt><dd>${escapeHtml(form.elements.transactionType.selectedOptions[0].textContent)} · ${escapeHtml([form.elements.salePrice.value&&'Sale',form.elements.nightlyPrice.value&&'Nightly',form.elements.monthlyPrice.value&&'Monthly',form.elements.yearlyPrice.value&&'Yearly'].filter(Boolean).join(', ')||'No price added')}</dd></div><div><dt>Booking</dt><dd>${escapeHtml(selected('bookingMode'))}</dd></div></dl>`};
+  const updateSummary=()=>{const selected=name=>form.querySelector(`[name="${name}"]:checked`)?.parentElement?.textContent?.trim()||'Not selected';form.querySelector('#wizardSummary').innerHTML=`<dl><div><dt>Location</dt><dd>${escapeHtml([form.elements.addressLine1.value,form.elements.city.value].filter(Boolean).join(', ')||'Not added')}</dd></div><div><dt>Structure</dt><dd>${escapeHtml(selected('structureType'))}</dd></div><div><dt>Privacy</dt><dd>${escapeHtml(selected('privacyType'))}</dd></div><div><dt>Basics</dt><dd>${form.elements.maxGuests.value} guests · ${form.elements.bedrooms.value} bedrooms · ${form.elements.bathrooms.value} bathrooms</dd></div><div><dt>Amenities</dt><dd>${escapeHtml(form.elements.amenities.value||'None selected')}</dd></div><div><dt>Photos</dt><dd>${mediaFiles.length} added</dd></div><div><dt>Title</dt><dd>${escapeHtml(form.elements.title.value||'Not added')}</dd></div><div><dt>Pricing</dt><dd>${escapeHtml(form.elements.transactionType.selectedOptions[0].textContent)} · ${escapeHtml([form.elements.salePrice.value&&'Sale',form.elements.nightlyPrice.value&&'Nightly',form.elements.monthlyPrice.value&&'Monthly',form.elements.yearlyPrice.value&&'Yearly'].filter(Boolean).join(', ')||'No price added')}</dd></div><div><dt>Booking</dt><dd>Responsible owner or agent approval required</dd></div></dl>`};
   const appendCategoryReview=()=>{
     const structure=currentStructure,summary=form.querySelector('#wizardSummary dl');
     if(['land_plot','commercial'].includes(structure))summary.querySelectorAll('dt').forEach(term=>{if(['Privacy','Basics','Booking'].includes(term.textContent))term.parentElement.remove()});
@@ -3271,7 +3308,7 @@ function openAgentListingWizard(groupOptions={}){
       else if(form.elements.transactionType.value==='rent'){submission.set('salePrice','');submission.set('nightlyPrice','')}
       else if(form.elements.transactionType.value==='stay'){submission.set('salePrice','');submission.set('monthlyPrice','');submission.set('yearlyPrice','')}
       else submission.set('salePrice','');
-      submission.set('bookingMode',['stay','both'].includes(form.elements.transactionType.value)?form.elements.bookingMode.value:'request');
+      submission.set('bookingMode','request');
       errorBox.textContent='Connecting to the listing service…';
       await apiJson('/api/ready');
       const csrf=await apiJson('/api/auth/csrf');
