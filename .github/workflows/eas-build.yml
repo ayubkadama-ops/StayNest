@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Android and iOS with EAS
+    name: Build Android APK with EAS
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -45,7 +45,7 @@ jobs:
             exit 1
           fi
 
-      - name: Build Android APK and iOS app
-        run: npx --yes eas-cli@latest build --platform all --profile preview --non-interactive
+      - name: Build Android APK
+        run: npx --yes eas-cli@latest build --platform android --profile preview --non-interactive
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
