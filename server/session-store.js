@@ -25,8 +25,8 @@ export class MySqlSessionStore extends session.Store {
     catch (error) { callback?.(error); }
   }
 
-  async destroyUserSessions(userId) {
-    const [rows] = await pool.execute('SELECT sid, data FROM web_sessions');
+  async destroyUserSessions(userId, database = pool) {
+    const [rows] = await database.execute('SELECT sid, data FROM web_sessions');
     const sessionIds = rows.filter(row => {
       try {
         return Number(JSON.parse(row.data)?.user?.id) === Number(userId);
@@ -35,7 +35,7 @@ export class MySqlSessionStore extends session.Store {
       }
     }).map(row => row.sid);
     if (sessionIds.length) {
-      await pool.query('DELETE FROM web_sessions WHERE sid IN (?)', [sessionIds]);
+      await database.query('DELETE FROM web_sessions WHERE sid IN (?)', [sessionIds]);
     }
     return sessionIds.length;
   }

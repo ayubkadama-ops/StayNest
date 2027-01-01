@@ -249,8 +249,22 @@ export default function AdminSettingsScreen() {
             onChange={(key, value) => setSettingValues((previous) => ({ ...previous, [key]: value }))}
             onMaintenanceChange={setMaintenanceMode}
             onSave={() => {
-              const settings: Record<string, string | boolean> = { ...settingValues, maintenance_mode: maintenanceMode };
-              void run('General settings saved.', () => updateAdminSettings(settings));
+              const saveSettings = () => {
+                const settings: Record<string, string | boolean> = { ...settingValues, maintenance_mode: maintenanceMode };
+                void run('General settings saved.', () => updateAdminSettings(settings));
+              };
+              if (maintenanceMode && snapshot?.settings.maintenance_mode !== '1') {
+                Alert.alert(
+                  'Enable maintenance mode?',
+                  'This will make the app unavailable to regular users until you turn maintenance mode off. Administrator tools will remain accessible.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Enable maintenance', style: 'destructive', onPress: saveSettings },
+                  ],
+                );
+                return;
+              }
+              saveSettings();
             }}
           />
         ) : null}
@@ -367,7 +381,7 @@ function GeneralSettings({
       <View style={styles.switchRow}>
         <View style={styles.switchCopy}>
           <Text style={styles.fieldLabel}>Maintenance mode</Text>
-          <Text style={styles.bodyText}>Turn on only when the site must be unavailable to users.</Text>
+          <Text style={styles.bodyText}>When enabled, regular users cannot access the app. Administrator tools remain available.</Text>
         </View>
         <Switch onValueChange={onMaintenanceChange} value={maintenanceMode} />
       </View>

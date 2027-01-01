@@ -294,7 +294,7 @@ const styles = StyleSheet.create({
     color: '#173222',
   },
   sortOptions: { alignItems: 'center', flexGrow: 0, gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
-  sortOption: { height: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: '#dce8df', borderRadius: 16, backgroundColor: '#fff' },
+  sortOption: { alignSelf: 'flex-start', flexShrink: 0, height: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1, borderColor: '#dce8df', borderRadius: 16, backgroundColor: '#fff' },
   sortOptionSelected: { borderColor: '#087f5b', backgroundColor: '#eaf4ed' },
   sortOptionText: { color: '#53665b', fontSize: 12, fontWeight: '700' },
   sortOptionTextSelected: { color: '#087f5b' },

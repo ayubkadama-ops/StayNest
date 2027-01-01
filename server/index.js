@@ -636,7 +636,32 @@ app.use((req, res, next) => {
 app.use(async (req, res, next) => {
   if (!runtimeConfig.maintenanceMode || req.path.startsWith('/api/auth') || req.path === '/api/health' || req.path === '/api/ready' || req.path.startsWith('/api/admin') || req.path === '/admin/') return next();
   if (req.session.user?.roles?.includes('administrator')) return next();
-  if (req.method === 'GET' && (req.path === '/' || req.path === '/index.html')) return res.status(503).send(`<!doctype html><title>${runtimeConfig.siteName}</title><h1>${runtimeConfig.siteName} is temporarily unavailable</h1><p>${runtimeConfig.maintenanceMessage}</p>`);
+  if (req.method === 'GET' && (req.path === '/' || req.path === '/index.html')) {
+    const escapeHtml = value => String(value).replace(/[&<>"']/g, character => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    })[character]);
+    const siteName = escapeHtml(runtimeConfig.siteName);
+    const message = escapeHtml(runtimeConfig.maintenanceMessage);
+    return res.status(503).type('html').send(`<!doctype html>
+      <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>${siteName} is temporarily unavailable</title>
+          <style>
+            body{box-sizing:border-box;min-height:100vh;margin:0;padding:24px;display:grid;place-items:center;background:#f3f7f4;color:#173222;font:16px/1.6 system-ui,sans-serif}
+            main{box-sizing:border-box;width:min(100%,520px);padding:32px;border:1px solid #dce8df;border-radius:20px;background:#fff;box-shadow:0 12px 40px #17322212}
+            h1{margin:0 0 12px;font-size:clamp(24px,6vw,32px);line-height:1.2}
+            p{margin:0;color:#53665b;white-space:pre-wrap}
+          </style>
+        </head>
+        <body><main><h1>${siteName} is temporarily unavailable</h1><p>${message}</p></main></body>
+      </html>`);
+  }
   if (req.path.startsWith('/api/')) return res.status(503).json({ error: runtimeConfig.maintenanceMessage, maintenance: true });
   next();
 });
@@ -2001,8 +2026,10 @@ app.post('/api/auth/password-reset/complete', async (req, res, next) => {
     return res.status(400).json({ error: 'Use a valid reset link and a strong password with at least 12 characters, including three character types' });
   }
   const connection = await pool.getConnection();
+  let transactionStarted = false;
   try {
     await connection.beginTransaction();
+    transactionStarted = true;
     const [[reset]] = await connection.query(
       `SELECT pr.id, pr.user_id, u.status, u.email
        FROM password_reset_tokens pr JOIN users u ON u.id=pr.user_id
@@ -2012,12 +2039,14 @@ app.post('/api/auth/password-reset/complete', async (req, res, next) => {
     );
     if (!reset || !['active', 'pending'].includes(reset.status)) {
       await connection.rollback();
+      transactionStarted = false;
       return res.status(400).json({ error: 'This password reset link is invalid or expired. Request a new one.' });
     }
     await connection.execute('UPDATE users SET password_hash=? WHERE id=?', [await bcrypt.hash(password, 12), reset.user_id]);
     await connection.execute('UPDATE password_reset_tokens SET used_at=UTC_TIMESTAMP() WHERE id=?', [reset.id]);
+    await sessionStore.destroyUserSessions(reset.user_id, connection);
     await connection.commit();
-    await sessionStore.destroyUserSessions(reset.user_id);
+    transactionStarted = false;
     req.session.destroy(() => {});
     void queueEmail({
       userId: reset.user_id,
@@ -2028,7 +2057,9 @@ app.post('/api/auth/password-reset/complete', async (req, res, next) => {
     }).catch(emailError => console.error('Password change email could not be queued:', emailError.message));
     res.json({ ok: true, message: 'Your password has been updated. Sign in with your new password.' });
   } catch (error) {
-    await connection.rollback();
+    if (transactionStarted) {
+      try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    }
     next(error);
   } finally { connection.release(); }
 });
@@ -8021,10 +8052,10 @@ app.delete('/api/admin/users/:id', requireAuth, requireAdminAccess('users'), asy
       return res.status(403).json({ error: 'Only the founder administrator can permanently delete administrator accounts' });
     }
     await purgeUserAccount(connection, userId);
+    await sessionStore.destroyUserSessions(userId, connection);
     await audit(req, 'user_permanently_deleted', 'user', userId, {}, connection);
     await connection.commit();
     transactionStarted = false;
-    await sessionStore.destroyUserSessions(userId);
     void queueEmail({
       to: target.email,
       type: 'account_deleted',
@@ -8770,10 +8801,10 @@ app.post('/api/admin/users/:id/status', requireAuth, requireAdminAccess('users')
     await connection.execute('UPDATE users SET status=?, deleted_at=IF(?="deleted", UTC_TIMESTAMP(), NULL) WHERE id=?', [status, status, userId]);
     if (status !== 'active') {
       await connection.execute('UPDATE agent_subaccounts SET status=? WHERE subagent_user_id=?', [status === 'deleted' ? 'revoked' : 'suspended', userId]);
+      await sessionStore.destroyUserSessions(userId, connection);
     }
+    await audit(req, `user_${status}`, 'user', userId, { reason: String(req.body.reason || '') }, connection);
     await connection.commit();
-    if (status !== 'active') await sessionStore.destroyUserSessions(userId);
-    await audit(req, `user_${status}`, 'user', userId, { reason: String(req.body.reason || '') });
     res.json({ ok: true, status });
   } catch (error) {
     try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
@@ -8782,16 +8813,31 @@ app.post('/api/admin/users/:id/status', requireAuth, requireAdminAccess('users')
 });
 
 app.post('/api/admin/users/:id/mfa/reset', requireAuth, requireAdminAccess('users'), async (req, res, next) => {
+  const connection = await pool.getConnection();
+  let transactionStarted = false;
   try {
     const userId = positiveId(req.params.id);
     if (!userId) return res.status(400).json({ error: 'Invalid user ID' });
     if (!req.session.adminGate && await isAdministratorAccount(userId)) return res.status(403).json({ error: 'Only the founder administrator can change administrator account security' });
-    const [result] = await pool.execute('UPDATE users SET mfa_enabled=FALSE, mfa_secret_encrypted=NULL WHERE id=?', [userId]);
-    if (!result.affectedRows) return res.status(404).json({ error: 'User not found' });
-    await sessionStore.destroyUserSessions(userId);
-    await audit(req, 'user_mfa_reset', 'user', userId);
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [result] = await connection.execute('UPDATE users SET mfa_enabled=FALSE, mfa_secret_encrypted=NULL WHERE id=?', [userId]);
+    if (!result.affectedRows) {
+      await connection.rollback();
+      transactionStarted = false;
+      return res.status(404).json({ error: 'User not found' });
+    }
+    await sessionStore.destroyUserSessions(userId, connection);
+    await audit(req, 'user_mfa_reset', 'user', userId, {}, connection);
+    await connection.commit();
+    transactionStarted = false;
     res.json({ ok: true });
-  } catch (error) { next(error); }
+  } catch (error) {
+    if (transactionStarted) {
+      try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    }
+    next(error);
+  } finally { connection.release(); }
 });
 
 app.post('/api/admin/users/:id/email/verify', requireAuth, requireAdminAccess('users'), async (req, res, next) => {
@@ -8845,6 +8891,7 @@ app.post('/api/admin/users/:id/role', requireAuth, requireAdminAccess('access'),
 
 app.delete('/api/admin/users/:id/role/:role', requireAuth, requireAdminAccess('access'), async (req, res, next) => {
   const connection = await pool.getConnection();
+  let transactionStarted = false;
   try {
     const userId = positiveId(req.params.id);
     const role = isSupportedRole(req.params.role) ? req.params.role : null;
@@ -8854,8 +8901,10 @@ app.delete('/api/admin/users/:id/role/:role', requireAuth, requireAdminAccess('a
     }
     if (userId === req.session.user.id && role === 'administrator') return res.status(400).json({ error: 'You cannot remove your own administrator role' });
     await connection.beginTransaction();
+    transactionStarted = true;
     if (!req.session.adminGate && await isAdministratorAccount(userId, connection)) {
       await connection.rollback();
+      transactionStarted = false;
       return res.status(403).json({ error: 'Only the founder administrator can manage administrator accounts' });
     }
     const roleId = await ensureRoleCatalogEntry(connection, role);
@@ -8867,19 +8916,27 @@ app.delete('/api/admin/users/:id/role/:role', requireAuth, requireAdminAccess('a
       );
       if (Number(count.count) <= 1) {
         await connection.rollback();
+        transactionStarted = false;
         return res.status(400).json({ error: 'The last active administrator cannot be removed' });
       }
     }
     const [result] = await connection.execute('DELETE FROM user_roles WHERE user_id=? AND role_id=?', [userId, roleId]);
     if (!result.affectedRows) {
       await connection.rollback();
+      transactionStarted = false;
       return res.status(404).json({ error: 'Role assignment not found' });
     }
+    await audit(req, 'user_role_removed', 'user', userId, { role }, connection);
+    if (role === 'administrator') await sessionStore.destroyUserSessions(userId, connection);
     await connection.commit();
-    await audit(req, 'user_role_removed', 'user', userId, { role });
-    if (role === 'administrator') await sessionStore.destroyUserSessions(userId);
+    transactionStarted = false;
     res.json({ ok: true, role });
-  } catch (error) { await connection.rollback(); next(error); } finally { connection.release(); }
+  } catch (error) {
+    if (transactionStarted) {
+      try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    }
+    next(error);
+  } finally { connection.release(); }
 });
 
 app.post('/api/admin/bookings/:id/status', requireAuth, requireAdminAccess('bookings'), async (req, res, next) => {
@@ -8960,16 +9017,24 @@ app.get('/api/admin/password-recovery-requests', requireAuth, requireAdminAccess
 
 app.post('/api/admin/password-recovery-requests/:id/issue', requireAuth, requireAdminAccess('users'), async (req, res, next) => {
   const connection = await pool.getConnection();
+  let transactionStarted = false;
   try {
     const requestId = positiveId(req.params.id);
     await connection.beginTransaction();
+    transactionStarted = true;
     const [[request]] = await connection.execute(
       'SELECT id,user_id,status FROM password_reset_requests WHERE id=? FOR UPDATE',
       [requestId]
     );
     if (!request || !['pending','approved'].includes(request.status) || !request.user_id) {
       await connection.rollback();
+      transactionStarted = false;
       return res.status(404).json({ error: 'Recovery request is unavailable or already handled' });
+    }
+    if (Number(request.user_id) === Number(req.session.user?.id)) {
+      await connection.rollback();
+      transactionStarted = false;
+      return res.status(400).json({ error: 'Use the self-service password change flow for your own account.' });
     }
     const temporaryPassword = crypto.randomBytes(18).toString('base64url') + '!A7';
     const passwordHash = await bcrypt.hash(temporaryPassword, 12);
@@ -8989,12 +9054,15 @@ app.post('/api/admin/password-recovery-requests/:id/issue', requireAuth, require
       'UPDATE users SET require_password_change=TRUE,failed_login_count=0,failed_login_round=0,login_locked_until=NULL WHERE id=?',
       [request.user_id]
     );
+    await sessionStore.destroyUserSessions(request.user_id, connection);
+    await audit(req, 'password_recovery_temporary_password_issued', 'password_reset_request', requestId, { userId: request.user_id }, connection);
     await connection.commit();
-    await sessionStore.destroyUserSessions(request.user_id);
-    await audit(req, 'password_recovery_temporary_password_issued', 'password_reset_request', requestId, { userId: request.user_id });
+    transactionStarted = false;
     res.json({ ok: true, temporaryPassword, expiresInHours: 24, warning: 'Show this password once and store nothing except the hash.' });
   } catch (error) {
-    await connection.rollback();
+    if (transactionStarted) {
+      try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+    }
     next(error);
   } finally { connection.release(); }
 });
