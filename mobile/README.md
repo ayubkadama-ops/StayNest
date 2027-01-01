@@ -73,6 +73,22 @@ npx eas-cli build --profile preview --platform android
 npx eas-cli build --profile production --platform all
 ```
 
+### EAS Update channels
+
+The development, preview, review-simulator, and production build profiles are assigned matching
+EAS Update channels in `eas.json`. The app uses the EAS project update URL, checks for updates on
+launch, and uses the app version as its runtime version. Publish a compatible JavaScript/assets
+update to the intended channel with:
+
+```powershell
+npx eas-cli update --channel preview --environment preview --message "Describe the update"
+npx eas-cli update --channel production --environment production --message "Describe the update"
+```
+
+Devices on that channel install the update automatically when the app next launches. Native
+dependency, permission, or configuration changes still require a new EAS build; publish OTA
+updates only when the change is compatible with the installed native runtime.
+
 Do not use the development fallback identifiers for store submission. Store ownership, API host overrides, support/privacy/terms URLs, and signing credentials must be confirmed by the project owner.
 
 Run the TypeScript check with:

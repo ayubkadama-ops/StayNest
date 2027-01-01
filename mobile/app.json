@@ -11,14 +11,16 @@
       "supportsTablet": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "bundleIdentifier": "com.makazigo.mobile.development"
     },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#062b22",
         "foregroundImage": "./assets/images/makazi-go-icon.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.makazigo.mobile.development"
     },
     "web": {
       "bundler": "metro",
@@ -51,6 +53,14 @@
         "projectId": "90e76c9f-72c5-4cfc-86ea-220c62082375"
       }
     },
-    "owner": "makazigo"
+    "owner": "makazigo",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/90e76c9f-72c5-4cfc-86ea-220c62082375",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    }
   }
 }
