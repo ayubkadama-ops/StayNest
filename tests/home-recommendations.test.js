@@ -31,6 +31,7 @@ test('recommended and spotlight listing ranks use safe, measurable marketplace s
 
   assert.equal((recommended.selectSql.match(/\?/g) || []).length, recommended.selectParams.length);
   assert.match(recommended.selectSql, /saved_listings/);
+  assert.match(recommended.selectSql, /listing_likes/);
   assert.match(recommended.selectSql, /listing_views/);
   assert.match(recommended.selectSql, /recommendation_search_events/);
   assert.match(recommended.selectSql, /recommendation_price_affinity/);
@@ -114,6 +115,8 @@ test('home surfaces request personalized listings and local professional recomme
   assert.match(server, /buildListingRanking\(plan\.filters\.sort/);
   assert.match(mobileHome, /sort: 'recommended'/);
   assert.match(mobileHome, /getRecommendedProfessionals\(\)/);
+  assert.match(mobileHome, /Picked for you/);
+  assert.match(mobileHome, /Suggestions improve from the homes you like, save, view, and search/);
   assert.match(webHome, /sort:'recommended'/);
   assert.match(webHome, /apiJson\('\/api\/recommendations\/professionals'\)/);
   assert.match(server, /app\.patch\('\/api\/me\/recommendation-preferences'/);

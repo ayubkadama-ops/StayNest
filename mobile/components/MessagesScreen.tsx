@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from 'react';
-import { SymbolView } from 'expo-symbols';
 import Animated, { BounceIn } from 'react-native-reanimated';
 import {
   AppState,
@@ -14,12 +13,14 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/AuthProvider';
+import RoleAvatar from '@/components/RoleAvatar';
 import { Text, View } from '@/components/Themed';
 import { useColorScheme } from '@/components/useColorScheme';
 import Colors from '@/constants/Colors';
 import { playHaptic } from '@/constants/haptics';
 import {
   getMessageConversations,
+  resolveMediaUrl,
   getUnreadMessageCount,
   type MessageConversation,
 } from '@/constants/marketplaceApi';
@@ -98,7 +99,7 @@ export default function MessagesScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={StyleSheet.flatten([styles.safeArea, { backgroundColor: 'transparent' }])}>
-      <Stack.Screen options={{ title: 'Messages', headerShown: true }} />
+      <Stack.Screen options={{ title: 'Messages', headerShown: false }} />
       <StatusBar style={colorScheme === 'dark' ? 'light' : 'dark'} />
       {sessionLoading || loading ? (
         <View style={styles.centered}>
@@ -131,18 +132,7 @@ export default function MessagesScreen() {
                 <Text style={styles.unreadBadgeText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
               </Animated.View>
             ) : null}
-            <Link href="/notifications" asChild>
-              <Pressable accessibilityRole="button" accessibilityLabel="View notifications" style={StyleSheet.flatten([styles.notificationsButton, { backgroundColor: theme.surface, borderColor: theme.surfaceBorder }])}>
-                <SymbolView name={{ ios: 'bell.fill', android: 'notifications', web: 'notifications' }} tintColor={theme.tint} size={18} />
-                <Text style={[styles.notificationsButtonText, { color: theme.text }]}>Notifications</Text>
-              </Pressable>
-            </Link>
           </View>
-          <Link href="/notifications" asChild>
-            <Pressable accessibilityRole="button" style={StyleSheet.flatten([styles.secondaryButton, { backgroundColor: theme.surface, borderColor: theme.surfaceBorder }])}>
-              <Text style={[styles.secondaryText, { color: theme.text }]}>View system notifications</Text>
-            </Pressable>
-          </Link>
           {error ? <Text accessibilityRole="alert" style={[styles.error, { color: colorScheme === 'dark' ? '#ffb4a8' : '#9e2929' }]}>{error}</Text> : null}
           {unreadError ? <Text accessibilityRole="alert" style={[styles.error, { color: colorScheme === 'dark' ? '#ffb4a8' : '#9e2929' }]}>{unreadError}</Text> : null}
           {error && !conversations.length ? (
@@ -162,16 +152,23 @@ export default function MessagesScreen() {
               }}
               asChild>
               <Pressable accessibilityRole="link" style={StyleSheet.flatten([styles.conversationCard, { backgroundColor: theme.surface, borderColor: theme.surfaceBorder }])}>
-                <View style={styles.conversationTop}>
-                  <Text style={[styles.personName, { color: theme.text }]}>{conversation.otherDisplayName}</Text>
-                  {conversation.unread > 0 ? (
-                    <Animated.View entering={BounceIn.springify()} style={styles.threadUnread}>
-                      <Text style={styles.threadUnreadText}>{conversation.unread > 99 ? '99+' : conversation.unread}</Text>
-                    </Animated.View>
-                  ) : null}
+                <RoleAvatar
+                  imageUrl={resolveMediaUrl(conversation.otherProfileImageUrl, 96)}
+                  name={conversation.otherDisplayName}
+                  size={38}
+                />
+                <View style={styles.conversationCopy}>
+                  <View style={styles.conversationTop}>
+                    <Text style={[styles.personName, { color: theme.text }]}>{conversation.otherDisplayName}</Text>
+                    {conversation.unread > 0 ? (
+                      <Animated.View entering={BounceIn.springify()} style={styles.threadUnread}>
+                        <Text style={styles.threadUnreadText}>{conversation.unread > 99 ? '99+' : conversation.unread}</Text>
+                      </Animated.View>
+                    ) : null}
+                  </View>
+                  <Text numberOfLines={2} style={[styles.preview, { color: theme.textMuted }]}>{conversation.lastMessage || 'No recent message'}</Text>
+                  <Text style={[styles.date, { color: theme.textMuted }]}>{formatMessageDate(conversation.lastMessageAt)}</Text>
                 </View>
-                <Text numberOfLines={2} style={[styles.preview, { color: theme.textMuted }]}>{conversation.lastMessage || 'No recent message'}</Text>
-                <Text style={[styles.date, { color: theme.textMuted }]}>{formatMessageDate(conversation.lastMessageAt)}</Text>
               </Pressable>
             </Link>
           )) : (
@@ -188,24 +185,21 @@ export default function MessagesScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
-  content: { padding: 18, paddingTop: 64, paddingBottom: 120, gap: 12 },
+  content: { padding: 18, paddingTop: 20, paddingBottom: 120, gap: 12 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   headingCopy: { flex: 1, gap: 5 },
   title: { color: '#173222', fontSize: 26, lineHeight: 32, fontWeight: '800' },
   bodyText: { color: '#53665b', fontSize: 14, lineHeight: 21 },
-  conversationCard: { padding: 16, borderRadius: 20, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 7, shadowColor: '#06372b', shadowOpacity: 0.06, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 2 },
+  conversationCard: { flexDirection: 'row', alignItems: 'center', padding: 16, borderRadius: 20, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 12, shadowColor: '#06372b', shadowOpacity: 0.06, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 2 },
+  conversationCopy: { flex: 1, gap: 7 },
   conversationTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   personName: { flex: 1, color: '#173222', fontSize: 16, fontWeight: '800' },
   preview: { color: '#53665b', fontSize: 14, lineHeight: 20 },
   date: { color: '#68796f', fontSize: 12 },
   unreadBadge: { minWidth: 34, height: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, borderRadius: 17, backgroundColor: '#087f5b' },
   unreadBadgeText: { color: '#fff', fontSize: 12, fontWeight: '800' },
-  notificationsButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
-  notificationsButtonText: { color: '#173222', fontSize: 12, fontWeight: '700' },
   threadUnread: { minWidth: 24, height: 24, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, borderRadius: 12, backgroundColor: '#e5f3e9' },
   threadUnreadText: { color: '#086747', fontSize: 11, fontWeight: '800' },
-  secondaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 11, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
-  secondaryText: { color: '#173222', fontSize: 14, fontWeight: '700' },
   primaryButton: { minHeight: 46, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 11, backgroundColor: '#087f5b' },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   emptyCard: { alignItems: 'center', padding: 24, borderRadius: 20, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 7, shadowColor: '#06372b', shadowOpacity: 0.06, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 2 },

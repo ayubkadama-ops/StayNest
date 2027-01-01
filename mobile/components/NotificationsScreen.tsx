@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import {
   AppState,
   ActivityIndicator,
+  Linking,
   Pressable,
   Platform,
   RefreshControl,
@@ -331,6 +332,9 @@ export default function NotificationsScreen() {
                   ? 'This device is registered for new messages, booking, owner verification, property, and team alerts.'
                   : 'Enable device alerts for new messages, booking updates, organization decisions, and important account changes.'}
               </Text>
+              <Text style={[styles.bodyText, { color: theme.textMuted }]}>
+                Lock-screen alerts and sound follow your phone’s notification, channel, and Do Not Disturb settings.
+              </Text>
               <AnimatedPressable
                 accessibilityRole="button"
                 disabled={pushBusy}
@@ -341,6 +345,18 @@ export default function NotificationsScreen() {
                 ) : (
                   <Text style={[styles.primaryText, { color: colorScheme === 'dark' ? theme.background : '#fff' }]}>{pushEnabled ? 'Disable push alerts' : 'Enable push alerts'}</Text>
                 )}
+              </AnimatedPressable>
+              <AnimatedPressable
+                accessibilityRole="button"
+                onPress={() => {
+                  void Linking.openSettings().catch((requestError: unknown) => {
+                    setPushMessage(requestError instanceof Error
+                      ? requestError.message
+                      : 'Open your phone settings to review Makazi Go notification permissions.');
+                  });
+                }}
+                style={styles.deviceSettingsButton}>
+                <Text style={[styles.secondaryText, { color: theme.tint }]}>Check phone notification settings</Text>
               </AnimatedPressable>
               {pushMessage ? (
                 <Text accessibilityRole="alert" style={[styles.pushMessage, { color: theme.textMuted }]}>{pushMessage}</Text>
@@ -567,6 +583,7 @@ const styles = StyleSheet.create({
   invitationActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   actionText: { color: '#086747', fontSize: 13, fontWeight: '700' },
   primaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, borderRadius: 11, backgroundColor: '#087f5b' },
+  deviceSettingsButton: { minHeight: 40, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   emptyCard: { alignItems: 'center', padding: 24, borderRadius: 20, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 7 },
   pushCard: { padding: 16, borderRadius: 20, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff', gap: 8, shadowColor: '#06372b', shadowOpacity: 0.06, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 2 },

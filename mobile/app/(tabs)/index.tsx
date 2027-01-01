@@ -808,6 +808,9 @@ export default function ExploreScreen() {
         {featuredListings.length ? (
           <View style={styles.featuredFeed}>
             <Text style={[styles.featuredHeading, { color: theme.text }]}>Picked for you</Text>
+            <Text style={[styles.featuredDescription, { color: theme.textMuted }]}>
+              Suggestions improve from the homes you like, save, view, and search.
+            </Text>
             <ScrollView
               horizontal
               contentContainerStyle={styles.featuredRow}
@@ -1334,7 +1337,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   featuredFeed: { marginHorizontal: 0, marginTop: 8, marginBottom: 18 },
-  featuredHeading: { marginHorizontal: 16, marginBottom: 10, fontSize: 18, fontWeight: '800' },
+  featuredHeading: { marginHorizontal: 16, marginBottom: 4, fontSize: 18, fontWeight: '800' },
+  featuredDescription: { marginHorizontal: 16, marginBottom: 10, fontSize: 12, lineHeight: 17 },
   featuredRow: { paddingHorizontal: 0 },
   featuredCard: { width: 310 },
   quickNav: {

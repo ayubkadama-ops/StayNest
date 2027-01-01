@@ -12,8 +12,10 @@ import {
 import { Link, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { SymbolView } from 'expo-symbols';
 
 import { useAuth } from '@/components/AuthProvider';
+import RoleAvatar from '@/components/RoleAvatar';
 import { Text, View } from '@/components/Themed';
 import {
   getConversationMessages,
@@ -21,6 +23,7 @@ import {
   reportUser,
   sendMessage,
   setUserBlocked,
+  resolveMediaUrl,
   type ConversationMessage,
 } from '@/constants/marketplaceApi';
 
@@ -211,6 +214,7 @@ export default function ConversationScreen() {
         createdAt: new Date().toISOString(),
         firstName: user.firstName,
         lastName: user.lastName,
+        profileImageUrl: user.profileImageUrl || user.avatarUrl,
       };
       setMessages((current) => current.some((message) => message.id === receipt.messageId)
         ? current
@@ -243,7 +247,7 @@ export default function ConversationScreen() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
-      <Stack.Screen options={{ title: displayName, headerShown: true }} />
+      <Stack.Screen options={{ title: displayName, headerShown: false }} />
       <StatusBar style="dark" />
       {sessionLoading || loading ? (
         <View style={styles.centered}>
@@ -281,17 +285,30 @@ export default function ConversationScreen() {
             {historyError ? <Text accessibilityRole="alert" style={styles.error}>{historyError}</Text> : null}
             {messages.length ? messages.map((message) => {
               const isMine = message.senderId === user.id;
+              const senderName = [message.firstName, message.lastName].filter(Boolean).join(' ') || displayName;
               return (
                 <View key={message.id} style={[styles.messageRow, isMine ? styles.mineRow : styles.theirsRow]}>
+                  {!isMine ? (
+                    <RoleAvatar
+                      imageUrl={resolveMediaUrl(message.profileImageUrl, 96)}
+                      name={senderName}
+                      size={28}
+                    />
+                  ) : null}
                   <View style={[styles.bubble, isMine ? styles.mineBubble : styles.theirBubble]}>
                     {!isMine ? (
-                      <Text style={styles.sender}>
-                        {[message.firstName, message.lastName].filter(Boolean).join(' ') || displayName}
-                      </Text>
+                      <Text style={styles.sender}>{senderName}</Text>
                     ) : null}
                     <Text style={[styles.messageBody, isMine && styles.mineText]}>{message.body}</Text>
                     <Text style={[styles.messageDate, isMine && styles.mineDate]}>{formatMessageDate(message.createdAt)}</Text>
                   </View>
+                  {isMine ? (
+                    <RoleAvatar
+                      imageUrl={resolveMediaUrl(message.profileImageUrl, 96)}
+                      name={senderName}
+                      size={28}
+                    />
+                  ) : null}
                 </View>
               );
             }) : (
@@ -330,22 +347,25 @@ export default function ConversationScreen() {
               accessibilityLabel="Write a message"
               editable={!blocked}
               maxLength={2000}
-              multiline
+              returnKeyType="send"
+              onSubmitEditing={() => void submitMessage()}
               onChangeText={setDraft}
               placeholder={`Write a respectful message to ${displayName}`}
               placeholderTextColor="#68796f"
               style={styles.input}
-              textAlignVertical="top"
               value={draft}
             />
             <View style={styles.composerFooter}>
               <Text style={styles.characterCount}>{draft.length}/2,000</Text>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="Send message"
                 disabled={!draft.trim() || sending || recipientId === null || blocked}
                 onPress={() => void submitMessage()}
-                style={[styles.primaryButton, (!draft.trim() || sending || recipientId === null || blocked) && styles.disabled]}>
-                <Text style={styles.primaryText}>{sending ? 'Sending…' : 'Send message'}</Text>
+                style={[styles.sendButton, (!draft.trim() || sending || recipientId === null || blocked) && styles.disabled]}>
+                {sending
+                  ? <ActivityIndicator color="#ffffff" size="small" />
+                  : <SymbolView name={{ ios: 'paperplane.fill', android: 'send', web: 'send' }} size={19} tintColor="#ffffff" />}
               </Pressable>
             </View>
           </View>
@@ -358,10 +378,10 @@ export default function ConversationScreen() {
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: '#f5f7f5' },
   messageList: { flexGrow: 1, padding: 16, paddingBottom: 10, gap: 10 },
-  messageRow: { width: '100%', flexDirection: 'row' },
+  messageRow: { width: '100%', flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   mineRow: { justifyContent: 'flex-end' },
   theirsRow: { justifyContent: 'flex-start' },
-  bubble: { maxWidth: '88%', padding: 12, borderRadius: 14, gap: 6 },
+  bubble: { maxWidth: '78%', padding: 12, borderRadius: 14, gap: 6 },
   mineBubble: { backgroundColor: '#087f5b', borderBottomRightRadius: 4 },
   theirBubble: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce8df', borderBottomLeftRadius: 4 },
   sender: { color: '#086747', fontSize: 12, fontWeight: '800' },
@@ -377,10 +397,11 @@ const styles = StyleSheet.create({
   safetyText: { color: '#785050', fontSize: 13, fontWeight: '700' },
   reportText: { color: '#705714', fontSize: 13, fontWeight: '700' },
   blockNotice: { marginBottom: 6, color: '#785050', fontSize: 13, lineHeight: 19 },
-  input: { minHeight: 72, maxHeight: 140, padding: 12, borderWidth: 1, borderColor: '#dce8df', borderRadius: 12, color: '#173222', fontSize: 15 },
+  input: { minHeight: 48, maxHeight: 52, flex: 1, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderColor: '#dce8df', borderRadius: 12, color: '#173222', fontSize: 15 },
   composerFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   characterCount: { color: '#68796f', fontSize: 12 },
   primaryButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 8, paddingHorizontal: 16, borderRadius: 11, backgroundColor: '#087f5b' },
+  sendButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginTop: 8, paddingHorizontal: 0, borderRadius: 24, backgroundColor: '#087f5b' },
   primaryText: { color: '#fff', fontSize: 14, fontWeight: '700' },
   disabled: { opacity: 0.55 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },

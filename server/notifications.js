@@ -161,6 +161,7 @@ async function deliverExpoPush(userId, { title, body, data }) {
         data,
         sound: 'default',
         priority: 'high',
+        ttl: 60 * 60 * 24,
         channelId: 'makazi-go-updates'
       })))
     });

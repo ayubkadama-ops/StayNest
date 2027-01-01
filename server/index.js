@@ -3194,15 +3194,18 @@ app.get('/api/messages', requireAuth, async (req, res, next) => {
         other.id otherUserId,
         COALESCE(NULLIF(otherProfile.display_name,''), NULLIF(CONCAT_WS(' ', NULLIF(otherProfile.first_name,''), NULLIF(otherProfile.last_name,'')),''), other.email) otherDisplayName,
         otherProfile.first_name otherFirstName, otherProfile.last_name otherLastName,
+        COALESCE(NULLIF(otherAgentProfile.profile_image_url,''), otherProfile.avatar_url) otherProfileImageUrl,
         SUM(CASE WHEN m.sender_user_id<>? AND m.created_at>COALESCE(member.last_read_at,'1000-01-01') THEN 1 ELSE 0 END) unread
        FROM conversations c
        JOIN conversation_members member ON member.conversation_id=c.id AND member.user_id=?
        JOIN conversation_members otherMember ON otherMember.conversation_id=c.id AND otherMember.user_id<>?
        JOIN users other ON other.id=otherMember.user_id
        LEFT JOIN user_profiles otherProfile ON otherProfile.user_id=other.id
+       LEFT JOIN agent_profiles otherAgentProfile ON otherAgentProfile.user_id=other.id
        LEFT JOIN messages m ON m.conversation_id=c.id AND m.deleted_at IS NULL AND m.created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY
        GROUP BY c.id, c.created_at, other.id, other.email, otherProfile.display_name,
-        otherProfile.first_name, otherProfile.last_name, member.last_read_at
+        otherProfile.first_name, otherProfile.last_name, otherProfile.avatar_url,
+        otherAgentProfile.profile_image_url, member.last_read_at
        HAVING MAX(m.created_at) IS NOT NULL
        ORDER BY lastMessageAt DESC, c.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       [req.session.user.id, req.session.user.id, req.session.user.id]
@@ -3235,8 +3238,11 @@ app.get('/api/messages/:conversationId', requireAuth, async (req, res, next) => 
     const [messages] = await pool.execute(
       `SELECT m.id, m.body, m.sender_user_id senderId, m.created_at createdAt,
         COALESCE(NULLIF(p.first_name,''), u.email, 'Makazi Go member') firstName,
-        COALESCE(p.last_name,'') lastName
-       FROM messages m JOIN users u ON u.id=m.sender_user_id LEFT JOIN user_profiles p ON p.user_id=u.id
+        COALESCE(p.last_name,'') lastName,
+        COALESCE(NULLIF(ap.profile_image_url,''), p.avatar_url) profileImageUrl
+       FROM messages m JOIN users u ON u.id=m.sender_user_id
+       LEFT JOIN user_profiles p ON p.user_id=u.id
+       LEFT JOIN agent_profiles ap ON ap.user_id=u.id
        WHERE m.conversation_id=? AND m.deleted_at IS NULL AND m.created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY ORDER BY m.created_at DESC LIMIT ${limit} OFFSET ${offset}`,
       [conversationId]
     );
@@ -6343,17 +6349,44 @@ app.delete('/api/listings/:id/save', requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.get('/api/account/saved-listings', requireAuth, requireRole('tenant'), async (req, res, next) => {
+app.delete('/api/listings/:id/wishlist', requireAuth, async (req, res, next) => {
+  try {
+    const listingId = positiveId(req.params.id);
+    if (!listingId) return res.status(400).json({ error: 'Choose a valid listing' });
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.execute('DELETE FROM saved_listings WHERE user_id=? AND listing_id=?', [req.session.user.id, listingId]);
+      await connection.execute('DELETE FROM listing_likes WHERE user_id=? AND listing_id=?', [req.session.user.id, listingId]);
+      await connection.commit();
+    } catch (error) {
+      try { await connection.rollback(); } catch (rollbackError) { error.rollbackError = rollbackError; }
+      throw error;
+    } finally {
+      connection.release();
+    }
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
+app.get('/api/account/saved-listings', requireAuth, async (req, res, next) => {
   try {
     const [listings] = await pool.execute(
       `SELECT l.id, l.title, l.city, l.neighborhood, l.currency, l.transaction_type transactionType,
         l.sale_price salePrice, l.nightly_price nightlyPrice, l.monthly_price monthlyPrice,
         l.yearly_price yearlyPrice, l.average_rating rating, l.review_count reviewCount,
         l.status listingStatus,
+        EXISTS(SELECT 1 FROM listing_likes ll WHERE ll.user_id=? AND ll.listing_id=l.id) liked,
         (SELECT lm.public_url FROM listing_media lm WHERE lm.listing_id=l.id ORDER BY lm.is_cover DESC, lm.sort_order ASC LIMIT 1) coverUrl
-       FROM saved_listings s JOIN listings l ON l.id=s.listing_id
-       WHERE s.user_id=? AND l.deleted_at IS NULL ORDER BY s.created_at DESC`,
-      [req.session.user.id]
+       FROM listings l
+       LEFT JOIN saved_listings s ON s.user_id=? AND s.listing_id=l.id
+       WHERE (s.listing_id IS NOT NULL OR EXISTS(
+         SELECT 1 FROM listing_likes ll WHERE ll.user_id=? AND ll.listing_id=l.id
+       )) AND l.deleted_at IS NULL
+       ORDER BY GREATEST(COALESCE(s.created_at,'1000-01-01'),
+         COALESCE((SELECT ll.created_at FROM listing_likes ll
+           WHERE ll.user_id=? AND ll.listing_id=l.id LIMIT 1),'1000-01-01')) DESC`,
+      [req.session.user.id, req.session.user.id, req.session.user.id, req.session.user.id]
     );
     res.json({ listings });
   } catch (error) { next(error); }

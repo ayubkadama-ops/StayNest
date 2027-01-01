@@ -132,6 +132,7 @@ export type SavedListing = {
   yearlyPrice: number | null;
   rating: number | null;
   reviewCount: number | null;
+  liked: boolean;
   listingStatus: string;
   coverUrl: string | null;
 };
@@ -693,6 +694,7 @@ export type MessageConversation = {
   id: number;
   otherUserId: number;
   otherDisplayName: string;
+  otherProfileImageUrl: string | null;
   lastMessage: string;
   lastMessageAt: string | null;
   unread: number;
@@ -705,6 +707,7 @@ export type ConversationMessage = {
   createdAt: string;
   firstName: string;
   lastName: string;
+  profileImageUrl: string | null;
 };
 
 export type SystemNotification = {
@@ -2229,6 +2232,7 @@ export async function getMessageConversations(page = 1): Promise<{ conversations
         otherDisplayName: otherDisplayName?.trim()
           || [otherFirstName, otherLastName].filter(Boolean).join(' ')
           || 'Makazi Go member',
+        otherProfileImageUrl: nullableString(value.otherProfileImageUrl, 'conversation member profile photo'),
         lastMessage: nullableString(value.lastMessage, 'last message') ?? '',
         lastMessageAt: nullableString(value.lastMessageAt, 'last message date'),
         unread: requiredCount(value.unread, 'unread messages'),
@@ -2267,6 +2271,7 @@ export async function getConversationMessages(
         createdAt,
         firstName: nullableString(value.firstName, 'message sender first name') ?? '',
         lastName: nullableString(value.lastName, 'message sender last name') ?? '',
+        profileImageUrl: nullableString(value.profileImageUrl, 'message sender profile photo'),
       };
     }),
     page: responsePage ?? page,
@@ -2551,6 +2556,13 @@ export async function setListingSaved(listingId: number, saved: boolean): Promis
     return;
   }
   await deleteJson(`/api/listings/${listingId}/save`);
+}
+
+export async function removeListingFromWishlist(listingId: number): Promise<void> {
+  if (!Number.isSafeInteger(listingId) || listingId < 1) {
+    throw new Error('Choose a valid property.');
+  }
+  await deleteJson(`/api/listings/${listingId}/wishlist`);
 }
 
 export async function setListingLiked(listingId: number, liked: boolean): Promise<void> {
@@ -3805,6 +3817,7 @@ export async function getSavedListings(): Promise<SavedListing[]> {
       yearlyPrice: nullableNumber(value.yearlyPrice, 'saved property yearly price'),
       rating: nullableNumber(value.rating, 'saved property rating'),
       reviewCount: nullableNumber(value.reviewCount, 'saved property review count'),
+      liked: value.liked === true || value.liked === 1,
       listingStatus,
       coverUrl: nullableString(value.coverUrl, 'saved property cover image'),
     };

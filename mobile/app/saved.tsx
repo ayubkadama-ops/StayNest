@@ -15,8 +15,8 @@ import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
 import {
   getSavedListings,
+  removeListingFromWishlist,
   resolveMediaUrl,
-  setListingSaved,
   type SavedListing,
 } from '@/constants/marketplaceApi';
 
@@ -67,7 +67,7 @@ export default function SavedPropertiesScreen() {
 
   useEffect(() => {
     if (sessionLoading) return;
-    if (user?.roles.includes('tenant')) void loadSavedListings();
+    if (user) void loadSavedListings();
     else {
       requestVersion.current += 1;
       setListings([]);
@@ -81,7 +81,7 @@ export default function SavedPropertiesScreen() {
     setWorkingId(listingId);
     setError(null);
     try {
-      await setListingSaved(listingId, false);
+      await removeListingFromWishlist(listingId);
       setListings((current) => current.filter((listing) => listing.id !== listingId));
     } catch (requestError: unknown) {
       setError(requestError instanceof Error ? requestError.message : 'The property could not be removed.');
@@ -98,17 +98,17 @@ export default function SavedPropertiesScreen() {
         contentContainerStyle={styles.content}
         refreshControl={(
           <RefreshControl
-            enabled={user?.roles.includes('tenant') === true}
+            enabled={Boolean(user)}
             onRefresh={() => {
-              if (user?.roles.includes('tenant')) void loadSavedListings(true);
+              if (user) void loadSavedListings(true);
             }}
             refreshing={refreshing}
             tintColor="#087f5b"
           />
         )}
         keyboardShouldPersistTaps="handled">
-        <Text accessibilityRole="header" style={styles.title}>Saved properties</Text>
-        <Text style={styles.intro}>Keep the properties you want to compare or revisit in one place.</Text>
+        <Text accessibilityRole="header" style={styles.title}>Saved homes</Text>
+        <Text style={styles.intro}>Keep liked and saved properties together to compare or revisit.</Text>
 
         {error ? (
           <View accessibilityRole="alert" style={styles.errorCard}>
@@ -124,14 +124,14 @@ export default function SavedPropertiesScreen() {
             <ActivityIndicator color="#087f5b" size="large" />
             <Text style={styles.intro}>Loading saved properties…</Text>
           </View>
-        ) : !user?.roles.includes('tenant') ? (
+        ) : !user ? (
           <View style={styles.card}>
-            <Text style={styles.intro}>Sign in with a tenant account to see saved properties.</Text>
+            <Text style={styles.intro}>Sign in to see properties you liked or saved.</Text>
           </View>
         ) : listings.length === 0 ? (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>No saved properties yet</Text>
-            <Text style={styles.intro}>Use Save on a property card or its details page to add it here.</Text>
+            <Text style={styles.cardTitle}>No saved homes yet</Text>
+            <Text style={styles.intro}>Like or save a property to add it here.</Text>
           </View>
         ) : listings.map((listing) => {
           const imageUri = resolveMediaUrl(listing.coverUrl, 900);
@@ -148,6 +148,7 @@ export default function SavedPropertiesScreen() {
                         {[listing.city, listing.neighborhood].filter(Boolean).join(' · ') || 'Location not listed'}
                       </Text>
                       <Text numberOfLines={2} style={styles.cardTitle}>{listing.title}</Text>
+                      {listing.liked ? <Text style={styles.likedTag}>Liked</Text> : null}
                       <Text style={styles.price}>{priceLabel(listing)}</Text>
                       {listing.rating !== null ? (
                         <Text style={styles.rating}>
@@ -166,6 +167,7 @@ export default function SavedPropertiesScreen() {
                       {[listing.city, listing.neighborhood].filter(Boolean).join(' · ') || 'Location not listed'}
                     </Text>
                     <Text numberOfLines={2} style={styles.cardTitle}>{listing.title}</Text>
+                    {listing.liked ? <Text style={styles.likedTag}>Liked</Text> : null}
                     <Text style={styles.unavailable}>This property is not currently available.</Text>
                   </View>
                 </>
@@ -175,7 +177,7 @@ export default function SavedPropertiesScreen() {
                 disabled={busy}
                 onPress={() => void removeSavedListing(listing.id)}
                 style={[styles.removeButton, busy && styles.disabled]}>
-                {busy ? <ActivityIndicator color="#176b48" /> : <Text style={styles.secondaryText}>Remove from saved</Text>}
+                {busy ? <ActivityIndicator color="#176b48" /> : <Text style={styles.secondaryText}>Remove from wishlist</Text>}
               </Pressable>
             </View>
           );
@@ -203,6 +205,7 @@ const styles = StyleSheet.create({
   card: { overflow: 'hidden', marginTop: 16, borderRadius: 16, borderWidth: 1, borderColor: '#dce8df', backgroundColor: '#fff' },
   cardBody: { padding: 15 },
   cardTitle: { marginTop: 5, color: '#173222', fontSize: 17, lineHeight: 22, fontWeight: '800' },
+  likedTag: { alignSelf: 'flex-start', marginTop: 7, color: '#087f5b', fontSize: 12, fontWeight: '800' },
   location: { color: '#61736c', fontSize: 13 },
   price: { marginTop: 10, color: '#087f5b', fontSize: 15, fontWeight: '800' },
   rating: { marginTop: 6, color: '#53665b', fontSize: 13 },

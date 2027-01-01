@@ -47,6 +47,9 @@ export default function SettingsTabScreen() {
   const canSwitch = Boolean(user && !user.isSubAgent && hasOwnerRole && hasAgentRole);
   const activeRole = user?.activeRole;
   const professionalRole = user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role)) === true;
+  const canViewBookingRequests = Boolean(
+    professionalRole && user && (!user.isSubAgent || user.permissions.includes('bookings.view')),
+  );
   const workspaceHref: Href = activeRole === 'property_owner' ? '/owner-workspace' : '/agent';
   const workspaceName = activeRole === 'property_owner' ? 'Owner workspace' : 'Agent workspace';
   const profileHref: Href = activeRole === 'tenant'
@@ -98,7 +101,7 @@ export default function SettingsTabScreen() {
       {
         title: 'Your activity',
         links: [
-          { label: 'Bookings', href: '/bookings', icon: icons.calendar },
+          { label: 'Bookings made', href: '/bookings', icon: icons.calendar },
           { label: 'Saved homes', href: '/saved', icon: icons.saved },
           { label: 'Saved searches', href: '/search-alerts', icon: icons.search },
           { label: 'Reviews', href: '/reviews', icon: icons.review },
@@ -109,6 +112,9 @@ export default function SettingsTabScreen() {
         title: 'Professional tools',
         links: [
           { label: workspaceName, href: workspaceHref, icon: activeRole === 'property_owner' ? icons.owner : icons.agent },
+          ...(canViewBookingRequests
+            ? [{ label: 'Booking requests', href: '/agent?section=bookings' as Href, icon: icons.calendar }]
+            : []),
           ...(activeRole === 'agent'
             ? [{ label: 'Organizations and invitations', href: '/agent-organization-invitations' as Href, icon: icons.organization }]
             : activeRole === 'property_owner'

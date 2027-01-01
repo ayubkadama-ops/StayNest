@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppState, Image, Platform, StyleSheet } from 'react-native';
+import { Alert, AppState, Image, Platform, StyleSheet } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { usePathname, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,13 +13,20 @@ import { getSystemNotificationUnreadCount } from '@/constants/marketplaceApi';
 import { Text, View } from '@/components/Themed';
 
 export default function TopBarActions() {
-  const { user } = useAuth();
+  const { user, switchActiveRole } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const colorScheme = useColorScheme();
   const theme = Colors[colorScheme];
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [switchingRole, setSwitchingRole] = useState(false);
+  const canSwitchRole = Boolean(
+    user
+      && !user.isSubAgent
+      && user.roles.includes('agent')
+      && user.roles.includes('property_owner'),
+  );
 
   useEffect(() => {
     let active = true;
@@ -58,6 +65,25 @@ export default function TopBarActions() {
     };
   }, [user?.id]);
 
+  const switchRole = async () => {
+    if (!user || !canSwitchRole || switchingRole) return;
+    const nextRole = user.activeRole === 'agent' ? 'property_owner' : 'agent';
+    setSwitchingRole(true);
+    try {
+      await switchActiveRole(nextRole);
+      router.replace(nextRole === 'agent' ? '/agent' : '/owner-workspace');
+    } catch (error) {
+      Alert.alert(
+        'Workspace could not be switched',
+        error instanceof Error ? error.message : 'Please try again.',
+      );
+    } finally {
+      setSwitchingRole(false);
+    }
+  };
+
+  if (/^\/(messages|conversation)(\/|$)/.test(pathname)) return null;
+
   return (
     <View pointerEvents="box-none" style={[styles.layer, { top: insets.top + 6 }]}>
       <GlassSurface
@@ -83,6 +109,20 @@ export default function TopBarActions() {
           backgroundColor: colorScheme === 'dark' ? 'rgba(8,26,20,0.64)' : 'rgba(255,255,255,0.72)',
           borderColor: theme.surfaceBorder,
         }]}>
+        {canSwitchRole ? (
+          <AnimatedPressable
+            accessibilityLabel={user?.activeRole === 'agent' ? 'Switch to owner workspace' : 'Switch to agent workspace'}
+            accessibilityRole="button"
+            disabled={switchingRole}
+            onPress={() => void switchRole()}
+            style={styles.action}>
+            <SymbolView
+              name={{ ios: 'arrow.left.arrow.right', android: 'swap_horiz', web: 'swap_horiz' }}
+              size={21}
+              tintColor={switchingRole ? theme.textMuted : theme.text}
+            />
+          </AnimatedPressable>
+        ) : null}
         <AnimatedPressable
           accessibilityLabel={unreadNotifications > 0
             ? `Notifications, ${unreadNotifications} unread`

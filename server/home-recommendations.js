@@ -6,9 +6,14 @@ const SIMILAR_LISTING = `(
 
 function savedSimilarity(userId) {
   return `EXISTS (
-    SELECT 1 FROM saved_listings saved
-    JOIN listings preference ON preference.id=saved.listing_id
-    WHERE saved.user_id=${userId} AND preference.id<>l.id
+    SELECT 1 FROM listings preference
+    WHERE preference.id<>l.id
+      AND (
+        EXISTS (SELECT 1 FROM saved_listings saved
+          WHERE saved.user_id=${userId} AND saved.listing_id=preference.id)
+        OR EXISTS (SELECT 1 FROM listing_likes liked
+          WHERE liked.user_id=${userId} AND liked.listing_id=preference.id)
+      )
       AND ${SIMILAR_LISTING}
   )`;
 }
@@ -100,9 +105,13 @@ function priceAffinityJoin(userId) {
         WHEN preference.transaction_type='stay' THEN preference.nightly_price
         ELSE NULL
       END) averagePrice
-    FROM saved_listings saved
-    JOIN listings preference ON preference.id=saved.listing_id
-    WHERE saved.user_id=${userId}
+    FROM listings preference
+    WHERE (
+        EXISTS (SELECT 1 FROM saved_listings saved
+          WHERE saved.user_id=${userId} AND saved.listing_id=preference.id)
+        OR EXISTS (SELECT 1 FROM listing_likes liked
+          WHERE liked.user_id=${userId} AND liked.listing_id=preference.id)
+      )
       AND preference.status='published' AND preference.deleted_at IS NULL
       AND (preference.sale_price IS NOT NULL OR preference.monthly_price IS NOT NULL
         OR preference.yearly_price IS NOT NULL OR preference.nightly_price IS NOT NULL)
@@ -181,9 +190,9 @@ export function buildListingRanking(sort, {
   const priceFit = safeUserId ? PRICE_FIT_SCORE : '0';
   const reasonSql = `CASE
     WHEN ${availabilityRequested ? 'TRUE' : 'FALSE'} THEN 'Available for your selected dates'
-    WHEN ${priceFit}>0.65 THEN 'Close to prices of homes you saved'
+    WHEN ${priceFit}>0.65 THEN 'Close to prices of homes you liked or saved'
     WHEN ${locationMatch} THEN 'Near your area'
-    WHEN ${saved} THEN 'Similar to homes you saved'
+    WHEN ${saved} THEN 'Similar to homes you liked or saved'
     WHEN ${viewed} THEN 'Based on homes you viewed'
     WHEN ${searchInterest} THEN 'Matches your recent searches'
     ELSE 'Popular with home seekers'

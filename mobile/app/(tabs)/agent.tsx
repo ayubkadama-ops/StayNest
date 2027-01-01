@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -56,8 +56,10 @@ function featureRows(features: unknown) {
 }
 
 export default function AgentWorkspaceScreen() {
-  const params = useLocalSearchParams<{ audience?: string | string[]; bookingId?: string | string[] }>();
+  const params = useLocalSearchParams<{ audience?: string | string[]; bookingId?: string | string[]; section?: string | string[] }>();
   const { user, loading: sessionLoading, error: sessionError } = useAuth();
+  const rawSection = Array.isArray(params.section) ? params.section[0] : params.section;
+  const requestedSection = rawSection === 'bookings' ? 'bookings' : null;
   const rawBookingId = Array.isArray(params.bookingId) ? params.bookingId[0] : params.bookingId;
   const parsedBookingId = rawBookingId && /^[1-9]\d*$/.test(rawBookingId) ? Number(rawBookingId) : null;
   const requestedBookingId = parsedBookingId !== null && Number.isSafeInteger(parsedBookingId)
@@ -84,6 +86,8 @@ export default function AgentWorkspaceScreen() {
   const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
   const [busyListingId, setBusyListingId] = useState<number | null>(null);
   const [busyPlanKey, setBusyPlanKey] = useState<string | null>(null);
+  const [bookingsSectionY, setBookingsSectionY] = useState<number | null>(null);
+  const workspaceScroll = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const canUseWorkspace = user?.roles.some((role) => ['agent', 'property_owner', 'agency', 'developer'].includes(role)) === true;
   const professionalAudiences = [...new Set(user?.roles.map((role) => audienceByRole[role]).filter(Boolean) ?? [])];
@@ -96,6 +100,14 @@ export default function AgentWorkspaceScreen() {
   const canViewBookings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('bookings.view'));
   const canManageBookings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('bookings.manage'));
   const canManageProfile = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('profile.manage'));
+
+  useEffect(() => {
+    if (requestedSection !== 'bookings' || bookingsSectionY === null || summaryLoading || listingsLoading) return undefined;
+    const timeout = setTimeout(() => {
+      workspaceScroll.current?.scrollTo({ y: Math.max(0, bookingsSectionY - 12), animated: true });
+    }, 0);
+    return () => clearTimeout(timeout);
+  }, [bookingsSectionY, listingsLoading, requestedSection, summaryLoading]);
 
   useEffect(() => {
     if (sessionLoading) return;
@@ -308,6 +320,7 @@ export default function AgentWorkspaceScreen() {
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <StatusBar style="dark" />
       <ScrollView
+        ref={workspaceScroll}
         contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl
@@ -593,12 +606,19 @@ export default function AgentWorkspaceScreen() {
               ) : null}
             </View>
 
-            <View style={styles.section}>
+            <View
+              style={styles.section}
+              onLayout={(event) => setBookingsSectionY(event.nativeEvent.layout.y)}>
               <View style={styles.sectionHeading}>
                 <View>
                   <Text style={styles.eyebrow}>Customer requests</Text>
                   <Text accessibilityRole="header" style={styles.sectionTitle}>Booking requests</Text>
                 </View>
+                <Link href="/bookings" asChild>
+                  <Pressable accessibilityRole="button" style={styles.sectionAction}>
+                    <Text style={styles.sectionActionText}>Bookings made</Text>
+                  </Pressable>
+                </Link>
               </View>
               {actionError ? <ErrorCard message={actionError} /> : null}
               {!canViewBookings ? (
@@ -949,6 +969,20 @@ const styles = StyleSheet.create({
     fontSize: 24,
     lineHeight: 29,
     fontWeight: '800',
+  },
+  sectionAction: {
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: '#b7cec2',
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.78)',
+  },
+  sectionActionText: {
+    color: '#176b48',
+    fontSize: 12,
+    fontWeight: '700',
   },
   refreshButton: {
     paddingHorizontal: 10,

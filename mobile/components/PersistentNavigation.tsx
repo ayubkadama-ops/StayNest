@@ -28,13 +28,13 @@ const navigationItems = [
 ] as const;
 
 const adminNavigationItems = [
-  { key: 'dashboard', label: 'Founder dashboard', icon: { ios: 'square.grid.2x2.fill', android: 'dashboard', web: 'dashboard' }, href: '/admin?section=dashboard' as Href },
-  { key: 'users', label: 'People and access', icon: { ios: 'person.3.fill', android: 'groups', web: 'groups' }, href: '/admin-users' as Href },
-  { key: 'roles', label: 'Role and security', icon: { ios: 'lock.shield.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }, href: '/admin-settings?section=permissions' as Href },
-  { key: 'agents', label: 'Agent approval', icon: { ios: 'checkmark.shield.fill', android: 'verified_user', web: 'verified_user' }, href: '/admin-agent-verifications' as Href },
-  { key: 'businesses', label: 'Organizations', icon: { ios: 'building.2.fill', android: 'business', web: 'business' }, href: '/admin-operations?section=businesses' as Href },
-  { key: 'listings', label: 'Listing moderation', icon: { ios: 'house.fill', android: 'fact_check', web: 'fact_check' }, href: '/admin?section=listings' as Href },
-  { key: 'identity', label: 'Identity checks and accounts', icon: { ios: 'person.text.rectangle.fill', android: 'badge', web: 'badge' }, href: '/admin-operations?section=verifications' as Href },
+  { key: 'dashboard', label: 'Founder dashboard', shortLabel: 'Home', icon: { ios: 'square.grid.2x2.fill', android: 'dashboard', web: 'dashboard' }, href: '/admin?section=dashboard' as Href },
+  { key: 'users', label: 'People and access', shortLabel: 'Users', icon: { ios: 'person.3.fill', android: 'groups', web: 'groups' }, href: '/admin-users' as Href },
+  { key: 'roles', label: 'Role and security', shortLabel: 'Roles', icon: { ios: 'lock.shield.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }, href: '/admin-settings?section=permissions' as Href },
+  { key: 'agents', label: 'Agent approval', shortLabel: 'Agents', icon: { ios: 'checkmark.shield.fill', android: 'verified_user', web: 'verified_user' }, href: '/admin-agent-verifications' as Href },
+  { key: 'businesses', label: 'Organizations', shortLabel: 'Orgs', icon: { ios: 'building.2.fill', android: 'business', web: 'business' }, href: '/admin-operations?section=businesses' as Href },
+  { key: 'listings', label: 'Listing moderation', shortLabel: 'Listings', icon: { ios: 'house.fill', android: 'fact_check', web: 'fact_check' }, href: '/admin?section=listings' as Href },
+  { key: 'identity', label: 'Identity checks and accounts', shortLabel: 'Identity', icon: { ios: 'person.text.rectangle.fill', android: 'badge', web: 'badge' }, href: '/admin-operations?section=verifications' as Href },
 ] as const;
 
 function activeAdminNavigationKey(routeName: string | undefined, section: string | undefined): string | null {
@@ -171,8 +171,11 @@ export default function PersistentNavigation() {
                   borderWidth: 1,
                 }]}>
                 <View style={styles.navIconWrap}>
-                  <SymbolView name={item.icon} size={24} tintColor={selected ? theme.tint : theme.tabIconDefault} />
+                  <SymbolView name={item.icon} size={21} tintColor={selected ? theme.tint : theme.tabIconDefault} />
                 </View>
+                <Text numberOfLines={1} style={[styles.navLabel, { color: selected ? theme.tint : theme.textMuted }]}>
+                  {item.shortLabel}
+                </Text>
               </AnimatedPressable>
             );
           })}
@@ -257,6 +260,9 @@ export default function PersistentNavigation() {
                   </View>
                 ) : null}
               </View>
+              <Text numberOfLines={1} style={[styles.navLabel, { color: selected ? theme.tint : theme.textMuted }]}>
+                {item.label}
+              </Text>
             </AnimatedPressable>
           );
         })}
@@ -277,7 +283,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   bar: {
-    height: 58,
+    height: 68,
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 22,
@@ -294,21 +300,26 @@ const styles = StyleSheet.create({
   },
   adminItem: {
     flex: 1,
-    height: 50,
-    marginHorizontal: 3,
+    height: 60,
+    minWidth: 0,
+    marginHorizontal: 1,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 18,
+    gap: 2,
   },
   item: {
     flex: 1,
-    height: 50,
-    marginHorizontal: 3,
+    height: 60,
+    minWidth: 0,
+    marginHorizontal: 1,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 18,
+    gap: 2,
   },
   navIconWrap: { position: 'relative', alignItems: 'center', justifyContent: 'center' },
+  navLabel: { maxWidth: '100%', fontSize: 9, lineHeight: 11, fontWeight: '700', textAlign: 'center' },
   unreadBadge: {
     position: 'absolute',
     top: -8,
