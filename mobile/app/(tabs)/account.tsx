@@ -24,6 +24,7 @@ import { playHaptic } from '@/constants/haptics';
 import {
   changeAccountPassword,
   exchangeGoogleAuth,
+  getOwnerDashboard,
   requestPasswordReset,
   resolveMediaUrl,
 } from '@/constants/marketplaceApi';
@@ -70,12 +71,42 @@ export default function AccountScreen() {
   const [busy, setBusy] = useState(false);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [ownerIdentityStatus, setOwnerIdentityStatus] = useState<string | null>(null);
+  const [ownerIdentityError, setOwnerIdentityError] = useState<string | null>(null);
+  const [ownerIdentityRetry, setOwnerIdentityRetry] = useState(0);
   const avatarUrl = resolveMediaUrl(user?.profileImageUrl ?? user?.avatarUrl ?? null, 128);
   const hasProfessionalRole = Boolean(user?.roles.some((role) => (
     ['agent', 'property_owner', 'agency', 'developer'].includes(role)
   )));
+  const usesOwnerIdentityStatus = user?.roles.includes('property_owner') === true
+    && (user.activeRole === 'property_owner' || user.activeRole === null);
   const canManageProfessionalProfile = hasProfessionalRole
     && (!user?.isSubAgent || user.permissions.includes('profile.manage'));
+
+  useEffect(() => {
+    if (!user || !usesOwnerIdentityStatus) {
+      setOwnerIdentityStatus(null);
+      setOwnerIdentityError(null);
+      return undefined;
+    }
+
+    let active = true;
+    setOwnerIdentityStatus(null);
+    setOwnerIdentityError(null);
+    void getOwnerDashboard()
+      .then((dashboard) => {
+        if (active) setOwnerIdentityStatus(dashboard.identity.status);
+      })
+      .catch((requestError: unknown) => {
+        if (active) {
+          setOwnerIdentityError(requestError instanceof Error
+            ? requestError.message
+            : 'Owner identity approval could not be checked.');
+        }
+      });
+
+    return () => { active = false; };
+  }, [ownerIdentityRetry, user?.id, user?.activeRole, usesOwnerIdentityStatus]);
 
   const finishSignIn = async (signedInUser: SessionUser) => {
     void playHaptic('success');
@@ -399,14 +430,30 @@ export default function AccountScreen() {
             {user.isSubAgent ? (
               <Text style={styles.bodyText}>Sub-agent access follows your assigned permissions.</Text>
             ) : null}
-            {hasProfessionalRole && user.professionalApprovalStatus
-              && user.professionalApprovalStatus !== 'approved' ? (
+            {usesOwnerIdentityStatus && ownerIdentityError ? (
+              <View accessibilityRole="alert" style={styles.approvalNotice}>
+                <Text style={styles.bodyText}>{ownerIdentityError}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setOwnerIdentityRetry((retry) => retry + 1)}
+                  style={styles.approvalContactButton}>
+                  <Text style={styles.approvalContactText}>Retry identity check</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            {hasProfessionalRole
+              && (usesOwnerIdentityStatus
+                ? ownerIdentityStatus === 'pending'
+                : user.professionalApprovalStatus !== null
+                  && user.professionalApprovalStatus !== 'approved') ? (
                 <View accessibilityRole="alert" style={styles.approvalNotice}>
                   <Text style={styles.approvalTitle}>
-                    {user.professionalApprovalStatus === 'rejected' ? 'Administrator review required' : 'Professional profile under review'}
+                    {!usesOwnerIdentityStatus && user.professionalApprovalStatus === 'rejected'
+                      ? 'Administrator review required'
+                      : 'Professional profile under review'}
                   </Text>
                   <Text style={styles.bodyText}>
-                    {user.professionalApprovalStatus === 'rejected'
+                    {!usesOwnerIdentityStatus && user.professionalApprovalStatus === 'rejected'
                       ? 'Some professional features remain unavailable. Contact an administrator to discuss your review.'
                       : 'You can sign in and prepare your profile. Listing management, bookings, team access, and professional messaging will unlock after approval.'}
                   </Text>
@@ -464,7 +511,7 @@ export default function AccountScreen() {
                 </Pressable>
               </Link>
             ) : null}
-            {user.roles.includes('property_owner') ? (
+            {user.roles.includes('property_owner') && user.activeRole !== 'property_owner' ? (
               <Link href={'/owner-workspace' as Href} asChild>
                 <Pressable accessibilityRole="button" style={styles.primaryButton}>
                   <Text style={styles.primaryButtonText}>Open owner workspace</Text>

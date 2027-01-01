@@ -14,6 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import { formatBookingAppointment, formatBookingDate } from '@/constants/bookingDates';
 import { playHaptic } from '@/constants/haptics';
 import {
   decideAgentBooking,
@@ -744,7 +745,7 @@ function AgentBookingCard({
 }) {
   const customerName = [booking.firstName, booking.lastName].filter(Boolean).join(' ') || 'Customer';
   const venueSchedule = [
-    booking.checkIn ? formatDate(booking.checkIn) : null,
+    booking.checkIn ? formatBookingDate(booking.checkIn) : null,
     booking.startTime && booking.endTime
       ? `${booking.startTime.slice(0, 5)} to ${booking.endTime.slice(0, 5)}`
       : null,
@@ -752,11 +753,11 @@ function AgentBookingCard({
   const dates = booking.bookingKind === 'venue'
     ? `Venue · ${venueSchedule || 'Schedule not provided'}`
     : booking.bookingKind === 'rental'
-      ? `Rental · ${booking.rentalPeriods ?? '—'} ${booking.rentalPeriod || 'period'}${booking.rentalPeriods === 1 ? '' : 's'} · ${booking.checkIn ? formatDate(booking.checkIn) : 'Start date pending'} to ${booking.checkOut ? formatDate(booking.checkOut) : 'End date pending'}`
+      ? `Rental · ${booking.rentalPeriods ?? '—'} ${booking.rentalPeriod || 'period'}${booking.rentalPeriods === 1 ? '' : 's'} · ${booking.checkIn ? formatBookingDate(booking.checkIn) : 'Start date pending'} to ${booking.checkOut ? formatBookingDate(booking.checkOut) : 'End date pending'}`
     : booking.appointmentAt
-    ? `Viewing · ${formatDate(booking.appointmentAt)}`
+    ? `Viewing · ${formatBookingAppointment(booking.appointmentAt)}`
     : booking.checkIn && booking.checkOut
-      ? `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)}`
+      ? `${formatBookingDate(booking.checkIn)} to ${formatBookingDate(booking.checkOut)}`
       : 'Dates not provided';
 
   return (

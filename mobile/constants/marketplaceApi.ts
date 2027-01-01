@@ -1930,8 +1930,19 @@ export function resolveMediaUrl(path: string | null, maxWidth?: number): string 
   return url.toString();
 }
 
+async function fetchWithNetworkError(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (requestError: unknown) {
+    if (requestError instanceof TypeError) {
+      throw new Error('No internet connection or server unavailable. Check your connection and try again.');
+    }
+    throw requestError;
+  }
+}
+
 async function getJson(path: string): Promise<unknown> {
-  const response = await fetch(apiUrl(path), {
+  const response = await fetchWithNetworkError(apiUrl(path), {
     headers: { Accept: 'application/json' },
     credentials: 'include',
   });
@@ -2025,7 +2036,7 @@ async function csrfProtectedJson(
     ...additionalHeaders,
     'X-CSRF-Token': await getCsrfToken(),
   };
-  const send = () => fetch(apiUrl(path), {
+  const send = () => fetchWithNetworkError(apiUrl(path), {
     method,
     headers,
     credentials: 'include',
@@ -2056,7 +2067,7 @@ async function postJson(
     ...additionalHeaders,
   };
 
-  const response = await fetch(apiUrl(path), {
+  const response = await fetchWithNetworkError(apiUrl(path), {
     method: 'POST',
     headers,
     credentials: 'include',
@@ -2172,7 +2183,7 @@ export async function updateTenantProfile(input: TenantProfileInput): Promise<Om
 export async function uploadTenantProfilePhoto(file: Blob, filename: string): Promise<string> {
   const formData = new FormData();
   formData.append('profilePic', file, filename);
-  const response = await fetch(apiUrl('/api/tenant/profile/photo'), {
+  const response = await fetchWithNetworkError(apiUrl('/api/tenant/profile/photo'), {
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -2192,7 +2203,7 @@ export async function uploadTenantProfilePhoto(file: Blob, filename: string): Pr
 export async function uploadAdminProfilePhoto(file: Blob, filename: string): Promise<string> {
   const formData = new FormData();
   formData.append('profilePic', file, filename);
-  const response = await fetch(apiUrl('/api/admin/profile/photo'), {
+  const response = await fetchWithNetworkError(apiUrl('/api/admin/profile/photo'), {
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -2321,7 +2332,7 @@ export async function setUserBlocked(userId: number, blocked: boolean): Promise<
     }
     return;
   }
-  const response = await fetch(apiUrl(`/api/users/${userId}/block`), {
+  const response = await fetchWithNetworkError(apiUrl(`/api/users/${userId}/block`), {
     method: 'DELETE',
     headers: {
       Accept: 'application/json',
@@ -2527,7 +2538,7 @@ export async function disableTwoFactor(password: string, code: string): Promise<
 
 export async function requestAccountDeletion(password: string, reason: string): Promise<void> {
   if (!password) throw new Error('Enter your password to request account deletion.');
-  const response = await fetch(apiUrl('/api/account'), {
+  const response = await fetchWithNetworkError(apiUrl('/api/account'), {
     method: 'DELETE',
     headers: {
       Accept: 'application/json',
@@ -2803,7 +2814,7 @@ export async function getAgentProfessionalDetails(): Promise<AgentProfessionalDe
 export async function uploadAgentProfilePhoto(file: Blob, filename: string): Promise<string> {
   const form = new FormData();
   form.append('profilePic', file, filename);
-  const response = await fetch(apiUrl('/api/agent/profile/photo'), {
+  const response = await fetchWithNetworkError(apiUrl('/api/agent/profile/photo'), {
     method: 'POST',
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
@@ -3119,7 +3130,7 @@ export async function submitOwnerOrganization(input: {
   for (const [type, document] of Object.entries(input.documents)) {
     form.append(type, document.file, document.filename);
   }
-  const response = await fetch(apiUrl('/api/owner/organizations'), {
+  const response = await fetchWithNetworkError(apiUrl('/api/owner/organizations'), {
     method: 'POST',
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
@@ -3154,7 +3165,7 @@ export async function uploadOwnerOrganizationProfileImage(
   if (!Number.isSafeInteger(businessId) || businessId < 1) throw new Error('Choose a valid organization.');
   const form = new FormData();
   form.append('profilePic', file, filename);
-  const response = await fetch(apiUrl(`/api/owner/organizations/${businessId}/profile-image`), {
+  const response = await fetchWithNetworkError(apiUrl(`/api/owner/organizations/${businessId}/profile-image`), {
     method: 'POST',
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
@@ -3623,7 +3634,7 @@ export async function createAgentSubagent(input: {
     form.append(key, Array.isArray(value) ? JSON.stringify(value) : String(value));
   }
   if (input.profilePic) form.append('profilePic', input.profilePic.file, input.profilePic.filename);
-  const response = await fetch(apiUrl('/api/agent/subagents'), {
+  const response = await fetchWithNetworkError(apiUrl('/api/agent/subagents'), {
     method: 'POST',
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
@@ -4031,7 +4042,7 @@ export async function createAgentListing(
     form.append('media', file, filename);
     form.append(`caption${index}`, String(caption || '').trim().slice(0, 255));
   });
-  const response = await fetch(apiUrl('/api/agent/listings'), {
+  const response = await fetchWithNetworkError(apiUrl('/api/agent/listings'), {
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -4097,7 +4108,7 @@ export async function updateAgentListing(id: number, input: AgentListingInput): 
 
 export async function archiveAgentListing(id: number): Promise<void> {
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid property.');
-  const response = await fetch(apiUrl(`/api/agent/listings/${id}`), {
+  const response = await fetchWithNetworkError(apiUrl(`/api/agent/listings/${id}`), {
     method: 'DELETE',
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
@@ -4118,7 +4129,7 @@ export async function uploadAgentListingMedia(
   }
   const form = new FormData();
   files.forEach(({ file, filename }) => form.append('images', file, filename));
-  const response = await fetch(apiUrl(`/api/listings/${listingId}/media`), {
+  const response = await fetchWithNetworkError(apiUrl(`/api/listings/${listingId}/media`), {
     method: 'POST',
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
@@ -4271,7 +4282,7 @@ async function submitRegistration(
     form.append('backDocument', identityDocuments.backDocument, identityDocuments.backDocumentFilename);
     form.append('selfie', identityDocuments.selfie, identityDocuments.selfieFilename);
 
-    const response = await fetch(apiUrl(path), {
+    const response = await fetchWithNetworkError(apiUrl(path), {
       method: 'POST',
       headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
       credentials: 'include',
@@ -4369,7 +4380,7 @@ export async function signInAdminGate(
 }
 
 export async function signOut(): Promise<void> {
-  const response = await fetch(apiUrl('/api/auth/logout'), {
+  const response = await fetchWithNetworkError(apiUrl('/api/auth/logout'), {
     method: 'POST',
     headers: { Accept: 'application/json' },
     credentials: 'include',

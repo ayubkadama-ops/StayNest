@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import CalendarDateField from '@/components/CalendarDateField';
 import { useAuth } from '@/components/AuthProvider';
 import { Text, View } from '@/components/Themed';
+import { formatBookingAppointment, formatBookingDate } from '@/constants/bookingDates';
 import {
   cancelAccountBooking,
   createBookingPayment,
@@ -31,19 +32,21 @@ function displayStatus(status: string): string {
 
 function displayDateRange(booking: AccountBooking): string {
   if (booking.bookingKind === 'viewing') {
-    return booking.appointmentAt ? `Viewing · ${booking.appointmentAt}` : 'Viewing request';
+    return booking.appointmentAt ? `Viewing · ${formatBookingAppointment(booking.appointmentAt)}` : 'Viewing request';
   }
   if (booking.bookingKind === 'venue') {
     const time = [booking.startTime, booking.endTime].filter(Boolean).map((value) => value?.slice(0, 5)).join('–');
-    return `Venue · ${booking.checkIn || 'Date pending'}${time ? ` · ${time}` : ''}${booking.eventType ? ` · ${booking.eventType}` : ''}`;
+    return `Venue · ${booking.checkIn ? formatBookingDate(booking.checkIn) : 'Date pending'}${time ? ` · ${time}` : ''}${booking.eventType ? ` · ${booking.eventType}` : ''}`;
   }
   if (booking.bookingKind === 'rental') {
     const term = booking.rentalPeriods && booking.rentalPeriod
       ? `${booking.rentalPeriods} ${booking.rentalPeriod} period${booking.rentalPeriods === 1 ? '' : 's'}`
       : 'Rental term';
-    return `${term} · ${booking.checkIn || 'Date pending'} to ${booking.checkOut || 'Date pending'}`;
+    return `${term} · ${booking.checkIn ? formatBookingDate(booking.checkIn) : 'Date pending'} to ${booking.checkOut ? formatBookingDate(booking.checkOut) : 'Date pending'}`;
   }
-  if (booking.checkIn && booking.checkOut) return `${booking.checkIn} to ${booking.checkOut}`;
+  if (booking.checkIn && booking.checkOut) {
+    return `${formatBookingDate(booking.checkIn)} to ${formatBookingDate(booking.checkOut)}`;
+  }
   return 'Stay dates not available';
 }
 
@@ -313,7 +316,7 @@ export default function BookingsScreen() {
                         </>
                       ) : null}
                       {bookingDetail.appointmentAt ? (
-                        <Text style={styles.meta}>Requested viewing: {bookingDetail.appointmentAt}</Text>
+                        <Text style={styles.meta}>Requested viewing: {formatBookingAppointment(bookingDetail.appointmentAt)}</Text>
                       ) : null}
                       {bookingDetail.bookingKind === 'venue' ? (
                         <>
