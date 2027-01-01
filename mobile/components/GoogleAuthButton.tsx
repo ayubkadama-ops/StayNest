@@ -23,8 +23,9 @@ export default function GoogleAuthButton({ label, disabled = false, onCode, onEr
     try {
       await WebBrowser.maybeCompleteAuthSession();
       const redirectUri = Linking.createURL('auth/google');
+      const authUrl = await getGoogleAuthUrl(redirectUri);
       const result = await Promise.race([
-        WebBrowser.openAuthSessionAsync(getGoogleAuthUrl(redirectUri), redirectUri),
+        WebBrowser.openAuthSessionAsync(authUrl, redirectUri),
         new Promise<never>((_, reject) => {
           timeout = setTimeout(() => {
             void WebBrowser.dismissBrowser();

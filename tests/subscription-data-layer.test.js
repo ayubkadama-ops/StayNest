@@ -45,11 +45,11 @@ test('subscription lifecycle migration is additive and startup-ordered', async (
     'property-groups-migration.sql',
   ]);
   assert.deepEqual(SCHEMA_MIGRATIONS.slice(-5), [
-    'owner-agent-access-requests-migration.sql',
     'owner-agent-access-requests-repair-migration.sql',
     'owner-public-profile-migration.sql',
     'booking-approval-policy-migration.sql',
     'consented-analytics-migration.sql',
+    'security-alerts-migration.sql',
   ]);
   assert.match(migration, /ADD COLUMN subscription_status ENUM\('pending','active','grace','expired','cancelled'\) NULL/);
   assert.match(migration, /ADD COLUMN source ENUM\('payment','admin','trial'\) NULL/);

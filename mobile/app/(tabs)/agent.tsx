@@ -24,6 +24,7 @@ import {
   getAgentSummary,
   getAgentSubscriptions,
   getSelcomPaymentStatus,
+  recordOfflineBookingPayment,
   type AgentBooking,
   type AgentBookingDecision,
   type AgentMonetizationPlan,
@@ -205,6 +206,33 @@ export default function AgentWorkspaceScreen() {
     } finally {
       setBusyBookingId(null);
     }
+  };
+
+  const recordOfflinePayment = (booking: AgentBooking) => {
+    Alert.alert(
+      'Record payment received?',
+      `This records the full ${booking.currency || 'TZS'} ${booking.totalAmount?.toLocaleString() || ''} payment as received. It does not charge the customer.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Record payment',
+          onPress: () => {
+            setBusyBookingId(booking.id);
+            setActionError(null);
+            void recordOfflineBookingPayment(booking.id)
+              .then(() => {
+                void playHaptic('success');
+                setRefreshKey((key) => key + 1);
+              })
+              .catch((requestError: unknown) => {
+                void playHaptic('error');
+                setActionError(errorMessage(requestError, 'The offline payment could not be recorded.'));
+              })
+              .finally(() => setBusyBookingId(null));
+          },
+        },
+      ],
+    );
   };
 
   const purchasePlan = async (planKey: string, method: 'hosted' | 'wallet_push') => {
@@ -545,6 +573,7 @@ export default function AgentWorkspaceScreen() {
                     canManage={canManageBookings && booking.canManage}
                     busy={busyBookingId === booking.id}
                     onDecision={confirmDecision}
+                    onRecordOfflinePayment={recordOfflinePayment}
                   />
                 ))
               ) : (
@@ -594,11 +623,13 @@ function AgentBookingCard({
   canManage,
   busy,
   onDecision,
+  onRecordOfflinePayment,
 }: {
   booking: AgentBooking;
   canManage: boolean;
   busy: boolean;
   onDecision: (booking: AgentBooking, status: AgentBookingDecision) => void;
+  onRecordOfflinePayment: (booking: AgentBooking) => void;
 }) {
   const customerName = [booking.firstName, booking.lastName].filter(Boolean).join(' ') || 'Customer';
   const venueSchedule = [
@@ -643,6 +674,14 @@ function AgentBookingCard({
             {booking.currency || 'TZS'} {booking.totalAmount.toLocaleString()}
           </Text>
         ) : null}
+        {booking.bookingKind === 'stay' || booking.bookingKind === 'venue' ? (
+          <Text style={styles.itemMeta}>
+            Payment: {booking.paymentStatus.replace(/_/g, ' ')}
+            {booking.status === 'confirmed' && booking.paymentStatus !== 'paid' && !booking.onlinePaymentAvailable
+              ? ' · online payments unavailable; collect offline'
+              : ''}
+          </Text>
+        ) : null}
       </View>
       {canManage && booking.status === 'pending' ? (
         <View style={styles.decisionRow}>
@@ -662,6 +701,19 @@ function AgentBookingCard({
           </Pressable>
         </View>
       ) : null}
+      {canManage
+        && booking.canRecordOfflinePayment
+        && ['confirmed', 'completed', 'payment_pending'].includes(booking.status)
+        && ['unpaid', 'failed'].includes(booking.paymentStatus)
+        && !booking.pendingPaymentOrderId ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={busy || booking.totalAmount === null}
+            onPress={() => onRecordOfflinePayment(booking)}
+            style={[styles.secondaryButton, (busy || booking.totalAmount === null) && styles.disabledButton]}>
+            <Text style={styles.secondaryButtonText}>{busy ? 'Recording…' : 'Record offline payment'}</Text>
+          </Pressable>
+        ) : null}
     </View>
   );
 }

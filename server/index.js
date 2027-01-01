@@ -55,6 +55,13 @@ import { sessionCookieOptions } from './session-cookie.js';
 import { purgeUserAccount } from './admin-user-purge.js';
 import { createMarketplaceListingSearch } from './marketplace-search.js';
 import { createPaymentWebhookHandler } from './payment-webhook.js';
+import { recordOfflineBookingPayment } from './offline-booking-payment.js';
+import {
+  createSecurityAlertService,
+  hashClientDeviceId,
+  SUPPORTED_SECURITY_ALERT_TYPES,
+  verifyUptimeSignature,
+} from './security-alerts.js';
 import {
   beginSelcomCheckout,
   getSelcomConfig,
@@ -96,6 +103,7 @@ if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32 || !pr
 }
 
 const app = express();
+let securityAlerts;
 app.disable('x-powered-by');
 const DEFAULT_PROFILE_AVATAR = '/assets/default-avatar.svg';
 const SESSION_IDLE_TIMEOUT = 1000 * 60 * 60 * 8;
@@ -117,11 +125,80 @@ const configuredOrigins = new Set(
 );
 app.set('trust proxy', trustProxy ? 1 : false);
 app.use((req, res, next) => {
-  const requestId = req.get('x-request-id')?.match(/^[A-Za-z0-9._-]{8,100}$/)?.[0] || crypto.randomUUID();
+  const requestId = req.get('x-request-id')?.match(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  )?.[0] || crypto.randomUUID();
   req.requestId = requestId;
   res.setHeader('X-Request-ID', requestId);
   next();
 });
+function routeTemplateForRequest(req) {
+  const route = typeof req.route?.path === 'string' ? req.route.path : '';
+  const template = `${req.baseUrl || ''}${route}`;
+  return /^[A-Za-z0-9_./:{}-]{1,190}$/.test(template) ? template : null;
+}
+function cookieValue(req, name) {
+  const cookies = req.get('cookie') || '';
+  for (const cookie of cookies.split(';')) {
+    const separator = cookie.indexOf('=');
+    if (separator < 0 || cookie.slice(0, separator).trim() !== name) continue;
+    try {
+      return decodeURIComponent(cookie.slice(separator + 1).trim());
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+function recordSecurityAlertSafely(type, source, req, routeTemplate = routeTemplateForRequest(req)) {
+  if (!securityAlerts) return;
+  void securityAlerts.record({
+    type,
+    source,
+    routeTemplate,
+    requestId: req?.requestId,
+  }).catch(error => console.error(JSON.stringify({
+    level: 'error',
+    event: 'security_alert_write_failed',
+    requestId: req?.requestId || null,
+    errorType: error?.name || 'Error',
+  })));
+}
+async function registerAuthenticatedDevice(userId, deviceHash, req, routeTemplate) {
+  if (!Buffer.isBuffer(deviceHash) || deviceHash.length !== 32) return;
+  const [[registeredDevice]] = await pool.execute(
+    'SELECT id FROM security_devices WHERE user_id=? AND device_hash=? LIMIT 1',
+    [userId, deviceHash],
+  );
+  await pool.execute(
+    `INSERT INTO security_devices (user_id,device_hash) VALUES (?,?)
+     ON DUPLICATE KEY UPDATE last_seen_at=UTC_TIMESTAMP()`,
+    [userId, deviceHash],
+  );
+  if (registeredDevice) return;
+  recordSecurityAlertSafely('new_device_login', 'auth', req, routeTemplate);
+  void notifyUser(userId, {
+    type: 'security_new_device',
+    title: 'New sign-in to your Makazi Go account',
+    body: 'A new device signed in to your account. If this was not you, secure your account and contact support.',
+    data: { event: 'new_device_sign_in' },
+    channels: ['email', 'push'],
+    dedupeKey: `account-security:new-device:${userId}:${deviceHash.toString('hex')}`,
+  }).catch(() => console.error(JSON.stringify({
+    level: 'error',
+    event: 'new_device_notification_failed',
+    requestId: req?.requestId || null,
+  })));
+}
+function rateLimitResponse(source) {
+  return (req, res, _next, options) => {
+    recordSecurityAlertSafely('suspicious_rate', source, req);
+    res.status(options.statusCode).json({
+      error: 'Too many requests. Try again later.',
+      requestId: req.requestId,
+    });
+  };
+}
 app.use('/api', (_req, res, next) => {
   res.setHeader('Cache-Control', 'private, no-store, max-age=0');
   res.setHeader('Pragma', 'no-cache');
@@ -453,7 +530,12 @@ async function reconcileSelcomPayment(orderId) {
       );
       if (lockedPayment.purpose === 'booking' && lockedPayment.bookingId) {
         await connection.execute(
-          'UPDATE bookings SET payment_status="paid", status="confirmed", confirmed_at=COALESCE(confirmed_at, UTC_TIMESTAMP()) WHERE id=? AND status="payment_pending" AND payment_status IN ("unpaid","failed")',
+          `UPDATE bookings
+           SET payment_status="paid",
+             status=IF(status="payment_pending", "confirmed", status),
+             confirmed_at=COALESCE(confirmed_at, UTC_TIMESTAMP())
+           WHERE id=? AND status IN ("payment_pending","confirmed")
+             AND payment_status IN ("unpaid","failed")`,
           [lockedPayment.bookingId]
         );
         notification = {
@@ -503,7 +585,8 @@ async function reconcileSelcomPayment(orderId) {
       );
       if (lockedPayment.purpose === 'booking' && lockedPayment.bookingId) {
         await connection.execute(
-          'UPDATE bookings SET payment_status="failed" WHERE id=? AND status="payment_pending" AND payment_status<>"paid"',
+          `UPDATE bookings SET payment_status="failed"
+           WHERE id=? AND status IN ("payment_pending","confirmed") AND payment_status<>"paid"`,
           [lockedPayment.bookingId]
         );
         notification = {
@@ -605,7 +688,10 @@ app.post(
     secret: () => process.env.PAYMENT_WEBHOOK_SECRET,
   }),
 );
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({
+  limit: '100kb',
+  verify: (req, _res, buffer) => { req.rawBody = Buffer.from(buffer); },
+}));
 app.use(express.urlencoded({ extended: false, limit: '1kb' }));
 app.use(session({
   name: 'staynest.sid',
@@ -666,8 +752,21 @@ app.use(async (req, res, next) => {
   if (req.path.startsWith('/api/')) return res.status(503).json({ error: runtimeConfig.maintenanceMessage, maintenance: true });
   next();
 });
-app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, skip: req => ['GET', 'HEAD', 'OPTIONS'].includes(req.method) }));
-const signupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
+app.use('/api/auth', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  skip: req => ['GET', 'HEAD', 'OPTIONS'].includes(req.method),
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: rateLimitResponse('auth'),
+}));
+const signupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: rateLimitResponse('auth'),
+});
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'staynest-api' }));
 const analyticsEventLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false });
@@ -690,6 +789,62 @@ app.post('/api/analytics/events', analyticsEventLimiter, async (req, res, next) 
   } catch (error) {
     next(error);
   }
+});
+const clientCrashLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 12,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: rateLimitResponse('client_web'),
+});
+const uptimeEventLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+});
+app.post('/api/monitoring/uptime-events', uptimeEventLimiter, async (req, res, next) => {
+  const secret = process.env.UPTIME_MONITOR_SECRET;
+  if (typeof secret !== 'string' || secret.length < 32) {
+    return res.status(503).json({ error: 'Uptime monitoring integration is not configured.' });
+  }
+  if (!verifyUptimeSignature({
+    secret,
+    timestamp: req.get('x-makazi-timestamp'),
+    signature: req.get('x-makazi-signature'),
+    rawBody: req.rawBody,
+  })) {
+    return res.status(401).json({ error: 'Monitor authentication failed.' });
+  }
+  const monitor = req.body?.monitor;
+  const status = req.body?.status;
+  if (!['api-health', 'api-ready'].includes(monitor) || !['down', 'up'].includes(status)) {
+    return res.status(400).json({ error: 'Choose a supported monitor and down/up status.' });
+  }
+  try {
+    if (status === 'down') {
+      const alert = await securityAlerts.record({
+        type: 'service_down',
+        source: 'monitor',
+        routeTemplate: monitor,
+        requestId: req.requestId,
+      });
+      return res.status(202).json({ ok: true, alertId: alert.id });
+    }
+    const resolved = await securityAlerts.resolveMonitor(monitor);
+    return res.json({ ok: true, resolved });
+  } catch (error) {
+    return next(error);
+  }
+});
+app.post('/api/telemetry/client-error', clientCrashLimiter, (req, res) => {
+  const platform = req.body?.platform;
+  const kind = req.body?.kind;
+  if (!['web', 'mobile'].includes(platform) || !['unhandled_error', 'unhandled_rejection', 'react_error'].includes(kind)) {
+    return res.status(400).json({ error: 'Choose a supported client error event.' });
+  }
+  recordSecurityAlertSafely('client_crash', platform === 'web' ? 'client_web' : 'client_mobile', req, null);
+  res.status(204).end();
 });
 app.get('/api/public-config', async (_req, res, next) => {
   try {
@@ -743,6 +898,8 @@ app.get('/api/auth/google', (req, res) => {
   }
   const state = crypto.randomBytes(32).toString('hex');
   req.session.googleOAuthState = state;
+  const googleDeviceHash = hashClientDeviceId(cookieValue(req, 'makazigo_device_id'));
+  req.session.googleOAuthDeviceHash = googleDeviceHash?.toString('hex') || null;
   if (mobileRedirectUri) req.session.googleOAuthMobileRedirectUri = mobileRedirectUri;
   else delete req.session.googleOAuthMobileRedirectUri;
   const query = new URLSearchParams({
@@ -762,6 +919,9 @@ app.get('/api/auth/google', (req, res) => {
 
 app.get('/api/auth/google/callback', async (req, res, next) => {
   const mobileRedirectUri = req.session.googleOAuthMobileRedirectUri;
+  const googleDeviceHash = /^[a-f0-9]{64}$/.test(req.session.googleOAuthDeviceHash || '')
+    ? Buffer.from(req.session.googleOAuthDeviceHash, 'hex')
+    : null;
   const redirectError = (message) => mobileRedirectUri && isValidGoogleMobileRedirectUri(mobileRedirectUri)
     ? res.redirect(googleMobileRedirectUri(mobileRedirectUri, { error: message }))
     : res.redirect(`/index.html?authError=${encodeURIComponent(message)}`);
@@ -875,6 +1035,15 @@ app.get('/api/auth/google/callback', async (req, res, next) => {
         roles
       };
       await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
+      if (googleDeviceHash) {
+        void registerAuthenticatedDevice(user.id, googleDeviceHash, req, '/api/auth/google/callback')
+          .catch(error => console.error(JSON.stringify({
+            level: 'error',
+            event: 'device_registration_failed',
+            requestId: req.requestId || null,
+            errorType: error?.name || 'Error',
+          })));
+      }
       if (mobileRedirectUri && isValidGoogleMobileRedirectUri(mobileRedirectUri)) {
         const code = await createGoogleAuthHandoff(pool, {
           googleId,
@@ -981,6 +1150,7 @@ app.post('/api/auth/google/complete', requireCsrf, identityDocumentUpload, async
 
 app.post('/api/auth/google/mobile/exchange', requireCsrf, async (req, res, next) => {
   const code = typeof req.body.code === 'string' ? req.body.code : '';
+  const deviceHash = hashClientDeviceId(req.body.deviceId);
   if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return res.status(400).json({ error: 'The Google sign-in session is invalid or expired.' });
   const tokenHash = crypto.createHash('sha256').update(code).digest();
   const connection = await pool.getConnection();
@@ -1078,6 +1248,15 @@ app.post('/api/auth/google/mobile/exchange', requireCsrf, async (req, res, next)
       permissions,
       requirePasswordChange: Boolean(user.require_password_change)
     };
+    if (deviceHash) {
+      void registerAuthenticatedDevice(user.id, deviceHash, req, '/api/auth/google/mobile/exchange')
+        .catch(error => console.error(JSON.stringify({
+          level: 'error',
+          event: 'device_registration_failed',
+          requestId: req.requestId || null,
+          errorType: error?.name || 'Error',
+        })));
+    }
     res.json({ ok: true });
   } catch (error) {
     await connection.rollback();
@@ -1326,17 +1505,50 @@ async function isAdministratorAccount(userId, executor = pool) {
   );
   return Boolean(row);
 }
-const adminGateLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
+const adminGateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: rateLimitResponse('auth'),
+});
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 600,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
+  handler: rateLimitResponse('api'),
   skip: req => req.path === '/health' || req.path === '/ready'
 });
 app.use('/api', apiLimiter);
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false });
-const recoveryLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-7', legacyHeaders: false });
+app.use('/api', (req, res, next) => {
+  res.once('finish', () => {
+    if (![401, 403].includes(res.statusCode) || req.path === '/auth/login') return;
+    recordSecurityAlertSafely('unauthorized_access', 'api', req);
+  });
+  next();
+});
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: rateLimitResponse('auth'),
+});
+const recoveryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: rateLimitResponse('auth'),
+});
+const sensitiveActionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 8,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: rateLimitResponse('auth'),
+});
 const requireAgentAccess = (permission) => (req, res, next) => {
   if (!hasAgentPermission(req.session.user, permission) && !hasListingRolePermission(req.session.user, permission)) {
     if (!req.session.user?.roles?.some(role => professionalRoles.includes(role))) {
@@ -1720,6 +1932,26 @@ async function notifyAdministrators(notification) {
   })));
 }
 
+async function notifySecurityAdministrators(notification) {
+  const [admins] = await pool.query(
+    `SELECT DISTINCT u.id FROM users u
+     JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+     WHERE u.status='active' AND r.name='administrator'`
+  );
+  await Promise.all(admins.map(admin => notifyUser(admin.id, {
+    ...notification,
+    dedupeKey: notification.dedupeKey
+      ? `${notification.dedupeKey}:admin:${Number(admin.id)}`.slice(0, 190)
+      : null,
+    bypassPreferences: true,
+  })));
+}
+
+securityAlerts = createSecurityAlertService({
+  pool,
+  notifyAdmins: notifySecurityAdministrators,
+});
+
 async function saveIdentityVerification(database, userId, submission) {
   const stored = await storePrivateDocument(submission.document, userId);
   const storedBack = submission.backDocument
@@ -1865,6 +2097,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
         [user?.id || null, identifierHash, req.ip]
       );
       await pool.execute('INSERT INTO security_events (event_type, ip_address, metadata) VALUES ("failed_login", INET6_ATON(?), ?)', [req.ip, JSON.stringify({ identifier: identifierHash.toString('hex') })]);
+      let repeatedLogin = ipFailedCount + 1 >= 5;
       if (user) {
         const staleRound = user.last_failed_login_at
           && new Date(user.last_failed_login_at).getTime() < Date.now() - 24 * 60 * 60 * 1000;
@@ -1872,6 +2105,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
         let failedRound = staleRound ? 0 : Number(user.failed_login_round || 0);
         let lockedUntil = null;
         if (failedCount % 5 === 0) {
+          repeatedLogin = true;
           const lockout = loginLockoutForFailureCount(failedCount, failedRound);
           failedRound = lockout.round;
           lockedUntil = new Date(Date.now() + lockout.minutes * 60 * 1000);
@@ -1880,6 +2114,9 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
           'UPDATE users SET failed_login_count=?, failed_login_round=?, login_locked_until=?, last_failed_login_at=UTC_TIMESTAMP() WHERE id=?',
           [failedCount, failedRound, lockedUntil, user.id]
         );
+      }
+      if (repeatedLogin) {
+        recordSecurityAlertSafely('repeated_failed_login', 'auth', req, '/api/auth/login');
       }
       return res.status(401).json({ error: 'Invalid credentials' });
     }
@@ -1903,34 +2140,30 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
       if (!req.body.mfaCode) return res.json({ mfaRequired: true });
       if (!user.mfa_secret_encrypted || !(await verify({ token: req.body.mfaCode, secret: decryptSecret(user.mfa_secret_encrypted) })).valid) return res.status(401).json({ error: 'Invalid MFA code' });
     }
-    const [[priorLogin]] = await pool.query(
-      `SELECT INET6_NTOA(ip_address) ipAddress FROM login_attempts
-       WHERE user_id=? AND successful=TRUE AND id<>? ORDER BY id DESC LIMIT 1`,
-      [user.id, loginAttempt.insertId]
-    );
     const [[recentFailures]] = await pool.query(
       `SELECT COUNT(*) failedCount FROM login_attempts
        WHERE user_id=? AND successful=FALSE AND attempted_at>=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)`,
       [user.id]
     );
-    const normalizeIp = value => String(value || '').replace(/^::ffff:/i, '').toLowerCase();
-    const newNetwork = priorLogin?.ipAddress && normalizeIp(priorLogin.ipAddress) !== normalizeIp(req.ip);
     if (Number(recentFailures?.failedCount || 0) >= 3) {
       void notifyUser(user.id, {
         type: 'security_suspicious_login',
         title: 'Security alert: unusual sign-in activity',
-        body: `A successful sign-in followed several failed attempts at ${new Date().toISOString()}. If this was not you, change your password immediately.`,
+        body: 'A successful sign-in followed several failed attempts. If this was not you, secure your account and contact support.',
         data: { event: 'suspicious_login' },
-        channels: ['email', 'push']
+        channels: ['email', 'push'],
+        dedupeKey: `account-security:suspicious-login:${user.id}:${Math.floor(Date.now() / 900000)}`,
       }).catch(error => console.error('Suspicious-login alert could not be queued:', error.message));
-    } else if (newNetwork) {
-      void notifyUser(user.id, {
-        type: 'security_new_device',
-        title: 'New sign-in to your Makazi Go account',
-        body: `We noticed a successful sign-in from a new network at ${new Date().toISOString()}. If this was not you, change your password immediately.`,
-        data: { event: 'new_network_sign_in' },
-        channels: ['email', 'push']
-      }).catch(error => console.error('New-network alert could not be queued:', error.message));
+    }
+    const deviceHash = hashClientDeviceId(req.body.deviceId || req.get('x-makazi-device-id'));
+    if (deviceHash) {
+      void registerAuthenticatedDevice(user.id, deviceHash, req, '/api/auth/login')
+        .catch(error => console.error(JSON.stringify({
+          level: 'error',
+          event: 'device_registration_failed',
+          requestId: req.requestId || null,
+          errorType: error?.name || 'Error',
+        })));
     }
     await pool.execute('UPDATE users SET last_login_at=UTC_TIMESTAMP() WHERE id=?', [user.id]);
     await new Promise((resolve, reject) => req.session.regenerate(error => error ? reject(error) : resolve()));
@@ -1952,7 +2185,7 @@ app.post('/api/auth/login', loginLimiter, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.post('/api/auth/email-verification/confirm', async (req, res, next) => {
+app.post('/api/auth/email-verification/confirm', recoveryLimiter, async (req, res, next) => {
   const token = typeof req.body.token === 'string' ? req.body.token : '';
   if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) return res.status(400).json({ error: 'This verification link is invalid or expired.' });
   const connection = await pool.getConnection();
@@ -1979,7 +2212,7 @@ app.post('/api/auth/email-verification/confirm', async (req, res, next) => {
   } finally { connection.release(); }
 });
 
-app.post('/api/auth/email-verification/resend', async (req, res, next) => {
+app.post('/api/auth/email-verification/resend', recoveryLimiter, async (req, res, next) => {
   const genericResponse = { ok: true, message: 'If the account needs verification, a new link has been sent.' };
   try {
     const email = String(req.body.email || '').trim().toLowerCase();
@@ -2041,7 +2274,7 @@ app.post('/api/auth/password-reset/request', recoveryLimiter, async (req, res, n
   } catch (error) { next(error); }
 });
 
-app.post('/api/auth/password-reset/complete', async (req, res, next) => {
+app.post('/api/auth/password-reset/complete', recoveryLimiter, async (req, res, next) => {
   const token = typeof req.body.token === 'string' ? req.body.token : '';
   const password = typeof req.body.password === 'string' ? req.body.password : '';
   if (!/^[A-Za-z0-9_-]{40,64}$/.test(token) || !strongPassword(password)) {
@@ -2077,6 +2310,7 @@ app.post('/api/auth/password-reset/complete', async (req, res, next) => {
       subject: 'Your Makazi Go password was changed',
       text: 'Your account password was changed successfully. If you did not make this change, contact Makazi Go support immediately.'
     }).catch(emailError => console.error('Password change email could not be queued:', emailError.message));
+    recordSecurityAlertSafely('password_changed', 'auth', req, '/api/auth/password-reset/complete');
     res.json({ ok: true, message: 'Your password has been updated. Sign in with your new password.' });
   } catch (error) {
     if (transactionStarted) {
@@ -4750,7 +4984,7 @@ app.get('/api/account/bookings', requireAuth, async (req, res, next) => {
        WHERE b.guest_user_id=? ORDER BY b.created_at DESC`,
       [req.session.user.id]
     );
-    res.json({ bookings: rows });
+    res.json({ bookings: rows, onlinePaymentAvailable: isSelcomConfigured() });
   } catch (error) { next(error); }
 });
 
@@ -6045,9 +6279,13 @@ app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'),
         b.rental_periods rentalPeriods, b.rental_rate rentalRate, b.start_time startTime, b.end_time endTime,
         b.event_type eventType, b.guests,
         b.total_amount totalAmount, b.currency, b.status, b.payment_status payment_status, b.created_at createdAt,
+        (SELECT p.provider_payment_id FROM payments p
+          WHERE p.booking_id=b.id AND p.provider='selcom' AND p.status='pending'
+          ORDER BY p.id DESC LIMIT 1) pendingPaymentOrderId,
         l.id listingId, l.title, l.city, l.address_line1 addressLine1,
         u.id tenantId, COALESCE(NULLIF(p.first_name,''), u.email, 'Guest') firstName,
         COALESCE(p.last_name,'') lastName, u.email, u.phone,
+        CASE WHEN l.owner_user_id=? THEN 1 ELSE 0 END canRecordOfflinePayment,
         CASE WHEN l.owner_user_id=? OR l.agent_user_id=?
           OR EXISTS (SELECT 1 FROM business_agent_invitations manager
             WHERE manager.business_id=l.business_id AND manager.agent_user_id=?
@@ -6083,6 +6321,7 @@ app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'),
        ORDER BY b.created_at DESC, b.id DESC
        LIMIT ${visibility.limit} OFFSET ${visibility.offset}`,
       [
+        req.session.user.id,
         req.session.user.id, agentOwnerId(req), req.session.user.id, agentOwnerId(req), agentOwnerId(req),
         req.session.user.id, agentOwnerId(req), req.session.user.id, agentOwnerId(req), agentOwnerId(req),
         agentOwnerId(req), agentOwnerId(req), agentOwnerId(req), req.session.user.id,
@@ -6092,6 +6331,7 @@ app.get('/api/agent/bookings', requireAuth, requireAgentAccess('bookings.view'),
     res.json({
       bookings,
       pagination: { page: visibility.page, limit: visibility.limit, hasMore: visibility.hasMore },
+      onlinePaymentAvailable: isSelcomConfigured(),
     });
   } catch (error) { next(error); }
 });
@@ -6514,11 +6754,13 @@ app.post('/api/host/bookings/:id/decision', requireAuth, requireAgentAccess('boo
   try {
     const status = req.body.status === 'confirmed' ? 'confirmed' : req.body.status === 'declined' ? 'declined' : null;
     if (!status) return res.status(400).json({ error: 'Invalid booking decision' });
+    const onlinePaymentAvailable = isSelcomConfigured();
     const hostId = agentOwnerId(req);
     const [result] = await pool.execute(
       `UPDATE bookings b JOIN listings l ON l.id=b.listing_id
-       SET b.status=CASE WHEN ?="confirmed" AND b.booking_kind IN ("stay","venue") THEN "payment_pending" ELSE ? END,
-           b.confirmed_at=IF(?="confirmed" AND b.booking_kind NOT IN ("stay","venue"),UTC_TIMESTAMP(),b.confirmed_at)
+       SET b.status=CASE WHEN ?="confirmed" AND b.booking_kind IN ("stay","venue") AND ?=1 THEN "payment_pending" ELSE ? END,
+           b.confirmed_at=IF(?="confirmed" AND (b.booking_kind NOT IN ("stay","venue") OR ?=0),
+             COALESCE(b.confirmed_at,UTC_TIMESTAMP()),b.confirmed_at)
        WHERE b.id=? AND b.status="pending"
        AND (l.owner_user_id=? OR l.agent_user_id=?
          OR (l.managing_agent_id=? AND EXISTS (
@@ -6530,16 +6772,22 @@ app.post('/api/host/bookings/:id/decision', requireAuth, requireAgentAccess('boo
          OR EXISTS (SELECT 1 FROM business_agent_invitations manager
            WHERE manager.business_id=l.business_id AND manager.agent_user_id=?
              AND manager.status='accepted' AND manager.organization_role='manager'))`,
-      [status, status, status, req.params.id, req.session.user.id, hostId, hostId, hostId, req.session.user.id]
+      [status, onlinePaymentAvailable, status, status, onlinePaymentAvailable,
+        req.params.id, req.session.user.id, hostId, hostId, hostId, req.session.user.id]
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Pending booking not found' });
     const [[booking]] = await pool.query(
       'SELECT b.guest_user_id guestId, b.booking_kind bookingKind, b.start_time startTime, b.end_time endTime, b.event_type eventType, l.title, b.check_in checkIn, b.check_out checkOut FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?',
       [req.params.id]
     );
-    const bookingStatus = status === 'confirmed' && ['stay', 'venue'].includes(booking?.bookingKind)
+    const bookingStatus = status === 'confirmed'
+      && ['stay', 'venue'].includes(booking?.bookingKind)
+      && onlinePaymentAvailable
       ? 'payment_pending'
       : status;
+    const offlinePaymentDue = status === 'confirmed'
+      && ['stay', 'venue'].includes(booking?.bookingKind)
+      && !onlinePaymentAvailable;
     if (status === 'declined') await pool.execute('DELETE FROM booking_date_locks WHERE booking_id=?', [req.params.id]);
     if (booking) {
       const schedule = booking.bookingKind === 'venue'
@@ -6550,12 +6798,16 @@ app.post('/api/host/bookings/:id/decision', requireAuth, requireAgentAccess('boo
         title: bookingStatus === 'payment_pending' ? 'Booking approved — payment needed' : status === 'confirmed' ? 'Booking approved' : 'Booking declined',
         body: bookingStatus === 'payment_pending'
           ? `${booking.title} · ${schedule} · complete payment to confirm your booking.`
-          : `${booking.title} · ${schedule}`,
+          : offlinePaymentDue
+            ? `${booking.title} · ${schedule} · online payment is not available yet; coordinate payment directly with the property owner.`
+            : `${booking.title} · ${schedule}`,
         data: { bookingId: Number(req.params.id), status: bookingStatus }
       }).catch(error => console.error('Tenant booking notification failed:', error.message));
     }
-    await audit(req, bookingStatus === 'payment_pending' ? 'booking_approved_payment_pending' : `booking_${status}`, 'booking', req.params.id);
-    res.json({ ok: true, status, bookingStatus });
+    await audit(req, bookingStatus === 'payment_pending'
+      ? 'booking_approved_payment_pending'
+      : offlinePaymentDue ? 'booking_approved_unpaid' : `booking_${status}`, 'booking', req.params.id);
+    res.json({ ok: true, status, bookingStatus, onlinePaymentAvailable });
   } catch (error) { next(error); }
 });
 
@@ -6563,10 +6815,12 @@ app.post('/api/agent/bookings/:id/decision', requireAuth, requireAgentAccess('bo
   try {
     const status = req.body.status === 'confirmed' ? 'confirmed' : req.body.status === 'declined' ? 'declined' : null;
     if (!status) return res.status(400).json({ error: 'Choose approve or decline' });
+    const onlinePaymentAvailable = isSelcomConfigured();
     const [result] = await pool.execute(
       `UPDATE bookings b JOIN listings l ON l.id=b.listing_id
-       SET b.status=CASE WHEN ?="confirmed" AND b.booking_kind IN ("stay","venue") THEN "payment_pending" ELSE ? END,
-           b.confirmed_at=IF(?="confirmed" AND b.booking_kind NOT IN ("stay","venue"), UTC_TIMESTAMP(), b.confirmed_at)
+       SET b.status=CASE WHEN ?="confirmed" AND b.booking_kind IN ("stay","venue") AND ?=1 THEN "payment_pending" ELSE ? END,
+           b.confirmed_at=IF(?="confirmed" AND (b.booking_kind NOT IN ("stay","venue") OR ?=0),
+             COALESCE(b.confirmed_at, UTC_TIMESTAMP()), b.confirmed_at)
        WHERE b.id=? AND b.status="pending"
          AND (l.owner_user_id=? OR l.agent_user_id=? OR EXISTS (
            SELECT 1 FROM business_agent_invitations manager
@@ -6578,7 +6832,8 @@ app.post('/api/agent/bookings/:id/decision', requireAuth, requireAgentAccess('bo
                AND access.agent_user_id=? AND access.status='accepted'
                AND (access.permissions_json IS NULL
                  OR JSON_CONTAINS(access.permissions_json, JSON_QUOTE('bookings.manage'))))) )`,
-      [status, status, status, req.params.id, req.session.user.id, agentOwnerId(req),
+      [status, onlinePaymentAvailable, status, status, onlinePaymentAvailable,
+        req.params.id, req.session.user.id, agentOwnerId(req),
         req.session.user.id, agentOwnerId(req), agentOwnerId(req)]
     );
     if (!result.affectedRows) return res.status(404).json({ error: 'Pending booking request not found' });
@@ -6586,9 +6841,14 @@ app.post('/api/agent/bookings/:id/decision', requireAuth, requireAgentAccess('bo
       'SELECT b.guest_user_id guestId, b.booking_code bookingCode, b.booking_kind bookingKind, b.start_time startTime, b.end_time endTime, b.event_type eventType, l.title, b.check_in checkIn, b.check_out checkOut FROM bookings b JOIN listings l ON l.id=b.listing_id WHERE b.id=?',
       [req.params.id]
     );
-    const bookingStatus = status === 'confirmed' && ['stay', 'venue'].includes(booking?.bookingKind)
+    const bookingStatus = status === 'confirmed'
+      && ['stay', 'venue'].includes(booking?.bookingKind)
+      && onlinePaymentAvailable
       ? 'payment_pending'
       : status;
+    const offlinePaymentDue = status === 'confirmed'
+      && ['stay', 'venue'].includes(booking?.bookingKind)
+      && !onlinePaymentAvailable;
     if (status === 'declined') await pool.execute('DELETE FROM booking_date_locks WHERE booking_id=?', [req.params.id]);
     const schedule = booking.bookingKind === 'venue'
       ? [booking.checkIn, booking.startTime && booking.endTime ? `${booking.startTime}-${booking.endTime}` : null, booking.eventType].filter(Boolean).join(' · ')
@@ -6598,13 +6858,57 @@ app.post('/api/agent/bookings/:id/decision', requireAuth, requireAgentAccess('bo
       title: bookingStatus === 'payment_pending' ? 'Booking approved — payment needed' : status === 'confirmed' ? 'Booking approved' : 'Booking declined',
       body: bookingStatus === 'payment_pending'
         ? `${booking.title} · ${schedule} · complete payment to confirm your booking.`
-        : `${booking.title} · ${schedule}`,
+        : offlinePaymentDue
+          ? `${booking.title} · ${schedule} · online payment is not available yet; coordinate payment directly with the property owner.`
+          : `${booking.title} · ${schedule}`,
       data: { bookingId: Number(req.params.id), status: bookingStatus }
     }).catch(error => console.error('Tenant booking notification failed:', error.message));
-    await audit(req, bookingStatus === 'payment_pending' ? 'agent_booking_approved_payment_pending' : `agent_booking_${status}`, 'booking', req.params.id);
-    res.json({ ok: true, status, bookingStatus });
+    await audit(req, bookingStatus === 'payment_pending'
+      ? 'agent_booking_approved_payment_pending'
+      : offlinePaymentDue ? 'agent_booking_approved_unpaid' : `agent_booking_${status}`, 'booking', req.params.id);
+    res.json({ ok: true, status, bookingStatus, onlinePaymentAvailable });
   } catch (error) { next(error); }
 });
+
+const offlineBookingPaymentHandler = isAdmin => async (req, res, next) => {
+  const bookingId = positiveId(req.params.id);
+  if (!bookingId) return res.status(400).json({ error: 'Choose a valid booking.' });
+  const rawReference = req.body?.reference;
+  const reference = typeof rawReference === 'string' ? rawReference.trim() : '';
+  if (rawReference !== undefined && rawReference !== null
+    && (typeof rawReference !== 'string' || reference.length > 190 || /[\u0000-\u001f\u007f]/.test(reference))) {
+    return res.status(400).json({ error: 'Enter a valid payment reference of 190 characters or fewer.' });
+  }
+  try {
+    const result = await recordOfflineBookingPayment({
+      pool,
+      bookingId,
+      ownerUserId: req.session.user.id,
+      isAdmin,
+      reference: reference || null,
+      request: req,
+      audit,
+      notifyUser,
+    });
+    if (!result.ok) return res.status(result.status).json({ error: result.error });
+    return res.json(result);
+  } catch (error) {
+    return next(error);
+  }
+};
+
+app.post(
+  '/api/bookings/:id/offline-payment',
+  requireAuth,
+  requireAgentAccess('bookings.manage'),
+  offlineBookingPaymentHandler(false),
+);
+app.post(
+  '/api/admin/bookings/:id/offline-payment',
+  requireAuth,
+  requireAdminAccess('bookings'),
+  offlineBookingPaymentHandler(true),
+);
 
 app.post('/api/listings/:id/save', requireAuth, async (req, res, next) => {
   try {
@@ -6951,7 +7255,7 @@ app.get('/api/account/notification-preferences', requireAuth, async (req, res, n
   } catch (error) { next(error); }
 });
 
-app.post('/api/account/change-password', requireAuth, async (req, res, next) => {
+app.post('/api/account/change-password', sensitiveActionLimiter, requireAuth, async (req, res, next) => {
   try {
     const currentPassword = String(req.body.currentPassword || '');
     const password = String(req.body.password || '');
@@ -6964,6 +7268,7 @@ app.post('/api/account/change-password', requireAuth, async (req, res, next) => 
     await pool.execute('UPDATE users SET require_password_change=FALSE WHERE id=?', [req.session.user.id]);
     req.session.user.requirePasswordChange = false;
     await audit(req, 'password_changed', 'user', req.session.user.id);
+    recordSecurityAlertSafely('password_changed', 'auth', req, '/api/account/change-password');
     void notifyUser(req.session.user.id, {
       type: 'password_changed',
       title: 'Your Makazi Go password was changed',
@@ -6974,7 +7279,7 @@ app.post('/api/account/change-password', requireAuth, async (req, res, next) => 
   } catch (error) { next(error); }
 });
 
-app.delete('/api/account', requireAuth, async (req, res, next) => {
+app.delete('/api/account', sensitiveActionLimiter, requireAuth, async (req, res, next) => {
   try {
     const [[user]] = await pool.query('SELECT password_hash passwordHash,email FROM users WHERE id=?', [req.session.user.id]);
     if (!user?.passwordHash || !(await bcrypt.compare(String(req.body.password || ''), user.passwordHash))) return res.status(400).json({ error: 'Password is required to delete your account' });
@@ -7355,13 +7660,13 @@ app.post('/api/listings/:id/geocode', requireAuth, requireAgentAccess('listings.
   } catch (error) { next(error); }
 });
 
-app.post('/api/auth/mfa/setup', requireAuth, (req, res) => {
+app.post('/api/auth/mfa/setup', sensitiveActionLimiter, requireAuth, (req, res) => {
   const secret = generateSecret();
   req.session.mfaSecret = secret;
   res.json({ secret, otpauth: generateURI({ issuer: 'Makazi Go', label: String(req.session.user.id), secret }) });
 });
 
-app.post('/api/auth/mfa/enable', requireAuth, async (req, res, next) => {
+app.post('/api/auth/mfa/enable', sensitiveActionLimiter, requireAuth, async (req, res, next) => {
   try {
     if (!req.session.mfaSecret || !(await verify({ token: req.body.code, secret: req.session.mfaSecret })).valid) return res.status(400).json({ error: 'Invalid MFA code' });
     await pool.execute('UPDATE users SET mfa_enabled=TRUE, mfa_secret_encrypted=? WHERE id=?', [encryptSecret(req.session.mfaSecret), req.session.user.id]);
@@ -7372,7 +7677,7 @@ app.post('/api/auth/mfa/enable', requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.post('/api/auth/mfa/disable', requireAuth, async (req, res, next) => {
+app.post('/api/auth/mfa/disable', sensitiveActionLimiter, requireAuth, async (req, res, next) => {
   try {
     const currentPassword = String(req.body.currentPassword || '');
     const code = String(req.body.code || '');
@@ -8728,7 +9033,12 @@ app.get('/api/admin/bookings', requireAuth, requireAdminAccess('bookings'), asyn
     const where = [];
     if (status) { where.push('b.status=?'); params.push(status); }
     const [bookings] = await pool.query(`
-      SELECT b.id, b.booking_code, b.check_in, b.check_out, b.guests, b.currency, b.total_amount, b.status, b.created_at,
+      SELECT b.id, b.booking_code, b.booking_kind booking_kind, b.check_in, b.check_out,
+             b.guests, b.currency, b.total_amount, b.status, b.payment_status,
+             (SELECT p.provider_payment_id FROM payments p
+               WHERE p.booking_id=b.id AND p.provider='selcom' AND p.status='pending'
+               ORDER BY p.id DESC LIMIT 1) pending_payment_order_id,
+             b.created_at,
              l.title, guest.id guest_id, COALESCE(gp.display_name, CONCAT(gp.first_name, ' ', gp.last_name), guest.email) guest_name,
              host.id host_id, COALESCE(hp.display_name, CONCAT(hp.first_name, ' ', hp.last_name), host.email) host_name
       FROM bookings b
@@ -9242,15 +9552,22 @@ app.post('/api/admin/bookings/:id/status', requireAuth, requireAdminAccess('book
     const status = ['confirmed', 'declined', 'cancelled', 'completed'].includes(req.body.status) ? req.body.status : null;
     const bookingId = Number(req.params.id);
     if (!status || !Number.isSafeInteger(bookingId) || bookingId < 1) return res.status(400).json({ error: 'Invalid booking status or ID' });
+    const onlinePaymentAvailable = isSelcomConfigured();
     const [result] = await pool.execute(
       `UPDATE bookings
-       SET status=CASE WHEN ?="confirmed" AND booking_kind IN ("stay","venue") THEN "payment_pending" ELSE ? END,
-           confirmed_at=IF(?="confirmed" AND booking_kind NOT IN ("stay","venue"), COALESCE(confirmed_at, UTC_TIMESTAMP()), confirmed_at)
+       SET status=CASE
+             WHEN ?="confirmed" AND booking_kind IN ("stay","venue") AND ?=1
+               AND payment_status IN ("unpaid","failed") THEN "payment_pending"
+             ELSE ? END,
+           confirmed_at=IF(?="confirmed" AND
+             (booking_kind NOT IN ("stay","venue") OR ?=0),
+             COALESCE(confirmed_at, UTC_TIMESTAMP()), confirmed_at)
        WHERE id=? AND status NOT IN ("completed","cancelled")
+         AND NOT (payment_status="paid" AND ?="confirmed")
          AND NOT (status="payment_pending" AND ? IN ("cancelled","completed") AND EXISTS (
            SELECT 1 FROM payments p WHERE p.booking_id=bookings.id AND p.provider="selcom" AND p.status="pending"
          ))`,
-      [status, status, status, bookingId, status]
+      [status, onlinePaymentAvailable, status, status, onlinePaymentAvailable, bookingId, status, status]
     );
     if (!result.affectedRows) {
       const [[pendingPayment]] = await pool.execute(
@@ -9377,6 +9694,101 @@ app.post('/api/admin/password-recovery-requests/:id/decision', requireAuth, requ
     if (!result.affectedRows) return res.status(404).json({ error: 'Recovery request not found or already handled' });
     await audit(req, `password_recovery_request_${status}`, 'password_reset_request', requestId);
     res.json({ ok: true, status });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/admin/security-alerts', requireAuth, requireAdminAccess('audit'), async (req, res, next) => {
+  try {
+    const allowed = {
+      status: ['new', 'acknowledged', 'resolved'],
+      severity: ['low', 'medium', 'high', 'critical'],
+      source: ['api', 'auth', 'client_web', 'client_mobile', 'monitor', 'test'],
+    };
+    const filters = [];
+    const params = [];
+    for (const [key, values] of Object.entries(allowed)) {
+      if (req.query[key] === undefined || req.query[key] === '') continue;
+      const value = String(req.query[key]);
+      if (!values.includes(value)) return res.status(400).json({ error: `Choose a supported alert ${key}.` });
+      filters.push(`${key}=?`);
+      params.push(value);
+    }
+    const { page, limit, offset } = boundedPage(req.query, { defaultLimit: 50, maxLimit: 100 });
+    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    const [[count]] = await pool.execute(`SELECT COUNT(*) total FROM security_alerts ${where}`, params);
+    const [alerts] = await pool.execute(
+      `SELECT id,alert_type type,severity,source,route_template route,request_id requestId,summary,status,
+              occurrence_count occurrenceCount,incident_count incidentCount,first_seen_at firstSeenAt,
+              last_seen_at lastSeenAt,acknowledged_at acknowledgedAt,resolved_at resolvedAt
+       FROM security_alerts ${where}
+       ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'acknowledged' THEN 1 ELSE 2 END,
+                last_seen_at DESC,id DESC
+       LIMIT ${limit} OFFSET ${offset}`,
+      params,
+    );
+    const total = Number(count.total);
+    res.json({
+      alerts,
+      page,
+      limit,
+      total,
+      pages: Math.ceil(total / limit),
+      testEnabled: process.env.NODE_ENV !== 'production' || process.env.SECURITY_ALERT_TESTS_ENABLED === 'true',
+    });
+  } catch (error) { next(error); }
+});
+
+app.patch('/api/admin/security-alerts/:id/status', requireAuth, requireAdminAccess('audit'), async (req, res, next) => {
+  try {
+    const alertId = positiveId(req.params.id);
+    const status = ['acknowledged', 'resolved'].includes(req.body?.status) ? req.body.status : null;
+    if (!alertId || !status) return res.status(400).json({ error: 'Choose acknowledged or resolved.' });
+    const actorId = req.session.user.id;
+    const [result] = await pool.execute(
+      `UPDATE security_alerts
+       SET status=?,
+           acknowledged_by=IF(?='acknowledged',?,NULL),
+           acknowledged_at=IF(?='acknowledged',UTC_TIMESTAMP(),NULL),
+           resolved_by=IF(?='resolved',?,NULL),
+           resolved_at=IF(?='resolved',UTC_TIMESTAMP(),NULL)
+       WHERE id=? AND status<>'resolved' AND status<>?`,
+      [status, status, actorId, status, status, actorId, alertId, status],
+    );
+    if (!result.affectedRows) {
+      const [[existing]] = await pool.execute('SELECT status FROM security_alerts WHERE id=?', [alertId]);
+      if (!existing) return res.status(404).json({ error: 'Security alert not found.' });
+      if (existing.status !== status) return res.status(409).json({ error: 'A resolved alert cannot be reopened here.' });
+      return res.json({ ok: true, status });
+    }
+    await audit(req, `security_alert_${status}`, 'security_alert', alertId);
+    res.json({ ok: true, status });
+  } catch (error) { next(error); }
+});
+
+const securityAlertTestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 3,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  handler: rateLimitResponse('api'),
+});
+app.post('/api/admin/security-alerts/test', requireAuth, requireAdminAccess('audit'), securityAlertTestLimiter, async (req, res, next) => {
+  if (process.env.NODE_ENV === 'production' && process.env.SECURITY_ALERT_TESTS_ENABLED !== 'true') {
+    return res.sendStatus(404);
+  }
+  const type = req.body?.type;
+  if (!SUPPORTED_SECURITY_ALERT_TYPES.includes(type)) {
+    return res.status(400).json({ error: 'Choose a supported security alert type.' });
+  }
+  try {
+    const alert = await securityAlerts.record({
+      type,
+      source: 'test',
+      routeTemplate: '/synthetic',
+      requestId: req.requestId,
+    });
+    await audit(req, 'security_alert_test_triggered', 'security_alert', alert.id, { type });
+    res.status(202).json({ ok: true, alertId: alert.id, type });
   } catch (error) { next(error); }
 });
 
@@ -10135,13 +10547,11 @@ app.post('/api/bookings/:id/payments', requireAuth, requireBookingCustomer, asyn
       await connection.rollback();
       return res.status(404).json({ error: 'Booking not found.' });
     }
-    if (!['stay', 'venue'].includes(booking.bookingKind) || booking.status !== 'payment_pending') {
+    if (!['stay', 'venue'].includes(booking.bookingKind)
+      || !['payment_pending', 'confirmed', 'completed'].includes(booking.status)
+      || !['unpaid', 'failed'].includes(booking.paymentStatus)) {
       await connection.rollback();
-      return res.status(409).json({ error: 'This booking is not ready for payment.' });
-    }
-    if (booking.paymentStatus === 'paid') {
-      await connection.rollback();
-      return res.status(409).json({ error: 'This booking has already been paid.' });
+      return res.status(409).json({ error: 'This booking is not eligible for online payment.' });
     }
     amount = Number(booking.totalAmount);
     currency = String(booking.currency || '').toUpperCase();
@@ -10440,23 +10850,28 @@ app.use('/assets', express.static(path.resolve(process.cwd(), 'dist', 'assets'),
 }));
 app.use(express.static(path.resolve(process.cwd(), 'dist')));
 app.use((error, req, res, _next) => {
-  console.error(JSON.stringify({
-    level: 'error',
-    requestId: req.requestId,
-    method: req.method,
-    path: req.path,
-    userId: req.session?.user?.id || null,
-    error: error.message,
-    code: error.code,
-    phase: error.listingSavePhase,
-    overflowFields: error.listingOverflowFields
-  }));
-  if (res.headersSent) return;
   const multerStatus = typeof error.code === 'string' && error.code.startsWith('LIMIT_')
     ? error.code === 'LIMIT_FILE_SIZE' ? 413 : 400
     : null;
   const candidateStatus = error.statusCode || error.status || multerStatus;
   const status = Number.isInteger(candidateStatus) && candidateStatus >= 400 && candidateStatus < 600 ? candidateStatus : 500;
+  const errorCode = typeof error.code === 'string' && /^[A-Z0-9_]{1,60}$/.test(error.code)
+    ? error.code
+    : null;
+  const errorType = typeof error.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,59}$/.test(error.name)
+    ? error.name
+    : 'Error';
+  console.error(JSON.stringify({
+    level: 'error',
+    event: status >= 500 ? 'request_failed' : 'request_rejected',
+    requestId: req.requestId,
+    method: req.method,
+    route: routeTemplateForRequest(req),
+    errorType,
+    code: errorCode,
+  }));
+  if (status >= 500) recordSecurityAlertSafely('server_error', 'api', req);
+  if (res.headersSent) return;
   const message = status === 500 ? 'Internal server error' : error.message;
   const response = { error: message, requestId: req.requestId };
   const planLimit = planLimitResponse(error);

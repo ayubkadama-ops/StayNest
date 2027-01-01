@@ -1,5 +1,5 @@
 import { useFonts } from 'expo-font';
-import { DefaultTheme, Stack, ThemeProvider, useGlobalSearchParams, usePathname, useRouter, type Href } from 'expo-router';
+import { DefaultTheme, ErrorBoundary as ExpoRouterErrorBoundary, Stack, ThemeProvider, useGlobalSearchParams, usePathname, useRouter, type ErrorBoundaryProps, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -20,11 +20,12 @@ import { useColorScheme } from '@/components/useColorScheme';
 import WelcomeExperience from '@/components/WelcomeExperience';
 import Colors from '@/constants/Colors';
 import { playHaptic } from '@/constants/haptics';
+import { reportClientError } from '@/constants/marketplaceApi';
 
-export {
-  // Catch any errors thrown by the Layout component.
-  ErrorBoundary,
-} from 'expo-router';
+export function ErrorBoundary(props: ErrorBoundaryProps) {
+  useEffect(() => { void reportClientError('react_error'); }, [props.error]);
+  return <ExpoRouterErrorBoundary {...props} />;
+}
 
 export const unstable_settings = {
   // Ensure that reloading on `/modal` keeps a back button present.
@@ -54,6 +55,24 @@ export default function RootLayout() {
   useEffect(() => {
     if (error) throw error;
   }, [error]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
+    type NativeErrorHandler = (error: Error, isFatal?: boolean) => void;
+    type NativeErrorUtils = {
+      getGlobalHandler: () => NativeErrorHandler;
+      setGlobalHandler: (handler: NativeErrorHandler) => void;
+    };
+    const errorUtils = (globalThis as typeof globalThis & { ErrorUtils?: NativeErrorUtils }).ErrorUtils;
+    if (!errorUtils) return undefined;
+    const previousHandler = errorUtils.getGlobalHandler();
+    const reportAndForward: NativeErrorHandler = (reportedError, isFatal) => {
+      void reportClientError('unhandled_error');
+      previousHandler(reportedError, isFatal);
+    };
+    errorUtils.setGlobalHandler(reportAndForward);
+    return () => errorUtils.setGlobalHandler(previousHandler);
+  }, []);
 
   useEffect(() => {
     if (loaded) {

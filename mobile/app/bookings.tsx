@@ -227,6 +227,10 @@ export default function BookingsScreen() {
       && (booking.paymentStatus === 'unpaid' || booking.paymentStatus === 'failed')
       && !booking.pendingPaymentOrderId
       && ['pending', 'payment_pending', 'confirmed'].includes(booking.status);
+  const canPayBooking = (booking: AccountBooking) =>
+    ['stay', 'venue'].includes(booking.bookingKind)
+      && ['payment_pending', 'confirmed', 'completed'].includes(booking.status)
+      && ['unpaid', 'failed'].includes(booking.paymentStatus);
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -331,24 +335,29 @@ export default function BookingsScreen() {
                       <Text style={styles.meta}>
                         Current total: {bookingDetail.currency} {bookingDetail.totalAmount.toLocaleString()}
                       </Text>
+                      {booking.bookingKind !== 'viewing' && booking.status !== 'pending' ? (
+                        <Text style={styles.meta}>Booking status: {displayStatus(booking.status)}</Text>
+                      ) : null}
 
                       {booking.paymentStatus !== 'unpaid' ? (
                         <Text style={styles.paymentNotice}>
                           A payment is attached to this booking. Contact support for cancellation, refunds, or date changes.
                         </Text>
                       ) : null}
-                      {booking.status === 'payment_pending'
-                        && (booking.bookingKind === 'stay' || booking.bookingKind === 'venue')
-                        && booking.paymentStatus !== 'paid' ? (
+                      {canPayBooking(booking) ? (
                           <View style={styles.paymentPanel}>
-                            <Text style={styles.label}>Approved — payment required</Text>
+                            <Text style={styles.label}>
+                              {booking.status === 'payment_pending' ? 'Approved — payment required' : 'Payment due'}
+                            </Text>
                             <Text style={styles.meta}>
-                              Pay the full TZS amount to confirm this {booking.bookingKind === 'venue' ? 'venue booking' : 'stay'}.
+                              {booking.onlinePaymentAvailable
+                                ? `Pay the full ${booking.currency} amount to keep this ${booking.bookingKind === 'venue' ? 'venue booking' : 'stay'} confirmed.`
+                                : 'Online payments are not available yet. Coordinate payment directly with the property owner; the booking remains unpaid until the owner records receipt.'}
                             </Text>
                             {paymentNotice?.bookingId === booking.id ? (
                               <Text accessibilityRole="status" style={styles.paymentNotice}>{paymentNotice.message}</Text>
                             ) : null}
-                            {booking.pendingPaymentOrderId ? (
+                            {booking.onlinePaymentAvailable && booking.pendingPaymentOrderId ? (
                               <>
                                 {booking.pendingPaymentMethod === 'hosted' && booking.pendingPaymentCheckoutUrl ? (
                                   <Pressable
@@ -369,7 +378,7 @@ export default function BookingsScreen() {
                                     : <Text style={styles.secondaryText}>Check payment status</Text>}
                                 </Pressable>
                               </>
-                            ) : (
+                            ) : booking.onlinePaymentAvailable ? (
                               <View style={styles.paymentActions}>
                                 <Pressable
                                   accessibilityRole="button"
@@ -388,7 +397,7 @@ export default function BookingsScreen() {
                                   <Text style={styles.secondaryText}>Pay by mobile money</Text>
                                 </Pressable>
                               </View>
-                            )}
+                            ) : null}
                           </View>
                         ) : null}
                       {canManage && booking.bookingKind === 'stay' ? (

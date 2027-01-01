@@ -84,6 +84,77 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertEqual(policy['script-src-attr'], "'none'")
         self.assertIn('strict-origin-when-cross-origin', response['Referrer-Policy'])
 
+    @patch('console.views.rows')
+    @patch('console.views.scalar', return_value=1)
+    def test_audit_dashboard_filters_and_displays_only_grouped_technical_alert_fields(self, scalar, rows):
+        rows.side_effect = [
+            [],
+            [{
+                'id': 12, 'alert_type': 'server_error', 'severity': 'high', 'source': 'api',
+                'route_template': '/api/listings/:id', 'request_id': 'request-id-123',
+                'summary': 'An API request failed with a server error.', 'status': 'acknowledged',
+                'occurrence_count': 4, 'incident_count': 2, 'first_seen_at': '2026-10-12 10:00:00',
+                'last_seen_at': '2026-10-12 10:15:00', 'acknowledged_at': '2026-10-12 10:16:00',
+                'resolved_at': None,
+            }],
+        ]
+        self.authenticate_admin()
+
+        response = self.client.get(
+            '/admin/?section=audit&alert_status=acknowledged&alert_severity=high&alert_source=api'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Technical security alerts')
+        self.assertContains(response, 'Administrative audit history')
+        self.assertContains(response, 'An API request failed with a server error.')
+        self.assertContains(response, 'Resolve')
+        query, parameters = rows.call_args_list[1].args
+        self.assertIn('FROM security_alerts WHERE status=%s AND severity=%s AND source=%s', query)
+        self.assertEqual(parameters, ['acknowledged', 'high', 'api', 100, 0])
+
+    def test_security_alert_acknowledgement_is_audited_and_uses_the_audit_permission(self):
+        from console.views import action
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        request = RequestFactory().post('/admin/action/security-alert-status/', {
+            'section': 'audit', 'id': '12', 'status': 'acknowledged',
+        })
+        request.session = {'admin_authenticated': True, 'admin_is_founder': True}
+        request._messages = FallbackStorage(request)
+
+        with patch('console.views.rows', return_value=[{'id': 12, 'status': 'new'}]) as alert_rows, \
+                patch('console.views.execute') as execute, \
+                patch('console.views.audit') as audit, \
+                patch('console.views.transaction.atomic', return_value=nullcontext()):
+            response = action(request, 'security-alert-status')
+
+        self.assertEqual(response.status_code, 302)
+        alert_rows.assert_called_once()
+        self.assertIsNotNone(execute.call_args)
+        self.assertIn('SET status=\'acknowledged\'', execute.call_args.args[0])
+        self.assertEqual(execute.call_args.args[1], [None, 12])
+        audit.assert_called_once_with(
+            'security_alert_acknowledged',
+            'security_alert',
+            12,
+            actor_user_id=None,
+        )
+
+    def test_security_alert_actions_are_denied_without_delegated_audit_permission(self):
+        from console.views import action
+        request = RequestFactory().post('/admin/action/security-alert-status/', {
+            'section': 'audit', 'id': '12', 'status': 'acknowledged',
+        })
+        request.session = {'admin_authenticated': True, 'admin_is_founder': False, 'admin_user_id': 42}
+
+        with patch('console.views.scalar', return_value=1), \
+                patch('console.views.rows', side_effect=[[{'user_id': 42}], []]), \
+                patch('console.views.execute') as execute:
+            response = action(request, 'security-alert-status')
+
+        self.assertEqual(response.status_code, 403)
+        execute.assert_not_called()
+
     @patch('console.views.rows', return_value=[{
         'id': 17, 'business_type': 'owner', 'legal_name': 'Asha Homes',
         'registration_number': 'REG-1', 'status': 'verified', 'owner_user_id': 42,

@@ -11,6 +11,8 @@ async function authRequest(path,options={}){
 }
 
 async function authCsrf(){return (await authRequest('/api/auth/csrf')).token}
+function securityDeviceId(){const key='makazigo.security_device_id.v1';try{let value=localStorage.getItem(key);if(!/^[A-Za-z0-9._-]{16,128}$/.test(value||'')){value=typeof crypto?.randomUUID==='function'?crypto.randomUUID().replaceAll('-',''):`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;localStorage.setItem(key,value)}return value}catch{return''}}
+document.addEventListener('click',event=>{const link=event.target.closest?.('a.google-auth-link');if(!link)return;const deviceId=securityDeviceId();if(deviceId)document.cookie=`makazigo_device_id=${encodeURIComponent(deviceId)}; Path=/api/auth/google; Max-Age=31536000; SameSite=Lax${location.protocol==='https:'?'; Secure':''}`},true);
 function authDestination(path,role='tenant'){
   const query=new URLSearchParams({next:`${location.pathname}${location.search}`});
   if(path==='/signup/')query.set('role',role);
@@ -61,6 +63,7 @@ if(loginForm){
     submit.disabled=true;
     const values=Object.fromEntries(new FormData(loginForm));
     values.rememberMe=loginForm.elements.rememberMe.checked;
+    values.deviceId=securityDeviceId();
     try{
       const result=await authRequest('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':await authCsrf()},body:JSON.stringify(values)});
       if(result.mfaRequired){const field=loginForm.querySelector('[data-mfa-field]');field.hidden=false;field.querySelector('input').required=true;field.querySelector('input').focus();message.textContent='Enter the authenticator code for this account.';return}

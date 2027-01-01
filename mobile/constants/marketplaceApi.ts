@@ -1,11 +1,50 @@
 import Constants from 'expo-constants';
-import { DeviceEventEmitter } from 'react-native';
+import { DeviceEventEmitter, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { emitProfessionalApprovalNotice, type ApprovalContact } from '@/constants/professionalApprovalEvents';
 
 const DEFAULT_API_TIMEOUT_MS = 45_000;
 const UPLOAD_REQUEST_TIMEOUT_MS = 120_000;
 const ANALYTICS_CONSENT_KEY = 'makazi.analytics_consent.v1';
+const SECURITY_DEVICE_ID_KEY = 'makazigo.security_device_id.v1';
+
+function createSecurityDeviceId(): string {
+  const bytes = new Uint8Array(24);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+  else bytes.forEach((_value, index) => { bytes[index] = Math.floor(Math.random() * 256); });
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
+}
+
+export async function getSecurityDeviceId(): Promise<string> {
+  try {
+    const stored = await AsyncStorage.getItem(SECURITY_DEVICE_ID_KEY);
+    if (stored && /^[A-Za-z0-9._-]{16,128}$/.test(stored)) return stored;
+    const deviceId = createSecurityDeviceId();
+    await AsyncStorage.setItem(SECURITY_DEVICE_ID_KEY, deviceId);
+    return deviceId;
+  } catch {
+    console.warn('Device recognition could not be persisted on this installation.');
+    return createSecurityDeviceId();
+  }
+}
+
+export async function reportClientError(
+  kind: 'unhandled_error' | 'unhandled_rejection' | 'react_error',
+): Promise<void> {
+  try {
+    const response = await fetchWithNetworkError(apiUrl('/api/telemetry/client-error'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        platform: Platform.OS === 'web' ? 'web' : 'mobile',
+        kind,
+      }),
+    }, 5_000);
+    if (!response.ok) console.warn('Makazi Go client error report was rejected.');
+  } catch {
+    console.warn('Makazi Go client error report could not be sent.');
+  }
+}
 
 export async function getAnalyticsConsent(): Promise<boolean> {
   return (await AsyncStorage.getItem(ANALYTICS_CONSENT_KEY)) === 'granted';
@@ -653,6 +692,7 @@ export type AccountBooking = {
   currency: string;
   status: string;
   paymentStatus: string;
+  onlinePaymentAvailable: boolean;
   pendingPaymentOrderId: string | null;
   pendingPaymentMethod: 'hosted' | 'wallet_push' | null;
   pendingPaymentCheckoutUrl: string | null;
@@ -1032,6 +1072,10 @@ export type AgentBooking = {
   totalAmount: number | null;
   currency: string | null;
   status: string;
+  paymentStatus: string;
+  pendingPaymentOrderId: string | null;
+  onlinePaymentAvailable: boolean;
+  canRecordOfflinePayment: boolean;
   canManage: boolean;
   listingId: number;
   title: string;
@@ -1234,12 +1278,15 @@ export type AdminBookingStatus =
 export type AdminBooking = {
   id: number;
   bookingCode: string | null;
+  bookingKind: string;
   checkIn: string | null;
   checkOut: string | null;
   guests: number | null;
   currency: string | null;
   totalAmount: number | null;
   status: AdminBookingStatus;
+  paymentStatus: string;
+  pendingPaymentOrderId: string | null;
   title: string;
   guestName: string;
   guestId: number;
@@ -1342,6 +1389,68 @@ export type AdminAuditPage = {
   page: number;
   pages: number;
   total: number;
+};
+
+export type AdminSecurityAlertStatus = 'new' | 'acknowledged' | 'resolved';
+export type AdminSecurityAlertSeverity = 'low' | 'medium' | 'high' | 'critical';
+export type AdminSecurityAlertType =
+  | 'server_error'
+  | 'client_crash'
+  | 'repeated_failed_login'
+  | 'suspicious_rate'
+  | 'unauthorized_access'
+  | 'new_device_login'
+  | 'password_changed'
+  | 'service_down';
+
+const adminSecurityAlertTypes = new Set<string>([
+  'server_error',
+  'client_crash',
+  'repeated_failed_login',
+  'suspicious_rate',
+  'unauthorized_access',
+  'new_device_login',
+  'password_changed',
+  'service_down',
+]);
+const adminSecurityAlertSeverities = new Set<string>(['low', 'medium', 'high', 'critical']);
+const adminSecurityAlertStatuses = new Set<string>(['new', 'acknowledged', 'resolved']);
+
+function isAdminSecurityAlertType(value: unknown): value is AdminSecurityAlertType {
+  return typeof value === 'string' && adminSecurityAlertTypes.has(value);
+}
+
+function isAdminSecurityAlertSeverity(value: unknown): value is AdminSecurityAlertSeverity {
+  return typeof value === 'string' && adminSecurityAlertSeverities.has(value);
+}
+
+function isAdminSecurityAlertStatus(value: unknown): value is AdminSecurityAlertStatus {
+  return typeof value === 'string' && adminSecurityAlertStatuses.has(value);
+}
+
+export type AdminSecurityAlert = {
+  id: number;
+  type: AdminSecurityAlertType;
+  severity: AdminSecurityAlertSeverity;
+  source: string;
+  route: string | null;
+  requestId: string | null;
+  summary: string;
+  status: AdminSecurityAlertStatus;
+  occurrenceCount: number;
+  incidentCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  acknowledgedAt: string | null;
+  resolvedAt: string | null;
+};
+
+export type AdminSecurityAlertPage = {
+  alerts: AdminSecurityAlert[];
+  page: number;
+  pages: number;
+  total: number;
+  testEnabled: boolean;
 };
 
 export type AdminFeatureFlag = {
@@ -1843,7 +1952,7 @@ function parseAgentListing(value: unknown): AgentListing {
   };
 }
 
-function parseAgentBooking(value: unknown): AgentBooking {
+function parseAgentBooking(value: unknown, onlinePaymentAvailable: boolean): AgentBooking {
   if (!isRecord(value)) {
     throw new Error('The server returned an invalid agent booking.');
   }
@@ -1854,7 +1963,7 @@ function parseAgentBooking(value: unknown): AgentBooking {
   if (rentalPeriod !== null && rentalPeriod !== 'monthly' && rentalPeriod !== 'yearly') {
     throw new Error('The server returned an invalid rental period.');
   }
-  if (!title || !status) {
+  if (!title || !status || !paymentStatus) {
     throw new Error('The server returned a booking without a property title or status.');
   }
 
@@ -1875,6 +1984,10 @@ function parseAgentBooking(value: unknown): AgentBooking {
     totalAmount: nullableNumber(value.totalAmount, 'booking total'),
     currency: nullableString(value.currency, 'booking currency'),
     status,
+    paymentStatus,
+    pendingPaymentOrderId: nullableString(value.pendingPaymentOrderId, 'pending booking payment order'),
+    onlinePaymentAvailable,
+    canRecordOfflinePayment: nullableBoolean(value.canRecordOfflinePayment, 'offline payment permission') ?? false,
     canManage: nullableBoolean(value.canManage, 'booking management access') ?? false,
     listingId: requiredId(value.listingId),
     title,
@@ -4298,19 +4411,38 @@ export async function getAgentBookings(bookingId?: number): Promise<AgentBooking
   if (!isRecord(payload) || !Array.isArray(payload.bookings)) {
     throw new Error('The server returned an invalid agent bookings response.');
   }
-  return payload.bookings.map(parseAgentBooking);
+  const onlinePaymentAvailable = payload.onlinePaymentAvailable;
+  if (typeof onlinePaymentAvailable !== 'boolean') {
+    throw new Error('The server returned an invalid online payment availability status.');
+  }
+  return payload.bookings.map((value) => parseAgentBooking(value, onlinePaymentAvailable));
 }
 
 export async function decideAgentBooking(
   id: number,
   status: AgentBookingDecision,
-): Promise<void> {
+): Promise<{ bookingStatus: string; onlinePaymentAvailable: boolean }> {
   if (!Number.isInteger(id) || id < 1) {
     throw new Error('Choose a valid booking request.');
   }
   const payload = await postJson(`/api/agent/bookings/${id}/decision`, { status }, true);
-  if (!isRecord(payload) || payload.ok !== true || payload.status !== status) {
+  if (!isRecord(payload) || payload.ok !== true || payload.status !== status
+    || typeof payload.bookingStatus !== 'string'
+    || typeof payload.onlinePaymentAvailable !== 'boolean') {
     throw new Error('The server did not confirm the booking decision.');
+  }
+  return {
+    bookingStatus: payload.bookingStatus,
+    onlinePaymentAvailable: payload.onlinePaymentAvailable,
+  };
+}
+
+export async function recordOfflineBookingPayment(id: number, isAdmin = false): Promise<void> {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid booking.');
+  const route = isAdmin ? `/api/admin/bookings/${id}/offline-payment` : `/api/bookings/${id}/offline-payment`;
+  const payload = await postJson(route, {}, true);
+  if (!isRecord(payload) || payload.ok !== true || payload.paymentStatus !== 'paid') {
+    throw new Error('The server did not confirm the offline payment record.');
   }
 }
 
@@ -4320,10 +4452,12 @@ export async function signIn(
   rememberMe: boolean,
   mfaCode?: string,
 ): Promise<LoginResult> {
+  const deviceId = await getSecurityDeviceId();
   const payload = await postJson('/api/auth/login', {
     email: identifier.trim(),
     password,
     rememberMe,
+    deviceId,
     ...(mfaCode ? { mfaCode: mfaCode.trim() } : {}),
   }, false);
 
@@ -4348,7 +4482,7 @@ export type GoogleAuthResult =
   | { signupRequired: true; profile: GoogleSignupProfile }
   | { mfaRequired: false; user: SessionUser };
 
-export function getGoogleAuthUrl(mobileRedirectUri: string): string {
+export async function getGoogleAuthUrl(mobileRedirectUri: string): Promise<string> {
   if (!mobileRedirectUri) throw new Error('The Google sign-in return address is missing.');
   const url = new URL(apiUrl('/api/auth/google'));
   url.searchParams.set('mobileRedirectUri', mobileRedirectUri);
@@ -4359,8 +4493,10 @@ export async function exchangeGoogleAuth(code: string, mfaCode?: string): Promis
   if (!/^[A-Za-z0-9_-]{43}$/.test(code)) {
     throw new Error('The Google sign-in session is invalid or expired. Please try again.');
   }
+  const deviceId = await getSecurityDeviceId();
   const payload = await csrfProtectedJson('/api/auth/google/mobile/exchange', 'POST', {
     code,
+    deviceId,
     ...(mfaCode ? { mfaCode: mfaCode.trim() } : {}),
   }, {}, 45_000);
   if (!isRecord(payload)) throw new Error('The server returned an invalid Google sign-in response.');
@@ -4977,18 +5113,24 @@ export async function getAdminBookings(status?: AdminBookingStatus): Promise<Adm
   return payload.bookings.map((value): AdminBooking => {
     if (!isRecord(value)) throw new Error('The server returned an invalid booking record.');
     const statusValue = nullableString(value.status, 'booking status');
+    const paymentStatus = nullableString(value.payment_status, 'booking payment status');
+    const bookingKind = nullableString(value.booking_kind, 'booking kind');
     if (!statusValue || !['pending', 'payment_pending', 'confirmed', 'completed', 'cancelled', 'declined'].includes(statusValue)) {
       throw new Error('The server returned an unsupported booking status.');
     }
+    if (!paymentStatus || !bookingKind) throw new Error('The server returned incomplete booking details.');
     return {
       id: requiredId(value.id),
       bookingCode: nullableString(value.booking_code, 'booking code'),
+      bookingKind,
       checkIn: nullableString(value.check_in, 'check-in date'),
       checkOut: nullableString(value.check_out, 'check-out date'),
       guests: nullableNumber(value.guests, 'guest count'),
       currency: nullableString(value.currency, 'booking currency'),
       totalAmount: nullableNumber(value.total_amount, 'booking total'),
       status: statusValue as AdminBookingStatus,
+      paymentStatus,
+      pendingPaymentOrderId: nullableString(value.pending_payment_order_id, 'pending booking payment order'),
       title: nullableString(value.title, 'listing title') || 'Untitled listing',
       guestName: nullableString(value.guest_name, 'guest name') || 'Unknown guest',
       guestId: requiredId(value.guest_id),
@@ -5255,6 +5397,71 @@ export async function getAdminAuditLogs(input: {
   const pages = requiredCount(payload.pages, 'audit pages');
   requiredCount(payload.total, 'audit total');
   return { logs, page, pages, total: Number(payload.total) };
+}
+
+export async function getAdminSecurityAlerts(input: {
+  page?: number;
+  status?: AdminSecurityAlertStatus | 'all';
+  severity?: AdminSecurityAlertSeverity;
+  source?: string;
+} = {}): Promise<AdminSecurityAlertPage> {
+  const params = new URLSearchParams({ page: String(input.page ?? 1), limit: '50' });
+  if (input.status && input.status !== 'all') params.set('status', input.status);
+  if (input.severity) params.set('severity', input.severity);
+  if (input.source) params.set('source', input.source);
+  const payload = await getJson(`/api/admin/security-alerts?${params.toString()}`);
+  if (!isRecord(payload) || !Array.isArray(payload.alerts) || typeof payload.testEnabled !== 'boolean') {
+    throw new Error('The server returned an invalid security alert response.');
+  }
+  const alerts = payload.alerts.map((value): AdminSecurityAlert => {
+    if (!isRecord(value)
+      || !isAdminSecurityAlertType(value.type)
+      || !isAdminSecurityAlertSeverity(value.severity)
+      || !isAdminSecurityAlertStatus(value.status)) {
+      throw new Error('The server returned an invalid security alert record.');
+    }
+    return {
+      id: requiredId(value.id),
+      type: value.type,
+      severity: value.severity,
+      source: requiredString(value.source, 'security alert source'),
+      route: nullableString(value.route, 'security alert route'),
+      requestId: nullableString(value.requestId, 'security alert request ID'),
+      summary: requiredString(value.summary, 'security alert summary'),
+      status: value.status,
+      occurrenceCount: requiredCount(value.occurrenceCount, 'alert occurrence count'),
+      incidentCount: requiredCount(value.incidentCount, 'alert incident count'),
+      firstSeenAt: requiredString(value.firstSeenAt, 'alert first-seen date'),
+      lastSeenAt: requiredString(value.lastSeenAt, 'alert latest date'),
+      acknowledgedAt: nullableString(value.acknowledgedAt, 'alert acknowledged date'),
+      resolvedAt: nullableString(value.resolvedAt, 'alert resolved date'),
+    };
+  });
+  return {
+    alerts,
+    page: requiredCount(payload.page, 'security alert page'),
+    pages: requiredCount(payload.pages, 'security alert pages'),
+    total: requiredCount(payload.total, 'security alert total'),
+    testEnabled: payload.testEnabled,
+  };
+}
+
+export async function updateAdminSecurityAlertStatus(
+  alertId: number,
+  status: Exclude<AdminSecurityAlertStatus, 'new'>,
+): Promise<void> {
+  if (!Number.isInteger(alertId) || alertId < 1) throw new Error('Choose a valid security alert.');
+  const payload = await patchJson(`/api/admin/security-alerts/${alertId}/status`, { status });
+  if (!isRecord(payload) || payload.ok !== true || payload.status !== status) {
+    throw new Error('The server did not confirm the security alert status.');
+  }
+}
+
+export async function triggerAdminSecurityAlertTest(type: AdminSecurityAlertType): Promise<void> {
+  const payload = await postJson('/api/admin/security-alerts/test', { type }, true);
+  if (!isRecord(payload) || payload.ok !== true || payload.type !== type) {
+    throw new Error('The server did not confirm the synthetic security alert.');
+  }
 }
 
 export async function getAdminSettings(): Promise<AdminSettingsSnapshot> {
@@ -6160,6 +6367,10 @@ export async function getAccountBookings(): Promise<AccountBooking[]> {
   if (!isRecord(payload) || !Array.isArray(payload.bookings)) {
     throw new Error('The server returned an invalid booking history response.');
   }
+  const onlinePaymentAvailable = payload.onlinePaymentAvailable;
+  if (typeof onlinePaymentAvailable !== 'boolean') {
+    throw new Error('The server returned an invalid online payment availability status.');
+  }
   return payload.bookings.map((value): AccountBooking => {
     if (!isRecord(value)) throw new Error('The server returned an invalid booking.');
     const bookingKind = value.booking_kind;
@@ -6200,6 +6411,7 @@ export async function getAccountBookings(): Promise<AccountBooking[]> {
       currency,
       status,
       paymentStatus,
+      onlinePaymentAvailable,
       pendingPaymentOrderId: nullableString(value.pending_payment_order_id, 'pending payment order id'),
       pendingPaymentMethod: pendingPaymentMethodValue,
       pendingPaymentCheckoutUrl: nullableString(value.pending_payment_checkout_url, 'pending payment checkout URL'),

@@ -50,7 +50,7 @@ ADMIN_FEATURES = [
     ('verifications', 'Identity checks', 'Review identity and agent verification requests.'),
     ('reviews', 'Reviews', 'Moderate verified property and agent reviews.'),
     ('reports', 'Safety reports', 'Review and resolve safety reports.'),
-    ('audit', 'Audit logs', 'View administrative activity logs.'),
+    ('audit', 'Audit logs and technical alerts', 'View administrative activity logs and grouped security alerts.'),
     ('settings', 'Settings and controls', 'Manage marketplace settings and announcements.'),
     ('analytics', 'Analytics', 'View marketplace analytics and insights.'),
     ('monetization', 'Monetization plans', 'Configure future subscriptions and featured-placement offers; payments remain disabled.'),
@@ -96,6 +96,7 @@ ADMIN_ACTION_FEATURES = {
     'badge': 'badges',
     'report-status': 'reports',
     'review-status': 'reviews',
+    'security-alert-status': 'audit',
     'listing-duplicate-decision': 'listings',
     'listing-status': 'listings',
     'listing-verification': 'listings',
@@ -632,7 +633,7 @@ def dashboard(request):
         section = 'overview'
     if section not in permissions:
         return redirect(f'/admin/?section={available_sections[0][0]}')
-    data = {'section': section, 'sections': available_sections, 'is_founder': is_founder, 'can_manage_users': is_founder or 'users' in permissions, 'agent_decisions': [('approved', 'Approve'), ('rejected', 'Reject')], 'subscription_audiences': ['owners', 'agents'], 'stats': {}, 'rows': [], 'duplicate_candidates': [], 'duplicate_error': '', 'duplicate_decisions_available': True, 'access_rows': [], 'admin_rows': [], 'agents': [], 'businesses': [], 'badges': [], 'reports': [], 'reviews': [], 'recovery_requests': [], 'locked_accounts': [], 'settings': [], 'footer_settings': [], 'features': [], 'templates': [], 'rules': [], 'error': '', 'marketplace_url': os.getenv('MARKETPLACE_URL', 'http://127.0.0.1:8000').rstrip('/')}
+    data = {'section': section, 'sections': available_sections, 'is_founder': is_founder, 'can_manage_users': is_founder or 'users' in permissions, 'agent_decisions': [('approved', 'Approve'), ('rejected', 'Reject')], 'subscription_audiences': ['owners', 'agents'], 'stats': {}, 'rows': [], 'duplicate_candidates': [], 'duplicate_error': '', 'duplicate_decisions_available': True, 'access_rows': [], 'admin_rows': [], 'agents': [], 'businesses': [], 'badges': [], 'reports': [], 'reviews': [], 'security_alerts': [], 'settings': [], 'footer_settings': [], 'features': [], 'templates': [], 'rules': [], 'error': '', 'marketplace_url': os.getenv('MARKETPLACE_URL', 'http://127.0.0.1:8000').rstrip('/')}
     business_status = request.GET.get('business_status', 'pending')
     if business_status not in {'pending', 'verified', 'rejected', 'all'}:
         business_status = 'pending'
@@ -963,6 +964,51 @@ def dashboard(request):
             )
         elif section == 'audit':
             data['rows'] = rows("SELECT id,action,entity_type,entity_id,created_at,metadata FROM audit_logs ORDER BY created_at DESC LIMIT 300")
+            alert_status = request.GET.get('alert_status', 'new')
+            alert_severity = request.GET.get('alert_severity', '')
+            alert_source = request.GET.get('alert_source', '')
+            if alert_status not in {'new', 'acknowledged', 'resolved', 'all'}:
+                alert_status = 'new'
+            if alert_severity not in {'low', 'medium', 'high', 'critical'}:
+                alert_severity = ''
+            if alert_source not in {'api', 'auth', 'client_web', 'client_mobile', 'monitor', 'test'}:
+                alert_source = ''
+            alert_conditions = []
+            alert_params = []
+            if alert_status != 'all':
+                alert_conditions.append('status=%s')
+                alert_params.append(alert_status)
+            if alert_severity:
+                alert_conditions.append('severity=%s')
+                alert_params.append(alert_severity)
+            if alert_source:
+                alert_conditions.append('source=%s')
+                alert_params.append(alert_source)
+            alert_where = f"WHERE {' AND '.join(alert_conditions)}" if alert_conditions else ''
+            alert_total = int(scalar(f'SELECT COUNT(*) FROM security_alerts {alert_where}', alert_params) or 0)
+            alert_page_size = 100
+            alert_total_pages = max(1, (alert_total + alert_page_size - 1) // alert_page_size)
+            try:
+                alert_page = max(1, int(request.GET.get('alert_page', '1')))
+            except (TypeError, ValueError):
+                alert_page = 1
+            alert_page = min(alert_page, alert_total_pages)
+            data.update({
+                'alert_status': alert_status,
+                'alert_severity': alert_severity,
+                'alert_source': alert_source,
+                'alert_total': alert_total,
+                'alert_page': alert_page,
+                'alert_total_pages': alert_total_pages,
+                'security_alerts': rows(
+                    f"""SELECT id,alert_type,severity,source,route_template,request_id,summary,status,
+                               occurrence_count,incident_count,first_seen_at,last_seen_at,acknowledged_at,resolved_at
+                        FROM security_alerts {alert_where}
+                        ORDER BY CASE status WHEN 'new' THEN 0 WHEN 'acknowledged' THEN 1 ELSE 2 END,
+                                 last_seen_at DESC,id DESC LIMIT %s OFFSET %s""",
+                    [*alert_params, alert_page_size, (alert_page - 1) * alert_page_size],
+                ),
+            })
         elif section == 'settings':
             all_settings = rows('SELECT setting_key,setting_value,updated_at FROM app_settings ORDER BY setting_key')
             footer_labels = {
@@ -2114,6 +2160,41 @@ def action(request, action):
                     raise ValueError('Add a short resolution note before closing a report')
                 execute('UPDATE user_reports SET status=%s WHERE id=%s', [status, report_id])
                 audit(f'report_{status}', 'user_report', report_id, {'resolutionNote': resolution_note or None})
+            elif action == 'security-alert-status':
+                alert_id = int(request.POST.get('id', '0'))
+                status = request.POST.get('status', '')
+                if alert_id < 1 or status not in {'acknowledged', 'resolved'}:
+                    raise ValueError('Choose a valid technical alert action.')
+                alert_rows = rows(
+                    'SELECT id,status FROM security_alerts WHERE id=%s FOR UPDATE',
+                    [alert_id],
+                )
+                if not alert_rows:
+                    raise ValueError('The technical alert no longer exists.')
+                current_status = alert_rows[0]['status']
+                if current_status == 'resolved' and status != 'resolved':
+                    raise ValueError('A resolved alert cannot be reopened here.')
+                if current_status != status and current_status != 'resolved':
+                    if status == 'acknowledged':
+                        execute(
+                            """UPDATE security_alerts
+                               SET status='acknowledged',acknowledged_by=%s,acknowledged_at=UTC_TIMESTAMP()
+                               WHERE id=%s AND status<>'resolved'""",
+                            [request.session.get('admin_user_id') or None, alert_id],
+                        )
+                    else:
+                        execute(
+                            """UPDATE security_alerts
+                               SET status='resolved',resolved_by=%s,resolved_at=UTC_TIMESTAMP()
+                               WHERE id=%s AND status<>'resolved'""",
+                            [request.session.get('admin_user_id') or None, alert_id],
+                        )
+                    audit(
+                        f'security_alert_{status}',
+                        'security_alert',
+                        alert_id,
+                        actor_user_id=request.session.get('admin_user_id') or None,
+                    )
             elif action == 'review-status':
                 review_id = int(request.POST.get('id', '0'))
                 review_type = request.POST.get('review_type', '')

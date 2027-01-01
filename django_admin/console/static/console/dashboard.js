@@ -1,3 +1,7 @@
+const adminClientErrorReportedAt=new Map();
+function reportAdminClientError(kind){const now=Date.now();if(now-(adminClientErrorReportedAt.get(kind)||0)<60000)return;adminClientErrorReportedAt.set(kind,now);void fetch('/api/telemetry/client-error',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform:'web',kind}),keepalive:true}).then(response=>{if(!response.ok)console.warn('Makazi Go client error report was rejected.')}).catch(()=>console.warn('Makazi Go client error report could not be sent.'))}
+window.addEventListener('error',()=>reportAdminClientError('unhandled_error'));
+window.addEventListener('unhandledrejection',()=>reportAdminClientError('unhandled_rejection'));
 const refreshButton = document.querySelector('#refreshDashboard');
 const csrfValue = document.querySelector('form[action="/admin/logout/"] input[name="csrfmiddlewaretoken"]')?.value || '';
 const section = document.querySelector('.main')?.dataset.adminSection;

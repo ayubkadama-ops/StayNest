@@ -35,12 +35,16 @@ import {
   getAdminPasswordRecoveryRequests,
   getAdminReports,
   getAdminReviews,
+  getAdminSecurityAlerts,
   issueAdminTemporaryPassword,
   moderateAdminReview,
   removeAdminAgentBadge,
+  recordOfflineBookingPayment,
   setAdminOwnerDirectPublishing,
+  triggerAdminSecurityAlertTest,
   updateAdminBookingStatus,
   updateAdminReportStatus,
+  updateAdminSecurityAlertStatus,
   unlockAdminUser,
   type AdminAgentBadge,
   type AdminAuditLog,
@@ -57,6 +61,11 @@ import {
   type AdminReport,
   type AdminReportStatus,
   type AdminReview,
+  type AdminSecurityAlert,
+  type AdminSecurityAlertPage,
+  type AdminSecurityAlertSeverity,
+  type AdminSecurityAlertStatus,
+  type AdminSecurityAlertType,
 } from '@/constants/marketplaceApi';
 
 const sections = [
@@ -67,6 +76,7 @@ const sections = [
   { key: 'reviews', label: 'Reviews' },
   { key: 'badges', label: 'Agent badges' },
   { key: 'audit', label: 'Audit log' },
+  { key: 'security-alerts', label: 'Security alerts' },
   { key: 'property-checks', label: 'Listing checks' },
   { key: 'login-security', label: 'Login security' },
   { key: 'recovery', label: 'Password recovery' },
@@ -134,6 +144,7 @@ export default function AdminOperationsScreen() {
         {section === 'reviews' ? <ReviewsPanel /> : null}
         {section === 'badges' ? <BadgesPanel /> : null}
         {section === 'audit' ? <AuditPanel /> : null}
+        {section === 'security-alerts' ? <SecurityAlertsPanel /> : null}
         {section === 'property-checks' ? <PropertyVerificationPanel initialListingId={requestedListingId} /> : null}
         {section === 'login-security' ? <LoginSecurityPanel /> : null}
         {section === 'recovery' ? <PasswordRecoveryPanel /> : null}
@@ -199,6 +210,26 @@ function BookingsPanel() {
       },
     ]);
   };
+  const recordOfflinePayment = (booking: AdminBooking) => {
+    Alert.alert(
+      'Record payment received?',
+      `Record the full ${booking.currency || 'TZS'} ${booking.totalAmount?.toLocaleString() || ''} booking payment as received? This does not charge the guest.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Record payment',
+          onPress: () => {
+            setBusyId(booking.id);
+            setError(null);
+            void recordOfflineBookingPayment(booking.id, true)
+              .then(refresh)
+              .catch((requestError: unknown) => setError(requestError instanceof Error ? requestError.message : 'Offline payment could not be recorded.'))
+              .finally(() => setBusyId(null));
+          },
+        },
+      ],
+    );
+  };
 
   return (
     <View>
@@ -221,6 +252,9 @@ function BookingsPanel() {
           <Text style={styles.bodyText}>
             {booking.totalAmount !== null ? `${booking.currency || 'TZS'} ${booking.totalAmount.toLocaleString()}` : 'Amount unavailable'}
           </Text>
+          {booking.bookingKind === 'stay' || booking.bookingKind === 'venue' ? (
+            <Text style={styles.bodyText}>Payment: {booking.paymentStatus.replace(/_/g, ' ')}</Text>
+          ) : null}
           {busyId === booking.id ? <ActivityIndicator color="#087f5b" style={styles.loader} /> : (
             <View style={styles.actionRow}>
               {booking.status === 'pending' ? (
@@ -238,6 +272,12 @@ function BookingsPanel() {
                   <ActionButton label="Cancel" destructive onPress={() => changeStatus(booking, 'cancelled')} />
                 </>
               ) : null}
+              {['stay', 'venue'].includes(booking.bookingKind)
+                && ['confirmed', 'completed', 'payment_pending'].includes(booking.status)
+                && ['unpaid', 'failed'].includes(booking.paymentStatus)
+                && !booking.pendingPaymentOrderId ? (
+                  <ActionButton label="Record offline payment" onPress={() => recordOfflinePayment(booking)} />
+                ) : null}
             </View>
           )}
         </View>
@@ -890,6 +930,163 @@ function AuditPanel() {
           <ActionButton label="Previous" disabled={page <= 1} onPress={() => setPage((current) => Math.max(1, current - 1))} />
           <Text style={styles.bodyText}>Page {data.page} of {data.pages}</Text>
           <ActionButton label="Next" disabled={page >= data.pages} onPress={() => setPage((current) => Math.min(data.pages, current + 1))} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function SecurityAlertsPanel() {
+  const [status, setStatus] = useState<AdminSecurityAlertStatus | 'all'>('new');
+  const [severity, setSeverity] = useState<AdminSecurityAlertSeverity | 'all'>('all');
+  const [source, setSource] = useState('all');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState<AdminSecurityAlertPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [testType, setTestType] = useState<AdminSecurityAlertType>('server_error');
+  const testTypes: { label: string; value: AdminSecurityAlertType }[] = [
+    { label: 'Server error', value: 'server_error' },
+    { label: 'Client crash', value: 'client_crash' },
+    { label: 'Failed logins', value: 'repeated_failed_login' },
+    { label: 'Rate limit', value: 'suspicious_rate' },
+    { label: 'Access denied', value: 'unauthorized_access' },
+    { label: 'New device', value: 'new_device_login' },
+    { label: 'Password change', value: 'password_changed' },
+    { label: 'Service down', value: 'service_down' },
+  ];
+  const statusOptions: { label: string; value: AdminSecurityAlertStatus | 'all' }[] = [
+    { label: 'New', value: 'new' },
+    { label: 'Acknowledged', value: 'acknowledged' },
+    { label: 'Resolved', value: 'resolved' },
+    { label: 'All', value: 'all' },
+  ];
+  const severityOptions: { label: string; value: AdminSecurityAlertSeverity | 'all' }[] = [
+    { label: 'All severity', value: 'all' },
+    { label: 'Low', value: 'low' },
+    { label: 'Medium', value: 'medium' },
+    { label: 'High', value: 'high' },
+    { label: 'Critical', value: 'critical' },
+  ];
+  const sourceOptions = [
+    { label: 'All sources', value: 'all' },
+    { label: 'API', value: 'api' },
+    { label: 'Auth', value: 'auth' },
+    { label: 'Web', value: 'client_web' },
+    { label: 'Mobile', value: 'client_mobile' },
+    { label: 'Monitor', value: 'monitor' },
+    { label: 'Test', value: 'test' },
+  ];
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    void getAdminSecurityAlerts({
+      page,
+      status,
+      severity: severity === 'all' ? undefined : severity,
+      source: source === 'all' ? undefined : source,
+    })
+      .then((result) => { if (active) setData(result); })
+      .catch((requestError: unknown) => {
+        if (active) setError(requestError instanceof Error ? requestError.message : 'Security alerts could not be loaded.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [page, status, severity, source, refreshKey]);
+
+  const refresh = () => setRefreshKey((key) => key + 1);
+  const updateStatus = async (alert: AdminSecurityAlert, nextStatus: 'acknowledged' | 'resolved') => {
+    setBusyId(alert.id);
+    setError(null);
+    try {
+      await updateAdminSecurityAlertStatus(alert.id, nextStatus);
+      refresh();
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The security alert could not be updated.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const triggerTest = async () => {
+    setBusyId(-1);
+    setError(null);
+    try {
+      await triggerAdminSecurityAlertTest(testType);
+      refresh();
+    } catch (requestError: unknown) {
+      setError(requestError instanceof Error ? requestError.message : 'The synthetic security alert could not be created.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <View>
+      <Text style={styles.sectionTitle}>Technical security alerts</Text>
+      <Text style={styles.bodyText}>
+        Admin-only grouped events. Personal account notifications remain separate and contain no technical details.
+      </Text>
+      <FilterRow items={statusOptions} selected={status} onSelect={(value) => { setStatus(value); setPage(1); }} />
+      <FilterRow items={severityOptions} selected={severity} onSelect={(value) => { setSeverity(value); setPage(1); }} />
+      <FilterRow items={sourceOptions} selected={source} onSelect={(value) => { setSource(value); setPage(1); }} />
+      <ActionButton label="Refresh alerts" disabled={loading} onPress={refresh} />
+      {data ? <Text style={styles.bodyText}>{data.total.toLocaleString()} matching alert groups</Text> : null}
+      {error ? <ErrorCard message={error} onRetry={refresh} /> : null}
+      {loading ? <InlineLoading label="Loading security alerts…" /> : null}
+      {data?.alerts.length === 0 && !loading && !error ? <EmptyState label="No security alerts match these filters." /> : null}
+      {data?.alerts.map((alert) => (
+        <View key={alert.id} style={styles.card}>
+          <CardHeading label={`${alert.severity.toUpperCase()} · ${alert.status}`} id={`Alert #${alert.id}`} />
+          <Text style={styles.statusLabel}>{alert.type.replaceAll('_', ' ')}</Text>
+          <Text style={styles.bodyText}>{alert.summary}</Text>
+          <Text style={styles.bodyText}>
+            Source: {alert.source.replaceAll('_', ' ')}{alert.route ? ` · ${alert.route}` : ''}
+          </Text>
+          <Text style={styles.bodyText}>
+            First: {alert.firstSeenAt} · Latest: {alert.lastSeenAt}
+          </Text>
+          <Text style={styles.bodyText}>
+            {alert.occurrenceCount.toLocaleString()} occurrences · {alert.incidentCount.toLocaleString()} incidents
+            {alert.requestId ? ` · Request ${alert.requestId}` : ''}
+          </Text>
+          {alert.status === 'new' ? (
+            <ActionButton
+              label={busyId === alert.id ? 'Saving…' : 'Acknowledge'}
+              disabled={busyId !== null}
+              onPress={() => { void updateStatus(alert, 'acknowledged'); }}
+            />
+          ) : null}
+          {alert.status !== 'resolved' ? (
+            <ActionButton
+              label={busyId === alert.id ? 'Saving…' : 'Resolve'}
+              destructive
+              disabled={busyId !== null}
+              onPress={() => { void updateStatus(alert, 'resolved'); }}
+            />
+          ) : null}
+        </View>
+      ))}
+      {data && data.pages > 1 ? (
+        <View style={styles.paginationRow}>
+          <ActionButton label="Previous" disabled={page <= 1} onPress={() => setPage((current) => Math.max(1, current - 1))} />
+          <Text style={styles.bodyText}>Page {data.page} of {data.pages}</Text>
+          <ActionButton label="Next" disabled={page >= data.pages} onPress={() => setPage((current) => Math.min(data.pages, current + 1))} />
+        </View>
+      ) : null}
+      {data?.testEnabled ? (
+        <View style={styles.card}>
+          <Text style={styles.statusLabel}>Synthetic alert test</Text>
+          <Text style={styles.bodyText}>Creates a grouped test record; high/critical types also test configured administrator delivery.</Text>
+          <FilterRow items={testTypes} selected={testType} onSelect={setTestType} />
+          <ActionButton
+            label={busyId === -1 ? 'Creating test…' : 'Trigger selected test'}
+            disabled={busyId !== null}
+            onPress={() => { void triggerTest(); }}
+          />
         </View>
       ) : null}
     </View>
