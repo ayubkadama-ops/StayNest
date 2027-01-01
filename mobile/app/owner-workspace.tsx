@@ -277,6 +277,10 @@ export default function OwnerWorkspaceScreen() {
         </View>
 
         <View style={styles.buttonRow}>
+          <Link href="/inventory?audience=owners" asChild><Pressable style={styles.primaryButton}><Text style={styles.primaryText}>Manage inventory</Text></Pressable></Link>
+          <Link href={{ pathname: '/agent', params: { audience: 'owners', section: 'bookings' } } as Href} asChild>
+            <Pressable style={styles.secondaryButton}><Text style={styles.secondaryText}>Bookings received</Text></Pressable>
+          </Link>
           <Link href={'/owner-property-group' as Href} asChild><Pressable style={styles.primaryButton}><Text style={styles.primaryText}>Create a named property</Text></Pressable></Link>
           <Link href={'/owner-organization-agents' as Href} asChild><Pressable style={styles.secondaryButton}><Text style={styles.secondaryText}>Manage organization agents</Text></Pressable></Link>
           <Link href="/notifications" asChild><Pressable style={styles.secondaryButton}><Text style={styles.secondaryText}>Notification settings</Text></Pressable></Link>

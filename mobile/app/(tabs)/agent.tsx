@@ -18,17 +18,14 @@ import { formatBookingAppointment, formatBookingDate } from '@/constants/booking
 import { playHaptic } from '@/constants/haptics';
 import {
   decideAgentBooking,
-  archiveAgentListing,
   createAgentSubscriptionCheckout,
   getAgentMonetizationPlans,
   getAgentBookings,
-  getAgentListings,
   getAgentSummary,
   getAgentSubscriptions,
   getSelcomPaymentStatus,
   type AgentBooking,
   type AgentBookingDecision,
-  type AgentListing,
   type AgentMonetizationPlan,
   type AgentSubscription,
   type AgentSummary,
@@ -67,17 +64,14 @@ export default function AgentWorkspaceScreen() {
     ? parsedBookingId
     : null;
   const [summary, setSummary] = useState<AgentSummary | null>(null);
-  const [listings, setListings] = useState<AgentListing[]>([]);
   const [bookings, setBookings] = useState<AgentBooking[]>([]);
   const [plans, setPlans] = useState<AgentMonetizationPlan[]>([]);
   const [subscriptions, setSubscriptions] = useState<AgentSubscription[]>([]);
   const [checkoutAvailable, setCheckoutAvailable] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(true);
-  const [listingsLoading, setListingsLoading] = useState(true);
   const [bookingsLoading, setBookingsLoading] = useState(true);
   const [plansLoading, setPlansLoading] = useState(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
-  const [listingsError, setListingsError] = useState<string | null>(null);
   const [bookingsError, setBookingsError] = useState<string | null>(null);
   const [plansError, setPlansError] = useState<string | null>(null);
   const [planNotice, setPlanNotice] = useState<string | null>(null);
@@ -85,7 +79,6 @@ export default function AgentWorkspaceScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
-  const [busyListingId, setBusyListingId] = useState<number | null>(null);
   const [busyPlanKey, setBusyPlanKey] = useState<string | null>(null);
   const [bookingsSectionY, setBookingsSectionY] = useState<number | null>(null);
   const workspaceScroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -97,24 +90,25 @@ export default function AgentWorkspaceScreen() {
   const selectedAudience = professionalAudiences.includes(requestedAudience ?? '')
     ? requestedAudience!
     : defaultAudience;
-  const canManageListings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('listings.manage'));
+  const canManageListings = canUseWorkspace
+    && (user.roles.includes('property_owner') || user.roles.includes('agent'))
+    && (!user.isSubAgent || user.permissions.includes('listings.manage'));
   const canViewBookings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('bookings.view'));
   const canManageBookings = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('bookings.manage'));
   const canManageProfile = canUseWorkspace && (!user.isSubAgent || user.permissions.includes('profile.manage'));
 
   useEffect(() => {
-    if (requestedSection !== 'bookings' || bookingsSectionY === null || summaryLoading || listingsLoading) return undefined;
+    if (requestedSection !== 'bookings' || bookingsSectionY === null || summaryLoading) return undefined;
     const timeout = setTimeout(() => {
       workspaceScroll.current?.scrollTo({ y: Math.max(0, bookingsSectionY - 12), animated: true });
     }, 0);
     return () => clearTimeout(timeout);
-  }, [bookingsSectionY, listingsLoading, requestedSection, summaryLoading]);
+  }, [bookingsSectionY, requestedSection, summaryLoading]);
 
   useEffect(() => {
     if (sessionLoading) return;
     if (!canUseWorkspace) {
       setSummaryLoading(false);
-      setListingsLoading(false);
       setBookingsLoading(false);
       setPlansLoading(false);
       setRefreshing(false);
@@ -123,11 +117,9 @@ export default function AgentWorkspaceScreen() {
 
     let active = true;
     setSummaryLoading(true);
-    setListingsLoading(canManageListings);
     setBookingsLoading(canViewBookings);
     setPlansLoading(canManageProfile);
     setSummaryError(null);
-    setListingsError(null);
     setBookingsError(null);
     setPlansError(null);
 
@@ -143,24 +135,6 @@ export default function AgentWorkspaceScreen() {
           if (active) setSummaryLoading(false);
         }),
     ];
-
-    if (canManageListings) {
-      requests.push(
-        getAgentListings()
-          .then((result) => {
-            if (active) setListings(result);
-          })
-          .catch((requestError: unknown) => {
-            if (active) setListingsError(errorMessage(requestError, 'Properties could not be loaded.'));
-          })
-          .finally(() => {
-            if (active) setListingsLoading(false);
-          }),
-      );
-    } else {
-      setListings([]);
-      setListingsError('Your account does not have permission to manage agent listings.');
-    }
 
     if (canViewBookings) {
       requests.push(
@@ -210,7 +184,7 @@ export default function AgentWorkspaceScreen() {
     return () => {
       active = false;
     };
-  }, [canManageListings, canManageProfile, canViewBookings, canUseWorkspace, refreshKey, requestedBookingId, selectedAudience, sessionLoading]);
+  }, [canManageProfile, canViewBookings, canUseWorkspace, refreshKey, requestedBookingId, selectedAudience, sessionLoading]);
 
   const refreshWorkspace = () => {
     if (!canUseWorkspace) return;
@@ -289,34 +263,6 @@ export default function AgentWorkspaceScreen() {
     );
   };
 
-  const confirmArchive = (listing: AgentListing) => {
-    void playHaptic('warning');
-    Alert.alert(
-      'Archive this property?',
-      `${listing.title} will be removed from active management and public discovery.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Archive',
-          style: 'destructive',
-          onPress: () => {
-            setBusyListingId(listing.id);
-            void archiveAgentListing(listing.id)
-              .then(() => {
-                void playHaptic('success');
-                setRefreshKey((key) => key + 1);
-              })
-              .catch((requestError: unknown) => {
-                void playHaptic('error');
-                setActionError(errorMessage(requestError, 'The property could not be archived.'));
-              })
-              .finally(() => setBusyListingId(null));
-          },
-        },
-      ],
-    );
-  };
-
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <StatusBar style="dark" />
@@ -357,6 +303,13 @@ export default function AgentWorkspaceScreen() {
               <Link href={'/agent-organization-invitations' as Href} asChild>
                 <Pressable accessibilityRole="button" style={styles.workspaceLink}>
                   <Text style={styles.workspaceLinkText}>Organizations &amp; invitations</Text>
+                </Pressable>
+              </Link>
+            ) : null}
+            {canManageListings ? (
+              <Link href={{ pathname: '/inventory', params: { audience: user.roles.includes('property_owner') && selectedAudience === 'owners' ? 'owners' : 'agents' } } as Href} asChild>
+                <Pressable accessibilityRole="button" style={styles.workspaceLink}>
+                  <Text style={styles.workspaceLinkText}>Manage inventory</Text>
                 </Pressable>
               </Link>
             ) : null}
@@ -563,50 +516,6 @@ export default function AgentWorkspaceScreen() {
               </View>
             ) : null}
 
-            <View style={styles.section}>
-              <View style={styles.sectionHeading}>
-                <View>
-                  <Text style={styles.eyebrow}>Your inventory</Text>
-                  <Text accessibilityRole="header" style={styles.sectionTitle}>Properties</Text>
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={refreshing}
-                  onPress={refreshWorkspace}
-                  style={styles.refreshButton}>
-                  <Text style={styles.refreshText}>Refresh</Text>
-                </Pressable>
-              </View>
-              {!canManageListings ? (
-                <Notice message={listingsError || 'Listing access is not available for this account.'} />
-              ) : listingsLoading ? (
-                <LoadingState message="Loading your properties…" />
-              ) : listingsError ? (
-                <ErrorCard message={listingsError} onRetry={refreshWorkspace} />
-              ) : listings.length ? (
-                listings.map((listing) => (
-                  <AgentListingCard
-                    key={listing.id}
-                    listing={listing}
-                    canManage={canManageListings}
-                    busy={busyListingId === listing.id}
-                    onArchive={confirmArchive}
-                  />
-                ))
-              ) : (
-                <View style={styles.emptyCard}>
-                  <Text style={styles.bodyText}>You have no properties yet. Create a listing to get started.</Text>
-                </View>
-              )}
-              {canUseWorkspace && (!user.isSubAgent || user.permissions.includes('listings.create')) ? (
-                <Link href="./agent-listing" asChild>
-                  <Pressable accessibilityRole="button" style={styles.primaryButton}>
-                    <Text style={styles.primaryButtonText}>Create a property</Text>
-                  </Pressable>
-                </Link>
-              ) : null}
-            </View>
-
             <View
               style={styles.section}
               onLayout={(event) => setBookingsSectionY(event.nativeEvent.layout.y)}>
@@ -633,7 +542,7 @@ export default function AgentWorkspaceScreen() {
                   <AgentBookingCard
                     key={booking.id}
                     booking={booking}
-                    canManage={canManageBookings}
+                    canManage={canManageBookings && booking.canManage}
                     busy={busyBookingId === booking.id}
                     onDecision={confirmDecision}
                   />
@@ -676,58 +585,6 @@ function StatCard({
         <Text style={styles.statValue}>{value ?? 0}</Text>
       )}
       <Text style={styles.statLabel}>{label}</Text>
-    </View>
-  );
-}
-
-function AgentListingCard({
-  listing,
-  canManage,
-  busy,
-  onArchive,
-}: {
-  listing: AgentListing;
-  canManage: boolean;
-  busy: boolean;
-  onArchive: (listing: AgentListing) => void;
-}) {
-  const price = listing.salePrice ?? listing.nightlyPrice ?? listing.monthlyPrice ?? listing.yearlyPrice;
-  const period = listing.salePrice !== null
-    ? 'for sale'
-    : listing.nightlyPrice !== null
-      ? 'night'
-      : listing.monthlyPrice !== null
-        ? 'month'
-        : listing.yearlyPrice !== null
-          ? 'year'
-          : null;
-
-  return (
-    <View style={styles.itemCard}>
-      <View style={styles.itemHeading}>
-        <Text numberOfLines={2} style={styles.itemTitle}>{listing.title}</Text>
-        <StatusBadge status={listing.status} />
-      </View>
-      <Text style={styles.itemMeta}>
-        {[listing.rentalMode?.replace(/_/g, ' '), listing.currency, price !== null && period ? `${price.toLocaleString()} / ${period}` : null]
-          .filter(Boolean)
-          .join(' · ') || 'Pricing not listed'}
-      </Text>
-      {listing.updatedAt ? (
-        <Text style={styles.itemDate}>Updated {formatDate(listing.updatedAt)}</Text>
-      ) : null}
-      {canManage && listing.status !== 'archived' ? (
-        <View style={styles.decisionRow}>
-          <Link href={{ pathname: './agent-listing', params: { id: String(listing.id) } }} asChild>
-            <Pressable accessibilityRole="button" style={styles.refreshButton}>
-              <Text style={styles.refreshText}>Edit property</Text>
-            </Pressable>
-          </Link>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={() => onArchive(listing)} style={styles.declineButton}>
-            <Text style={styles.declineText}>{busy ? 'Archiving…' : 'Archive'}</Text>
-          </Pressable>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -851,10 +708,6 @@ function ErrorCard({ message, onRetry }: { message: string; onRetry?: () => void
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
-}
-
-function formatDate(value: string): string {
-  return value.replace('T', ' ').replace('Z', '').slice(0, 16);
 }
 
 const styles = StyleSheet.create({

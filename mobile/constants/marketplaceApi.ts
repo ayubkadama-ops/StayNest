@@ -2,6 +2,9 @@ import Constants from 'expo-constants';
 import { DeviceEventEmitter } from 'react-native';
 import { emitProfessionalApprovalNotice, type ApprovalContact } from '@/constants/professionalApprovalEvents';
 
+const DEFAULT_API_TIMEOUT_MS = 45_000;
+const UPLOAD_REQUEST_TIMEOUT_MS = 120_000;
+
 export type RentalMode = '' | 'short_term' | 'long_term';
 export type ListingTransaction = '' | 'sale' | 'rent' | 'stay';
 export type ListingSort = 'new' | 'price_low' | 'price_high' | 'popular' | 'relevance' | 'recommended' | 'spotlight';
@@ -896,6 +899,11 @@ export type AgentListing = {
   id: number;
   title: string;
   status: string;
+  inventoryStatus: string;
+  businessId: number | null;
+  assignedAgentId: number | null;
+  assignedAgentName: string | null;
+  agentInvitationStatus: string | null;
   rentalMode: string | null;
   transactionType: string | null;
   currency: string | null;
@@ -992,6 +1000,7 @@ export type AgentBooking = {
   totalAmount: number | null;
   currency: string | null;
   status: string;
+  canManage: boolean;
   listingId: number;
   title: string;
   city: string | null;
@@ -1743,6 +1752,11 @@ function parseAgentListing(value: unknown): AgentListing {
     id: requiredId(value.id),
     title,
     status,
+    inventoryStatus: nullableString(value.inventory_status, 'inventory status') || status,
+    businessId: nullableNumber(value.business_id, 'listing organization'),
+    assignedAgentId: nullableNumber(value.assigned_agent_id, 'assigned agent'),
+    assignedAgentName: nullableString(value.assigned_agent_name, 'assigned agent name'),
+    agentInvitationStatus: nullableString(value.agent_invitation_status, 'agent invitation status'),
     rentalMode: nullableString(value.rental_mode, 'rental term'),
     transactionType: nullableString(value.transaction_type, 'transaction type'),
     currency: nullableString(value.currency, 'currency'),
@@ -1813,6 +1827,7 @@ function parseAgentBooking(value: unknown): AgentBooking {
     totalAmount: nullableNumber(value.totalAmount, 'booking total'),
     currency: nullableString(value.currency, 'booking currency'),
     status,
+    canManage: nullableBoolean(value.canManage, 'booking management access') ?? false,
     listingId: requiredId(value.listingId),
     title,
     city: nullableString(value.city, 'booking city'),
@@ -1938,7 +1953,7 @@ export function resolveMediaUrl(path: string | null, maxWidth?: number): string 
 async function fetchWithNetworkError(
   input: RequestInfo | URL,
   init?: RequestInit,
-  timeoutMs = 0,
+  timeoutMs = DEFAULT_API_TIMEOUT_MS,
 ): Promise<Response> {
   const controller = timeoutMs > 0 ? new AbortController() : null;
   const timeout = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -1946,7 +1961,7 @@ async function fetchWithNetworkError(
     return await fetch(input, controller ? { ...init, signal: controller.signal } : init);
   } catch (requestError: unknown) {
     if (requestError instanceof Error && requestError.name === 'AbortError') {
-      throw new Error('Google sign-in timed out while contacting the server. Please try again.');
+      throw new Error('The request timed out. Check your connection, refresh before retrying, and verify whether the change completed.');
     }
     if (requestError instanceof TypeError) {
       throw new Error('No internet connection or server unavailable. Check your connection and try again.');
@@ -1957,7 +1972,7 @@ async function fetchWithNetworkError(
   }
 }
 
-async function getJson(path: string, timeoutMs = 0): Promise<unknown> {
+async function getJson(path: string, timeoutMs = DEFAULT_API_TIMEOUT_MS): Promise<unknown> {
   const response = await fetchWithNetworkError(apiUrl(path), {
     headers: { Accept: 'application/json' },
     credentials: 'include',
@@ -2032,7 +2047,7 @@ function parseSessionUser(value: unknown): SessionUser {
   };
 }
 
-async function getCsrfToken(timeoutMs = 0): Promise<string> {
+async function getCsrfToken(timeoutMs = DEFAULT_API_TIMEOUT_MS): Promise<string> {
   const payload = await getJson('/api/auth/csrf', timeoutMs);
   if (!isRecord(payload) || typeof payload.token !== 'string' || payload.token.length === 0) {
     throw new Error('The server did not provide a secure request token.');
@@ -2045,7 +2060,7 @@ async function csrfProtectedJson(
   method: 'POST' | 'PATCH' | 'DELETE',
   body?: Record<string, unknown>,
   additionalHeaders: Record<string, string> = {},
-  timeoutMs = 0,
+  timeoutMs = DEFAULT_API_TIMEOUT_MS,
 ): Promise<unknown> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -2089,7 +2104,7 @@ async function postJson(
     headers,
     credentials: 'include',
     body: JSON.stringify(body),
-  });
+  }, DEFAULT_API_TIMEOUT_MS);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   return payload;
@@ -2103,7 +2118,7 @@ async function deleteJson(path: string): Promise<void> {
   await csrfProtectedJson(path, 'DELETE');
 }
 
-export async function getCurrentUser(timeoutMs = 0): Promise<SessionUser | null> {
+export async function getCurrentUser(timeoutMs = DEFAULT_API_TIMEOUT_MS): Promise<SessionUser | null> {
   const payload = await getJson('/api/auth/me', timeoutMs);
   if (!isRecord(payload) || !('user' in payload)) {
     throw new Error('The server returned an invalid session response.');
@@ -2208,7 +2223,7 @@ export async function uploadTenantProfilePhoto(file: Blob, filename: string): Pr
     },
     credentials: 'include',
     body: formData,
-  });
+  }, UPLOAD_REQUEST_TIMEOUT_MS);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || typeof payload.avatarUrl !== 'string' || !payload.avatarUrl.trim()) {
@@ -2228,7 +2243,7 @@ export async function uploadAdminProfilePhoto(file: Blob, filename: string): Pro
     },
     credentials: 'include',
     body: formData,
-  });
+  }, UPLOAD_REQUEST_TIMEOUT_MS);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || typeof payload.avatarUrl !== 'string' || !payload.avatarUrl.trim()) {
@@ -2836,7 +2851,7 @@ export async function uploadAgentProfilePhoto(file: Blob, filename: string): Pro
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
     body: form,
-  });
+  }, UPLOAD_REQUEST_TIMEOUT_MS);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || typeof payload.profileImageUrl !== 'string') {
@@ -3152,7 +3167,7 @@ export async function submitOwnerOrganization(input: {
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
     body: form,
-  });
+  }, UPLOAD_REQUEST_TIMEOUT_MS);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || !isRecord(payload.organization)) {
@@ -3187,7 +3202,7 @@ export async function uploadOwnerOrganizationProfileImage(
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
     body: form,
-  });
+  }, UPLOAD_REQUEST_TIMEOUT_MS);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || payload.ok !== true) {
@@ -3656,7 +3671,7 @@ export async function createAgentSubagent(input: {
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
     body: form,
-  });
+  }, UPLOAD_REQUEST_TIMEOUT_MS);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || !Number.isSafeInteger(Number(payload.id)) || payload.pendingApproval !== true) {
@@ -4026,8 +4041,9 @@ export async function createTenantSubscriptionCheckout(
   ));
 }
 
-export async function getAgentListings(): Promise<AgentListing[]> {
-  const payload = await getJson('/api/host/listings');
+export async function getAgentListings(audience?: 'agents' | 'owners'): Promise<AgentListing[]> {
+  const path = audience ? `/api/host/listings?audience=${encodeURIComponent(audience)}` : '/api/host/listings';
+  const payload = await getJson(path);
   if (!isRecord(payload) || !Array.isArray(payload.listings)) {
     throw new Error('The server returned an invalid agent listings response.');
   }
@@ -4067,7 +4083,7 @@ export async function createAgentListing(
     },
     credentials: 'include',
     body: form,
-  });
+  }, UPLOAD_REQUEST_TIMEOUT_MS);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || (payload.status !== 'pending_review' && payload.status !== 'published')) {
@@ -4137,6 +4153,15 @@ export async function archiveAgentListing(id: number): Promise<void> {
   }
 }
 
+export async function updateAgentListingAvailability(id: number, available: boolean): Promise<string> {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a valid property.');
+  const payload = await patchJson(`/api/agent/listings/${id}/availability`, { available });
+  if (!isRecord(payload) || payload.ok !== true || typeof payload.status !== 'string') {
+    throw new Error('The server did not confirm the availability change.');
+  }
+  return payload.status;
+}
+
 export async function uploadAgentListingMedia(
   listingId: number,
   files: { file: Blob; filename: string }[],
@@ -4151,7 +4176,7 @@ export async function uploadAgentListingMedia(
     headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
     credentials: 'include',
     body: form,
-  });
+  }, UPLOAD_REQUEST_TIMEOUT_MS);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   if (!isRecord(payload) || !Array.isArray(payload.files) || payload.files.length !== files.length) {
@@ -4304,7 +4329,7 @@ async function submitRegistration(
       headers: { Accept: 'application/json', 'X-CSRF-Token': await getCsrfToken() },
       credentials: 'include',
       body: form,
-    });
+    }, UPLOAD_REQUEST_TIMEOUT_MS);
     payload = await responseJson(response);
     if (!response.ok) throw responseError(payload, response.status);
   } else {
