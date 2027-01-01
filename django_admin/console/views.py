@@ -2136,7 +2136,7 @@ def action(request, action):
                     listing_id = review_rows[0]['listing_id']
                     execute(
                         """UPDATE listings SET
-                             average_rating=(SELECT AVG(rating) FROM reviews WHERE listing_id=%s AND status='published'),
+                             average_rating=COALESCE((SELECT AVG(rating) FROM reviews WHERE listing_id=%s AND status='published'),0),
                              review_count=(SELECT COUNT(*) FROM reviews WHERE listing_id=%s AND status='published')
                            WHERE id=%s""",
                         [listing_id, listing_id, listing_id],

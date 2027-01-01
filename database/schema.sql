@@ -730,7 +730,7 @@ CREATE TABLE agent_reviews (
   author_user_id BIGINT UNSIGNED NOT NULL,
   agent_user_id BIGINT UNSIGNED NOT NULL,
   rating TINYINT UNSIGNED NOT NULL,
-  comment TEXT NOT NULL,
+  comment TEXT NULL,
   status ENUM('pending_review','published','hidden','reported') NOT NULL DEFAULT 'pending_review',
   agent_reply TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

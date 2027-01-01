@@ -52,6 +52,11 @@ test('property marketplace migrations are part of the startup sequence', () => {
   assert.ok(SCHEMA_MIGRATIONS.includes('listing-duplicate-triage-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('monetization-plans-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('reputation-reviews-migration.sql'));
+  assert.ok(SCHEMA_MIGRATIONS.includes('review-comments-migration.sql'));
+  assert.ok(
+    SCHEMA_MIGRATIONS.indexOf('reputation-reviews-migration.sql')
+      < SCHEMA_MIGRATIONS.indexOf('review-comments-migration.sql')
+  );
   assert.ok(SCHEMA_MIGRATIONS.includes('long-term-rental-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('push-notification-devices-migration.sql'));
   assert.ok(SCHEMA_MIGRATIONS.includes('owner-workspace-migration.sql'));
@@ -94,6 +99,18 @@ test('property marketplace migrations are part of the startup sequence', () => {
     SCHEMA_MIGRATIONS.indexOf('professional-approval-google-handoff-migration.sql')
       > SCHEMA_MIGRATIONS.indexOf('sub-agent-migration.sql')
   );
+});
+
+test('agent review comments remain optional in fresh and migrated databases', async () => {
+  const migration = await readFile(
+    new URL('../database/review-comments-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const schema = await readFile(new URL('../database/schema.sql', import.meta.url), 'utf8');
+
+  assert.match(migration, /ALTER TABLE agent_reviews\s+MODIFY COLUMN comment TEXT NULL/i);
+  assert.doesNotMatch(migration, /\b(?:DELETE|DROP TABLE)\b/i);
+  assert.match(schema, /CREATE TABLE agent_reviews[\s\S]*?comment TEXT NULL/i);
 });
 
 test('organization access request migration is safe when schema.sql already contains its columns', async () => {
@@ -646,6 +663,20 @@ test('reputation migration separates property review status and agent review tab
 
   assert.ok(pool.statements.some(statement => /^ALTER TABLE reviews[\r\n]MODIFY COLUMN status/.test(statement)));
   assert.ok(pool.statements.some(statement => statement.startsWith('CREATE TABLE IF NOT EXISTS agent_reviews')));
+  assert.ok(pool.statements.some(statement => statement.startsWith('INSERT INTO schema_migrations')));
+});
+
+test('review comments migration preserves existing agent reviews and makes comments optional', async () => {
+  const migration = await readFile(
+    new URL('../database/review-comments-migration.sql', import.meta.url),
+    'utf8',
+  );
+  const pool = createMigrationPool();
+
+  await applySchemaMigrations(pool, 'database', ['review-comments-migration.sql'], async () => migration);
+
+  assert.ok(pool.statements.some(statement => /ALTER TABLE agent_reviews\s+MODIFY COLUMN comment TEXT NULL/i.test(statement)));
+  assert.doesNotMatch(migration, /\b(?:DROP|DELETE|TRUNCATE)\b/i);
   assert.ok(pool.statements.some(statement => statement.startsWith('INSERT INTO schema_migrations')));
 });
 

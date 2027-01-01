@@ -83,8 +83,9 @@ import {
   validatePropertyVerificationDecision
 } from './property-verification.js';
 import {
+  canEditReview,
   canReplyToAgentReview,
-  isReviewAuthorEligible,
+  isReviewBookingEligible,
   validateReviewReply,
   validateReviewSubmission
 } from './review-rules.js';
@@ -4685,7 +4686,9 @@ app.get('/api/account/bookings', requireAuth, async (req, res, next) => {
           ORDER BY p.id DESC LIMIT 1) pending_payment_checkout_url,
         b.host_user_id agent_id,
         lr.id listing_review_id,lr.status listing_review_status,
-        ar.id agent_review_id,ar.status agent_review_status
+        lr.rating listing_review_rating,lr.comment listing_review_comment,
+        ar.id agent_review_id,ar.status agent_review_status,
+        ar.rating agent_review_rating,ar.comment agent_review_comment
        FROM bookings b JOIN listings l ON l.id=b.listing_id
        LEFT JOIN reviews lr ON lr.booking_id=b.id AND lr.author_user_id=b.guest_user_id
        LEFT JOIN agent_reviews ar ON ar.booking_id=b.id AND ar.author_user_id=b.guest_user_id
@@ -6728,36 +6731,110 @@ app.post('/api/search-alerts', requireAuth, async (req, res, next) => {
 
 app.post('/api/listings/:id/reviews', requireAuth, async (req, res, next) => {
   try {
+    const listingId = positiveId(req.params.id);
+    if (!listingId) return res.status(400).json({ error: 'Choose a valid listing to review' });
     const validation = validateReviewSubmission(req.body.rating, req.body.comment);
     if (validation.error) return res.status(400).json({ error: validation.error });
     const bookingId = positiveId(req.body.bookingId);
     if (!bookingId) return res.status(400).json({ error: 'Choose a completed booking to review' });
     const [eligible] = await pool.execute(
-      `SELECT b.id, l.owner_user_id ownerId, l.agent_user_id agentId, l.title
+      `SELECT b.id, b.guest_user_id guestId, b.status bookingStatus,
+        b.listing_id bookingListingId, b.host_user_id bookingAgentId,
+        l.owner_user_id ownerId, l.agent_user_id assignedAgentId, l.title
        FROM bookings b JOIN listings l ON l.id=b.listing_id
-       WHERE b.id=? AND b.guest_user_id=? AND b.listing_id=? AND b.status="completed"`,
-      [bookingId, req.session.user.id, req.params.id]
+       WHERE b.id=?`,
+      [bookingId]
     );
-    if (!eligible.length) return res.status(403).json({ error: 'A completed booking is required to review this listing' });
-    if (!isReviewAuthorEligible({
-      authorUserId: req.session.user.id,
+    if (!eligible.length || !isReviewBookingEligible({
+      requesterUserId: req.session.user.id,
+      guestUserId: eligible[0].guestId,
+      bookingStatus: eligible[0].bookingStatus,
+      bookingListingId: eligible[0].bookingListingId,
+      listingId,
+      bookingAgentId: eligible[0].bookingAgentId,
+      assignedAgentId: eligible[0].assignedAgentId,
       ownerUserId: eligible[0].ownerId,
-      agentUserId: eligible[0].agentId
-    })) return res.status(403).json({ error: 'Listing owners and agents cannot review their own listing' });
+    })) return res.status(403).json({ error: 'A completed booking for this listing is required; owners and agents cannot review their own listing' });
     const [[existingReview]] = await pool.execute('SELECT id FROM reviews WHERE booking_id=? AND author_user_id=?', [bookingId, req.session.user.id]);
     if (existingReview) return res.status(409).json({ error: 'You have already reviewed this completed booking' });
-    const [result] = await pool.execute('INSERT INTO reviews (booking_id, author_user_id, listing_id, rating, comment) VALUES (?, ?, ?, ?, ?)', [bookingId, req.session.user.id, req.params.id, validation.rating, validation.comment]);
-    void notifyUser(eligible[0].agentId || eligible[0].ownerId, {
+    const [result] = await pool.execute('INSERT INTO reviews (booking_id, author_user_id, listing_id, rating, comment) VALUES (?, ?, ?, ?, ?)', [bookingId, req.session.user.id, listingId, validation.rating, validation.comment]);
+    void notifyUser(eligible[0].bookingAgentId || eligible[0].ownerId, {
       type: 'listing_review_received',
       title: 'New guest review',
       body: `A guest submitted a review for ${eligible[0].title}.`,
-      data: { listingId: Number(req.params.id), reviewId: result.insertId }
+      data: { listingId, reviewId: result.insertId }
     }).catch(error => console.error('Agent review notification failed:', error.message));
     res.status(201).json({ id: result.insertId, status: 'pending_review' });
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'You have already reviewed this completed booking' });
     next(error);
   }
+});
+
+app.patch('/api/listings/:id/reviews/:reviewId', requireAuth, async (req, res, next) => {
+  try {
+    const listingId = positiveId(req.params.id);
+    const reviewId = positiveId(req.params.reviewId);
+    const validation = validateReviewSubmission(req.body.rating, req.body.comment);
+    if (!listingId || !reviewId) return res.status(400).json({ error: 'Choose a valid listing review' });
+    if (validation.error) return res.status(400).json({ error: validation.error });
+    const connection = await pool.getConnection();
+    let transactionStarted = false;
+    try {
+      await connection.beginTransaction();
+      transactionStarted = true;
+      const [[review]] = await connection.execute(
+        `SELECT r.author_user_id authorUserId, b.id, b.guest_user_id guestId, b.status bookingStatus,
+          b.listing_id bookingListingId, b.host_user_id bookingAgentId,
+          l.owner_user_id ownerId, l.agent_user_id assignedAgentId
+         FROM reviews r
+         JOIN bookings b ON b.id=r.booking_id
+         JOIN listings l ON l.id=b.listing_id
+         WHERE r.id=? AND r.listing_id=? FOR UPDATE`,
+        [reviewId, listingId]
+      );
+      if (!review || !canEditReview({ requesterUserId: req.session.user.id, authorUserId: review.authorUserId })) {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(404).json({ error: 'Your review was not found' });
+      }
+      if (!isReviewBookingEligible({
+        requesterUserId: req.session.user.id,
+        guestUserId: review.guestId,
+        bookingStatus: review.bookingStatus,
+        bookingListingId: review.bookingListingId,
+        listingId,
+        bookingAgentId: review.bookingAgentId,
+        assignedAgentId: review.assignedAgentId,
+        ownerUserId: review.ownerId,
+      })) {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(403).json({ error: 'Only the client with the completed booking can edit this review' });
+      }
+      await connection.execute(
+        `UPDATE reviews SET rating=?,comment=?,status='pending_review'
+         WHERE id=? AND listing_id=? AND author_user_id=?`,
+        [validation.rating, validation.comment, reviewId, listingId, req.session.user.id]
+      );
+      await connection.execute(
+        `UPDATE listings l SET
+           average_rating=COALESCE((SELECT ROUND(AVG(r.rating),1) FROM reviews r WHERE r.listing_id=l.id AND r.status='published'),0),
+           review_count=(SELECT COUNT(*) FROM reviews r WHERE r.listing_id=l.id AND r.status='published')
+         WHERE l.id=?`,
+        [listingId]
+      );
+      await audit(req, 'listing_review_updated', 'review', reviewId, { listingId }, connection);
+      await connection.commit();
+      transactionStarted = false;
+      res.json({ id: reviewId, status: 'pending_review' });
+    } catch (error) {
+      if (transactionStarted) await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  } catch (error) { next(error); }
 });
 
 app.get('/api/account/reviewable-bookings', requireAuth, requireRole('tenant'), async (req, res, next) => {
@@ -6770,7 +6847,9 @@ app.get('/api/account/reviewable-bookings', requireAuth, requireRole('tenant'), 
       `SELECT b.id bookingId, b.check_in checkIn, b.check_out checkOut, l.id listingId, l.title listingTitle,
         b.host_user_id agentId,
         COALESCE(NULLIF(TRIM(CONCAT(ap.first_name,' ',ap.last_name)),''),ag.email) agentName,
-        lr.id listingReviewId, lr.status listingReviewStatus, ar.id agentReviewId, ar.status agentReviewStatus
+        lr.id listingReviewId, lr.status listingReviewStatus, lr.rating listingReviewRating,
+        lr.comment listingReviewComment, ar.id agentReviewId, ar.status agentReviewStatus,
+        ar.rating agentReviewRating, ar.comment agentReviewComment
        FROM bookings b
        JOIN listings l ON l.id=b.listing_id
        JOIN users ag ON ag.id=b.host_user_id
@@ -6794,22 +6873,28 @@ app.post('/api/agents/:id/reviews', requireAuth, requireRole('tenant'), async (r
     if (!targetAgentId || !bookingId) return res.status(400).json({ error: 'Choose a completed booking and agent to review' });
     if (validation.error) return res.status(400).json({ error: validation.error });
     const [[booking]] = await pool.execute(
-      `SELECT b.id, l.owner_user_id ownerId, b.host_user_id agentId,
+      `SELECT b.id, b.guest_user_id guestId, b.status bookingStatus,
+        b.listing_id bookingListingId, l.owner_user_id ownerId,
+        b.host_user_id bookingAgentId, l.agent_user_id assignedAgentId,
         l.title, COALESCE(NULLIF(TRIM(CONCAT(p.first_name,' ',p.last_name)),''),u.email) agentName
        FROM bookings b JOIN listings l ON l.id=b.listing_id
        JOIN users u ON u.id=b.host_user_id
        LEFT JOIN user_profiles p ON p.user_id=u.id
-       WHERE b.id=? AND b.guest_user_id=? AND b.status="completed"`,
-      [bookingId, req.session.user.id]
+       WHERE b.id=?`,
+      [bookingId]
     );
-    if (!booking || Number(booking.agentId) !== targetAgentId) {
+    if (!booking || !isReviewBookingEligible({
+      requesterUserId: req.session.user.id,
+      guestUserId: booking.guestId,
+      bookingStatus: booking.bookingStatus,
+      bookingListingId: booking.bookingListingId,
+      bookingAgentId: booking.bookingAgentId,
+      assignedAgentId: booking.assignedAgentId,
+      agentId: targetAgentId,
+      ownerUserId: booking.ownerId,
+    })) {
       return res.status(403).json({ error: 'A completed booking with this agent is required' });
     }
-    if (!isReviewAuthorEligible({
-      authorUserId: req.session.user.id,
-      ownerUserId: booking.ownerId,
-      agentUserId: targetAgentId
-    })) return res.status(403).json({ error: 'Property owners and agents cannot review their own stay' });
     const [result] = await pool.execute(
       'INSERT INTO agent_reviews (booking_id, author_user_id, agent_user_id, rating, comment) VALUES (?, ?, ?, ?, ?)',
       [bookingId, req.session.user.id, targetAgentId, validation.rating, validation.comment]
@@ -6825,6 +6910,65 @@ app.post('/api/agents/:id/reviews', requireAuth, requireRole('tenant'), async (r
     if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'You have already reviewed this agent for that stay' });
     next(error);
   }
+});
+
+app.patch('/api/agents/:id/reviews/:reviewId', requireAuth, requireRole('tenant'), async (req, res, next) => {
+  try {
+    const agentId = positiveId(req.params.id);
+    const reviewId = positiveId(req.params.reviewId);
+    const validation = validateReviewSubmission(req.body.rating, req.body.comment);
+    if (!agentId || !reviewId) return res.status(400).json({ error: 'Choose a valid agent review' });
+    if (validation.error) return res.status(400).json({ error: validation.error });
+    const connection = await pool.getConnection();
+    let transactionStarted = false;
+    try {
+      await connection.beginTransaction();
+      transactionStarted = true;
+      const [[review]] = await connection.execute(
+        `SELECT r.author_user_id authorUserId, b.id, b.guest_user_id guestId, b.status bookingStatus,
+          b.listing_id bookingListingId, b.host_user_id bookingAgentId,
+          l.owner_user_id ownerId, l.agent_user_id assignedAgentId
+         FROM agent_reviews r
+         JOIN bookings b ON b.id=r.booking_id
+         JOIN listings l ON l.id=b.listing_id
+         WHERE r.id=? AND r.agent_user_id=? FOR UPDATE`,
+        [reviewId, agentId]
+      );
+      if (!review || !canEditReview({ requesterUserId: req.session.user.id, authorUserId: review.authorUserId })) {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(404).json({ error: 'Your review was not found' });
+      }
+      if (!isReviewBookingEligible({
+        requesterUserId: req.session.user.id,
+        guestUserId: review.guestId,
+        bookingStatus: review.bookingStatus,
+        bookingListingId: review.bookingListingId,
+        bookingAgentId: review.bookingAgentId,
+        assignedAgentId: review.assignedAgentId,
+        agentId,
+        ownerUserId: review.ownerId,
+      })) {
+        await connection.rollback();
+        transactionStarted = false;
+        return res.status(403).json({ error: 'Only the client with the completed booking can edit this review' });
+      }
+      await connection.execute(
+        `UPDATE agent_reviews SET rating=?,comment=?,status='pending_review'
+         WHERE id=? AND agent_user_id=? AND author_user_id=?`,
+        [validation.rating, validation.comment, reviewId, agentId, req.session.user.id]
+      );
+      await audit(req, 'agent_review_updated', 'agent_review', reviewId, { agentId }, connection);
+      await connection.commit();
+      transactionStarted = false;
+      res.json({ id: reviewId, status: 'pending_review' });
+    } catch (error) {
+      if (transactionStarted) await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  } catch (error) { next(error); }
 });
 
 app.post('/api/agents/:id/reviews/:reviewId/reply', requireAuth, requireAgentAccess('listings.manage'), async (req, res, next) => {
@@ -8384,7 +8528,7 @@ app.post('/api/admin/reviews/:id/status', requireAuth, requireAdminAccess('revie
     if (reviewType === 'property') {
       await connection.execute(
         `UPDATE listings SET
-           average_rating=(SELECT AVG(rating) FROM reviews WHERE listing_id=? AND status='published'),
+           average_rating=COALESCE((SELECT AVG(rating) FROM reviews WHERE listing_id=? AND status='published'),0),
            review_count=(SELECT COUNT(*) FROM reviews WHERE listing_id=? AND status='published')
          WHERE id=?`,
         [review.reference_id, review.reference_id, review.reference_id]

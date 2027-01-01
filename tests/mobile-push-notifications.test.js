@@ -42,5 +42,5 @@ test('mobile protected requests retry once with a fresh token after a CSRF misma
   const source = await readFile(new URL('../mobile/constants/marketplaceApi.ts', import.meta.url), 'utf8');
 
   assert.match(source, /response\.status === 403 && isRecord\(payload\) && payload\.error === 'Invalid CSRF token'/);
-  assert.match(source, /headers\['X-CSRF-Token'\] = await getCsrfToken\(\)/);
+  assert.match(source, /headers\['X-CSRF-Token'\] = await getCsrfToken(?:\(timeoutMs\))?/);
 });

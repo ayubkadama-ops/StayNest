@@ -167,14 +167,18 @@ export type ReviewableBooking = {
   agentName: string;
   listingReviewId: number | null;
   listingReviewStatus: string | null;
+  listingReviewRating: number | null;
+  listingReviewComment: string | null;
   agentReviewId: number | null;
   agentReviewStatus: string | null;
+  agentReviewRating: number | null;
+  agentReviewComment: string | null;
 };
 
 export type PublicAgentReview = {
   id: number;
   rating: number;
-  comment: string;
+  comment: string | null;
   agentReply: string | null;
   createdAt: string | null;
   listingTitle: string | null;
@@ -452,6 +456,7 @@ export type ListingDetails = {
   listing: ListingSummary & {
     responseHours: number | null;
     verifiedAgent: boolean | null;
+    canRespondToReviews: boolean;
     propertyVerification: PropertyVerification | null;
     locationLatitude: number | null;
     locationLongitude: number | null;
@@ -1930,22 +1935,33 @@ export function resolveMediaUrl(path: string | null, maxWidth?: number): string 
   return url.toString();
 }
 
-async function fetchWithNetworkError(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+async function fetchWithNetworkError(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  timeoutMs = 0,
+): Promise<Response> {
+  const controller = timeoutMs > 0 ? new AbortController() : null;
+  const timeout = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
-    return await fetch(input, init);
+    return await fetch(input, controller ? { ...init, signal: controller.signal } : init);
   } catch (requestError: unknown) {
+    if (requestError instanceof Error && requestError.name === 'AbortError') {
+      throw new Error('Google sign-in timed out while contacting the server. Please try again.');
+    }
     if (requestError instanceof TypeError) {
       throw new Error('No internet connection or server unavailable. Check your connection and try again.');
     }
     throw requestError;
+  } finally {
+    if (timeout) clearTimeout(timeout);
   }
 }
 
-async function getJson(path: string): Promise<unknown> {
+async function getJson(path: string, timeoutMs = 0): Promise<unknown> {
   const response = await fetchWithNetworkError(apiUrl(path), {
     headers: { Accept: 'application/json' },
     credentials: 'include',
-  });
+  }, timeoutMs);
   const payload = await responseJson(response);
   if (!response.ok) throw responseError(payload, response.status);
   return payload;
@@ -2016,8 +2032,8 @@ function parseSessionUser(value: unknown): SessionUser {
   };
 }
 
-async function getCsrfToken(): Promise<string> {
-  const payload = await getJson('/api/auth/csrf');
+async function getCsrfToken(timeoutMs = 0): Promise<string> {
+  const payload = await getJson('/api/auth/csrf', timeoutMs);
   if (!isRecord(payload) || typeof payload.token !== 'string' || payload.token.length === 0) {
     throw new Error('The server did not provide a secure request token.');
   }
@@ -2029,24 +2045,25 @@ async function csrfProtectedJson(
   method: 'POST' | 'PATCH' | 'DELETE',
   body?: Record<string, unknown>,
   additionalHeaders: Record<string, string> = {},
+  timeoutMs = 0,
 ): Promise<unknown> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     ...additionalHeaders,
-    'X-CSRF-Token': await getCsrfToken(),
+    'X-CSRF-Token': await getCsrfToken(timeoutMs),
   };
   const send = () => fetchWithNetworkError(apiUrl(path), {
     method,
     headers,
     credentials: 'include',
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  }, timeoutMs);
 
   let response = await send();
   let payload: unknown = response.status === 204 ? null : await responseJson(response);
   if (response.status === 403 && isRecord(payload) && payload.error === 'Invalid CSRF token') {
-    headers['X-CSRF-Token'] = await getCsrfToken();
+    headers['X-CSRF-Token'] = await getCsrfToken(timeoutMs);
     response = await send();
     payload = response.status === 204 ? null : await responseJson(response);
   }
@@ -2086,8 +2103,8 @@ async function deleteJson(path: string): Promise<void> {
   await csrfProtectedJson(path, 'DELETE');
 }
 
-export async function getCurrentUser(): Promise<SessionUser | null> {
-  const payload = await getJson('/api/auth/me');
+export async function getCurrentUser(timeoutMs = 0): Promise<SessionUser | null> {
+  const payload = await getJson('/api/auth/me', timeoutMs);
   if (!isRecord(payload) || !('user' in payload)) {
     throw new Error('The server returned an invalid session response.');
   }
@@ -4186,7 +4203,7 @@ export async function signIn(
   if (payload.mfaRequired === true) return { mfaRequired: true };
   if (payload.ok !== true) throw new Error('The server could not complete sign-in.');
 
-  const user = await getCurrentUser();
+  const user = await getCurrentUser(45_000);
   if (!user) throw new Error('Sign-in succeeded, but the session could not be restored.');
   return { mfaRequired: false, user };
 }
@@ -4214,10 +4231,10 @@ export async function exchangeGoogleAuth(code: string, mfaCode?: string): Promis
   if (!/^[A-Za-z0-9_-]{43}$/.test(code)) {
     throw new Error('The Google sign-in session is invalid or expired. Please try again.');
   }
-  const payload = await postJson('/api/auth/google/mobile/exchange', {
+  const payload = await csrfProtectedJson('/api/auth/google/mobile/exchange', 'POST', {
     code,
     ...(mfaCode ? { mfaCode: mfaCode.trim() } : {}),
-  }, true);
+  }, {}, 45_000);
   if (!isRecord(payload)) throw new Error('The server returned an invalid Google sign-in response.');
   if (payload.mfaRequired === true) return { mfaRequired: true };
   if (payload.signupRequired === true) {
@@ -5801,6 +5818,10 @@ export async function getListingDetails(id: string): Promise<ListingDetails> {
         isRecord(payload.listing) ? payload.listing.verifiedAgent : undefined,
         'agent verification state',
       ),
+      canRespondToReviews: nullableBoolean(
+        isRecord(payload.listing) ? payload.listing.canRespondToReviews : undefined,
+        'review response permission',
+      ) === true,
       propertyVerification: isRecord(payload.listing) && isRecord(payload.listing.propertyVerification)
         ? {
           status: nullableString(payload.listing.propertyVerification.status, 'property verification status') ?? 'unverified',
@@ -6144,8 +6165,12 @@ export async function getReviewableBookings(): Promise<ReviewableBooking[]> {
       agentName,
       listingReviewId: value.listingReviewId == null ? null : requiredId(value.listingReviewId),
       listingReviewStatus: nullableString(value.listingReviewStatus, 'property review status'),
+      listingReviewRating: nullableNumber(value.listingReviewRating, 'property review rating'),
+      listingReviewComment: nullableString(value.listingReviewComment, 'property review comment'),
       agentReviewId: value.agentReviewId == null ? null : requiredId(value.agentReviewId),
       agentReviewStatus: nullableString(value.agentReviewStatus, 'agent review status'),
+      agentReviewRating: nullableNumber(value.agentReviewRating, 'agent review rating'),
+      agentReviewComment: nullableString(value.agentReviewComment, 'agent review comment'),
     };
   });
 }
@@ -6159,6 +6184,15 @@ export async function submitListingReview(
   await postJson(`/api/listings/${listingId}/reviews`, { bookingId, rating, comment }, true);
 }
 
+export async function updateListingReview(
+  listingId: number,
+  reviewId: number,
+  rating: number,
+  comment: string,
+): Promise<void> {
+  await patchJson(`/api/listings/${listingId}/reviews/${reviewId}`, { rating, comment });
+}
+
 export async function submitAgentReview(
   agentId: number,
   bookingId: number,
@@ -6166,6 +6200,23 @@ export async function submitAgentReview(
   comment: string,
 ): Promise<void> {
   await postJson(`/api/agents/${agentId}/reviews`, { bookingId, rating, comment }, true);
+}
+
+export async function updateAgentReview(
+  agentId: number,
+  reviewId: number,
+  rating: number,
+  comment: string,
+): Promise<void> {
+  await patchJson(`/api/agents/${agentId}/reviews/${reviewId}`, { rating, comment });
+}
+
+export async function replyToListingReview(
+  listingId: number,
+  reviewId: number,
+  reply: string,
+): Promise<void> {
+  await postJson(`/api/listings/${listingId}/reviews/${reviewId}/reply`, { reply }, true);
 }
 
 export async function replyToAgentReview(
@@ -6275,7 +6326,7 @@ export async function getPublicAgentProfile(id: string): Promise<PublicAgentProf
       if (!isRecord(value)) throw new Error('The server returned an invalid agent review.');
       const reviewRating = nullableNumber(value.rating, 'agent review rating');
       const comment = nullableString(value.comment, 'agent review comment');
-      if (reviewRating === null || !comment) throw new Error('The server returned an incomplete agent review.');
+      if (reviewRating === null) throw new Error('The server returned an incomplete agent review.');
       return {
         id: requiredId(value.id),
         rating: reviewRating,

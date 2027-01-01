@@ -19,13 +19,23 @@ export default function GoogleAuthButton({ label, disabled = false, onCode, onEr
 
   const startGoogleAuth = async () => {
     setBusy(true);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       await WebBrowser.maybeCompleteAuthSession();
       const redirectUri = Linking.createURL('auth/google');
-      const result = await WebBrowser.openAuthSessionAsync(
-        getGoogleAuthUrl(redirectUri),
-        redirectUri,
-      );
+      const result = await Promise.race([
+        WebBrowser.openAuthSessionAsync(getGoogleAuthUrl(redirectUri), redirectUri),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => {
+            void WebBrowser.dismissBrowser();
+            reject(new Error('Google sign-in did not return to Makazi Go. Please try again.'));
+          }, 90_000);
+        }),
+      ]);
+      if (timeout) {
+        clearTimeout(timeout);
+        timeout = undefined;
+      }
       if (result.type !== 'success') return;
       const callback = new URL(result.url);
       const error = callback.searchParams.get('error');
@@ -36,6 +46,7 @@ export default function GoogleAuthButton({ label, disabled = false, onCode, onEr
     } catch (requestError: unknown) {
       onError(requestError instanceof Error ? requestError.message : 'Google sign-in could not be completed.');
     } finally {
+      if (timeout) clearTimeout(timeout);
       setBusy(false);
     }
   };

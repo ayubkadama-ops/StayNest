@@ -164,7 +164,12 @@ class AdminConsoleAccessTests(SimpleTestCase):
         self.assertRedirects(response, '/admin/?section=reviews', fetch_redirect_response=False)
         statements = [call.args[0] for call in execute.call_args_list]
         self.assertTrue(any('UPDATE reviews SET status=%s' in statement for statement in statements))
-        self.assertTrue(any('UPDATE listings SET' in statement and 'average_rating=' in statement for statement in statements))
+        self.assertTrue(any(
+            'UPDATE listings SET' in statement
+            and 'average_rating=COALESCE(' in statement
+            and 'review_count=' in statement
+            for statement in statements
+        ))
 
     @patch('console.views.rows')
     @patch('console.views.scalar', return_value=3)

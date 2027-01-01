@@ -598,6 +598,7 @@ async function openListingDetails(x){
       <small class="review-verified">Verified completed stay</small>
       <p>${escapeHtml(review.comment||'')}</p>
       ${review.hostReply?`<div class="review-response"><strong>Host response</strong><p>${escapeHtml(review.hostReply)}</p></div>`:''}
+      ${listing.canRespondToReviews&&!review.hostReply?`<form class="review-response-form" data-property-review-reply="${Number(review.id)}"><label>Reply to this review<textarea name="reply" maxlength="2000" required></textarea></label><p class="form-error" role="alert"></p><button class="outline-btn" type="submit">Publish response</button></form>`:''}
       ${currentUser?`<button class="outline-btn" type="button" data-report-property-review="${Number(review.id)}">Report review</button>`:''}
     </article>`).join(''):'<p class="empty-copy">No reviews yet. Be the first guest to share your experience.</p>';
     openModal(`<p class="eyebrow">Listing details</p><h2>${escapeHtml(listing.title)}</h2><p>${escapeHtml(listing.city||'')} ${listing.neighborhood?`· ${escapeHtml(listing.neighborhood)}`:''}${rating?` · ★ ${rating.toFixed(1)} (${listing.reviewCount||0} reviews)`: ' · New listing'}</p><div class="listing-detail-media-grid">${mediaMarkup}</div>${hasPublicPin?`<h3>Estate location</h3><div id="tenantListingMap" class="tenant-listing-map"></div><p class="map-status">Approximate map location selected by the advertiser.</p><a class="outline-btn" href="${osmUrl}" target="_blank" rel="noopener noreferrer">View approximate location on OpenStreetMap</a>`:''}<p>${escapeHtml(listing.description||'')}</p>${categoryDetailsMarkup?`<div class="feature-list">${categoryDetailsMarkup}</div><small class="listing-detail-note">Category details are advertiser-provided and have not been independently verified.</small>`:''}<div class="feature-list"><div><b>01</b><span><strong>${listing.currency} ${Number(listing.nightlyPrice||listing.monthlyPrice||listing.yearlyPrice||0).toLocaleString()} ${listing.nightlyPrice?'/ night':listing.monthlyPrice?'/ month':'/ year'}</strong><small>${escapeHtml(listing.rentalMode||'Flexible stay')} · ${escapeHtml(listing.propertyType||'Home')} · ${bedroomSummary(listing)} · ${listing.bathrooms||0} bathrooms · Up to ${listing.maxGuests||'—'} guests</small></span></div></div>${amenities.length?`<h3>Amenities</h3><p>${amenities.map(item=>`<span class="amenity-pill">${escapeHtml(item)}</span>`).join(' ')}</p>`:''}<h3>Host</h3><p>${escapeHtml(`${listing.firstName||''} ${listing.lastName||''}`.trim()||listing.agencyName||'Makazi Go host')}${listing.verifiedAgent?' · Verified agent':''}</p><div class="listing-actions"><button class="primary" id="detailBook">Request booking <span>→</span></button><button class="outline-btn" id="detailSave">${listing.saved?'Saved':'Save favorite'}</button><button class="outline-btn" id="detailMessage">Contact agent</button><button class="outline-btn" id="detailCompare">Compare</button><button class="outline-btn" id="detailShare">Share</button><button class="outline-btn" id="detailReport">Report listing</button></div><h3>Reviews</h3>${reviewMarkup}<h3>Similar listings</h3>${result.similar.length?result.similar.map(item=>`<button class="search-result" data-similar-id="${item.id}"><img src="${safeMediaUrl(item.coverUrl||DEFAULT_AGENT_AVATAR)}" alt=""><span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.city)} · ${item.currency} ${item.nightlyPrice||item.monthlyPrice||'Contact agent'}</small></span></button>`).join(''):'<p class="empty-copy">No similar listings found yet.</p>'}`);
@@ -652,6 +653,26 @@ async function openListingDetails(x){
         button.textContent='Review reported';
         showToast('Review report submitted');
       }catch(error){button.disabled=false;showToast(error.message)}
+    }));
+    content.querySelectorAll('[data-property-review-reply]').forEach(form=>form.addEventListener('submit',async event=>{
+      event.preventDefault();
+      const replyForm=event.currentTarget,button=replyForm.querySelector('button[type="submit"]');
+      const errorBox=replyForm.querySelector('.form-error');
+      button.disabled=true;
+      errorBox.textContent='';
+      try{
+        const csrf=(await apiJson('/api/auth/csrf')).token;
+        const reply=replyForm.elements.reply.value.trim();
+        await apiJson(`/api/listings/${listing.id}/reviews/${replyForm.dataset.propertyReviewReply}/reply`,{
+          method:'POST',
+          headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+          body:JSON.stringify({reply})
+        });
+        replyForm.outerHTML=`<div class="review-response"><strong>Host response</strong><p>${escapeHtml(reply)}</p></div>`;
+      }catch(error){
+        errorBox.textContent=error.message;
+        button.disabled=false;
+      }
     }));
     content.querySelectorAll('[data-similar-id]').forEach(button=>button.onclick=()=>openListingDetails({id:button.dataset.similarId}));
   }catch(error){showToast(error.message)}
@@ -966,6 +987,7 @@ async function openAgentProfile(id,owner=false,role='agent'){
     <small class="review-verified">Verified completed stay · ${escapeHtml(review.listingTitle||'Stay')}${review.createdAt?` · ${new Date(review.createdAt).toLocaleDateString()}`:''}</small>
     <p>${escapeHtml(review.comment||'')}</p>
     ${review.agentReply?`<div class="review-response"><strong>Agent response</strong><p>${escapeHtml(review.agentReply)}</p></div>`:''}
+    ${Number(currentUser?.mainAgentId||currentUser?.id)===Number(id)&&currentUser?.roles?.some(role=>['agent','property_owner','agency','developer'].includes(role))&&!review.agentReply?`<form class="review-response-form" data-agent-review-reply="${Number(review.id)}"><label>Reply to this review<textarea name="reply" maxlength="2000" required></textarea></label><p class="form-error" role="alert"></p><button class="outline-btn" type="submit">Publish response</button></form>`:''}
     ${currentUser&&!owner?`<button class="outline-btn" type="button" data-report-agent-review="${Number(review.id)}">Report review</button>`:''}
   </article>`).join(''):'<p class="empty-copy">No published verified guest reviews yet.</p>';
   const postMarkup=posts.length?posts.map(post=>`<article class="agent-post ${post.status==='pending_review'?'agent-post-pending':''}" data-post-id="${post.id}" data-liked="${post.liked?'true':'false'}" title="${escapeHtml(post.title)}">${post.status==='pending_review'?'<span class="agent-post-status">Pending review</span>':''}${post.mediaType==='video'?`<video src="${escapeHtml(post.coverUrl||'')}" muted preload="metadata"></video>`:`<img src="${escapeHtml(post.coverUrl||'')}" alt="${escapeHtml(post.title)}" loading="lazy">`}<div class="agent-post-overlay"><button class="post-like-button" data-post-like="${post.id}" aria-label="Like post">♥</button><span><b data-post-likes>${post.likes||0}</b> likes · <b data-post-views>${post.views||0}</b> views</span></div></article>`).join(''):'<div class="agent-post-empty">No published posts yet. Create a post and it will appear here after moderation.</div>';
@@ -1002,6 +1024,26 @@ async function openAgentProfile(id,owner=false,role='agent'){
       button.textContent='Review reported';
       showToast('Review report submitted');
     }catch(error){button.disabled=false;showToast(error.message)}
+  }));
+  pageMain.querySelectorAll('[data-agent-review-reply]').forEach(form=>form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const replyForm=event.currentTarget,button=replyForm.querySelector('button[type="submit"]');
+    const errorBox=replyForm.querySelector('.form-error');
+    button.disabled=true;
+    errorBox.textContent='';
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      const reply=replyForm.elements.reply.value.trim();
+      await apiJson(`/api/agents/${id}/reviews/${replyForm.dataset.agentReviewReply}/reply`,{
+        method:'POST',
+        headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+        body:JSON.stringify({reply})
+      });
+      replyForm.outerHTML=`<div class="review-response"><strong>Agent response</strong><p>${escapeHtml(reply)}</p></div>`;
+    }catch(error){
+      errorBox.textContent=error.message;
+      button.disabled=false;
+    }
   }));
   document.querySelector('#editProfileAction')?.addEventListener('click',()=>profile.isOwner&&owner?openOwnerProfileEditor(profile):openAgentProfileEditor(profile));
   document.querySelector('#createProfilePost')?.addEventListener('click',openAgentListingForm);
@@ -1302,7 +1344,7 @@ async function loadTenantBookings(){
     const venueTime=[booking.start_time,booking.end_time].filter(Boolean).map(value=>String(value).slice(0,5)).join('–');
     const schedule=isViewing?`Viewing requested · ${formatAppointment(booking.appointment_at)}`:isVenue?`Venue · ${booking.check_in}${venueTime?` · ${venueTime}`:''}${booking.event_type?` · ${booking.event_type}`:''}`:`Stay · ${booking.check_in} to ${booking.check_out}`;
     const amount=isViewing?'No accommodation charge':`${booking.currency} ${booking.total_amount}`;
-    const reviewActions=booking.booking_kind==='stay'&&booking.status==='completed'?`${booking.listing_review_id?`<small>Property review · ${escapeHtml(booking.listing_review_status||'submitted')}</small>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="property">Review property</button>`}${booking.agent_review_id?`<small>Agent review · ${escapeHtml(booking.agent_review_status||'submitted')}</small>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="agent">Review agent</button>`}`:'';
+    const reviewActions=booking.booking_kind==='stay'&&booking.status==='completed'?`${booking.listing_review_id?`<small>Property review · ${escapeHtml(booking.listing_review_status||'submitted')}</small><button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="property" data-review-id="${Number(booking.listing_review_id)}" data-rating="${Number(booking.listing_review_rating||5)}" data-comment="${escapeHtml(booking.listing_review_comment||'')}">Edit property review</button>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="property">Review property</button>`}${booking.agent_review_id?`<small>Agent review · ${escapeHtml(booking.agent_review_status||'submitted')}</small><button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="agent" data-review-id="${Number(booking.agent_review_id)}" data-rating="${Number(booking.agent_review_rating||5)}" data-comment="${escapeHtml(booking.agent_review_comment||'')}">Edit agent review</button>`:`<button class="outline-btn" data-booking-review="${Number(booking.id)}" data-listing-id="${Number(booking.listing_id)}" data-agent-id="${Number(booking.agent_id)}" data-review-kind="agent">Review agent</button>`}`:'';
     const canPay=['stay','venue'].includes(booking.booking_kind)&&booking.status==='payment_pending'&&booking.payment_status!=='paid';
     const hasPendingPayment=Boolean(booking.pending_payment_order_id);
     const paymentActions=canPay?`<span class="booking-payment"><strong>Payment required · ${escapeHtml(booking.currency)} ${escapeHtml(booking.total_amount)}</strong>${hasPendingPayment?`${booking.pending_payment_method==='hosted'&&booking.pending_payment_checkout_url?`<button class="outline-btn" data-payment-url="${escapeHtml(booking.pending_payment_checkout_url)}">Continue to Selcom</button>`:''}<button class="outline-btn" data-payment-check="${escapeHtml(booking.pending_payment_order_id)}">Check payment status</button>`:`<button class="primary" data-start-payment="${Number(booking.id)}" data-payment-method="hosted">Pay securely with Selcom</button><button class="outline-btn" data-start-payment="${Number(booking.id)}" data-payment-method="wallet_push">Pay by mobile money</button>`}</span>`:'';
@@ -1349,10 +1391,45 @@ async function loadTenantBookings(){
     }catch(error){showToast(error.message);button.disabled=false}
   });
   content.querySelectorAll('[data-reschedule-booking]').forEach(button=>button.onclick=()=>openRescheduleBooking(button.dataset.rescheduleBooking));
-  content.querySelectorAll('[data-booking-review]').forEach(button=>button.onclick=()=>openBookingReview(button.dataset.bookingReview,button.dataset.listingId,button.dataset.agentId,button.dataset.reviewKind));
+  content.querySelectorAll('[data-booking-review]').forEach(button=>button.onclick=()=>openBookingReview(
+    button.dataset.bookingReview,
+    button.dataset.listingId,
+    button.dataset.agentId,
+    button.dataset.reviewKind,
+    button.dataset.reviewId||null,
+    Number(button.dataset.rating||5),
+    button.dataset.comment||''
+  ));
 }
 function openRescheduleBooking(id){openModal(`<p class="eyebrow">Booking change</p><h2>Reschedule request</h2><form id="rescheduleForm"><label>New check-in<input name="checkIn" type="date" required></label><label>New check-out<input name="checkOut" type="date" required></label><p class="form-error" role="alert"></p><button class="primary" type="submit">Request new dates</button></form>`);content.querySelector('#rescheduleForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget;try{const csrf=(await apiJson('/api/auth/csrf')).token;await apiJson(`/api/bookings/${id}/reschedule`,{method:'PATCH',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({checkIn:form.elements.checkIn.value,checkOut:form.elements.checkOut.value})});closeModal();showToast('Reschedule request sent');await loadTenantBookings()}catch(error){form.querySelector('.form-error').textContent=error.message}}}
-function openBookingReview(bookingId,listingId,agentId,kind){const isAgentReview=kind==='agent';openModal(`<p class="eyebrow">Verified guest review</p><h2>Review ${isAgentReview?'your agent':'the property'}</h2><p class="search-note">Reviews are checked by our team before they appear publicly.</p><form id="bookingReviewForm"><label>Rating<select name="rating"><option value="5">5 — Excellent</option><option value="4">4 — Good</option><option value="3">3 — Average</option><option value="2">2 — Poor</option><option value="1">1 — Very poor</option></select></label><label>Review<textarea name="comment" minlength="10" maxlength="5000" required></textarea></label><p class="form-error" role="alert"></p><button class="primary" type="submit">Submit for review</button></form>`);content.querySelector('#bookingReviewForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('button[type="submit"]');button.disabled=true;button.textContent='Submitting…';try{const csrf=(await apiJson('/api/auth/csrf')).token;const endpoint=isAgentReview?`/api/agents/${agentId}/reviews`:`/api/listings/${listingId}/reviews`;await apiJson(endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({bookingId,rating:Number(form.elements.rating.value),comment:form.elements.comment.value})});closeModal();showToast('Review submitted for moderation');await loadTenantBookings()}catch(error){form.querySelector('.form-error').textContent=error.message;button.disabled=false;button.textContent='Submit for review'}}}
+function openBookingReview(bookingId,listingId,agentId,kind,reviewId=null,rating=5,comment=''){
+  const isAgentReview=kind==='agent';
+  const reviewName=isAgentReview?'your agent':'the property';
+  const action=reviewId?'Update review':'Submit review';
+  openModal(`<p class="eyebrow">Verified guest review</p><h2>${reviewId?'Edit review of':'Review'} ${reviewName}</h2><p class="search-note">Reviews are checked by our team before they appear publicly. Comments are optional.</p><form id="bookingReviewForm"><label>Rating<select name="rating">${[[5,'Excellent'],[4,'Good'],[3,'Average'],[2,'Poor'],[1,'Very poor']].map(([value,label])=>`<option value="${value}" ${Number(rating)===value?'selected':''}>${value} — ${label}</option>`).join('')}</select></label><label>Optional comment<textarea name="comment" maxlength="5000">${escapeHtml(comment)}</textarea></label><p class="form-error" role="alert"></p><button class="primary" type="submit">${action}</button></form>`);
+  content.querySelector('#bookingReviewForm').onsubmit=async event=>{
+    event.preventDefault();
+    const form=event.currentTarget,button=form.querySelector('button[type="submit]');
+    button.disabled=true;
+    button.textContent=reviewId?'Updating…':'Submitting…';
+    try{
+      const csrf=(await apiJson('/api/auth/csrf')).token;
+      const endpoint=isAgentReview?`/api/agents/${agentId}/reviews`:`/api/listings/${listingId}/reviews`;
+      await apiJson(reviewId?`${endpoint}/${reviewId}`:endpoint,{
+        method:reviewId?'PATCH':'POST',
+        headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+        body:JSON.stringify({...(reviewId?{}:{bookingId}),rating:Number(form.elements.rating.value),comment:form.elements.comment.value})
+      });
+      closeModal();
+      showToast(reviewId?'Review updated and sent for moderation':'Review submitted for moderation');
+      await loadTenantBookings();
+    }catch(error){
+      form.querySelector('.form-error').textContent=error.message;
+      button.disabled=false;
+      button.textContent=action;
+    }
+  };
+}
 async function loadAgentBookings(){
   const result=await apiJson('/api/agent/bookings');
   const timeLabel=value=>{

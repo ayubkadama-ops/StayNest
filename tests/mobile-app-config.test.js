@@ -57,6 +57,10 @@ test('preview Android config uses the matching Firebase services file', () => {
   const config = loadConfig({ APP_VARIANT: 'preview' });
   assert.equal(config.android.package, 'com.makazigo.mobile.preview');
   assert.equal(config.android.googleServicesFile, './google-services.json');
+  assert.ok(config.android.intentFilters.some((filter) => (
+    filter.action === 'VIEW'
+    && filter.data.some((item) => item.scheme === 'makazigo-preview' && item.host === 'auth' && item.path === '/google')
+  )));
 });
 
 test('production app config requires HTTPS and owner-supplied native identifiers', () => {
@@ -69,6 +73,10 @@ test('production app config requires HTTPS and owner-supplied native identifiers
   assert.equal(config.ios.bundleIdentifier, 'org.example.makazigo');
   assert.equal(config.android.package, 'org.example.makazigo');
   assert.equal(config.scheme, 'makazigo');
+  assert.ok(config.android.intentFilters.some((filter) => (
+    filter.action === 'VIEW'
+    && filter.data.some((item) => item.scheme === 'makazigo' && item.host === 'auth' && item.path === '/google')
+  )));
   assert.equal(config.extra.appVariant, 'production');
 });
 

@@ -16,10 +16,16 @@ import {
   getReviewableBookings,
   submitAgentReview,
   submitListingReview,
+  updateAgentReview,
+  updateListingReview,
   type ReviewableBooking,
 } from '@/constants/marketplaceApi';
 
-type ReviewTarget = { booking: ReviewableBooking; kind: 'property' | 'agent' } | null;
+type ReviewTarget = {
+  booking: ReviewableBooking;
+  kind: 'property' | 'agent';
+  reviewId: number | null;
+} | null;
 
 export default function ReviewsScreen() {
   const { user } = useAuth();
@@ -49,25 +55,34 @@ export default function ReviewsScreen() {
   }, [loadBookings, retryKey]);
 
   const openForm = (booking: ReviewableBooking, kind: 'property' | 'agent') => {
-    setTarget({ booking, kind });
-    setRating(5);
-    setComment('');
+    const reviewId = kind === 'property' ? booking.listingReviewId : booking.agentReviewId;
+    setTarget({ booking, kind, reviewId });
+    setRating(kind === 'property'
+      ? booking.listingReviewRating ?? 5
+      : booking.agentReviewRating ?? 5);
+    setComment(kind === 'property'
+      ? booking.listingReviewComment ?? ''
+      : booking.agentReviewComment ?? '');
     setError(null);
   };
 
   const submit = async () => {
     if (!target) return;
-    if (comment.trim().length < 10) {
-      setError('Write at least 10 characters so your review is useful.');
-      return;
-    }
     setSubmitting(true);
     setError(null);
     try {
       if (target.kind === 'property') {
-        await submitListingReview(target.booking.listingId, target.booking.bookingId, rating, comment);
+        if (target.reviewId) {
+          await updateListingReview(target.booking.listingId, target.reviewId, rating, comment);
+        } else {
+          await submitListingReview(target.booking.listingId, target.booking.bookingId, rating, comment);
+        }
       } else {
-        await submitAgentReview(target.booking.agentId, target.booking.bookingId, rating, comment);
+        if (target.reviewId) {
+          await updateAgentReview(target.booking.agentId, target.reviewId, rating, comment);
+        } else {
+          await submitAgentReview(target.booking.agentId, target.booking.bookingId, rating, comment);
+        }
       }
       setTarget(null);
       await loadBookings();
@@ -112,7 +127,7 @@ export default function ReviewsScreen() {
               maxLength={5000}
               multiline
               onChangeText={setComment}
-              placeholder="What should other guests know? (at least 10 characters)"
+              placeholder="Add an optional comment for other guests"
               placeholderTextColor="#68796f"
               style={styles.input}
               textAlignVertical="top"
@@ -133,7 +148,9 @@ export default function ReviewsScreen() {
                 disabled={submitting}
                 onPress={() => void submit()}
                 style={[styles.primaryButton, submitting && styles.disabled]}>
-                {submitting ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryText}>Submit for review</Text>}
+                {submitting
+                  ? <ActivityIndicator color="#fff" />
+                  : <Text style={styles.primaryText}>{target.reviewId ? 'Update review' : 'Submit review'}</Text>}
               </Pressable>
             </View>
           </View>
@@ -167,11 +184,13 @@ export default function ReviewsScreen() {
                 <ReviewAction
                   label="Property"
                   status={booking.listingReviewStatus}
+                  reviewId={booking.listingReviewId}
                   onPress={() => openForm(booking, 'property')}
                 />
                 <ReviewAction
                   label="Agent"
                   status={booking.agentReviewStatus}
+                  reviewId={booking.agentReviewId}
                   onPress={() => openForm(booking, 'agent')}
                 />
               </View>
@@ -186,16 +205,25 @@ export default function ReviewsScreen() {
 function ReviewAction({
   label,
   status,
+  reviewId,
   onPress,
 }: {
   label: string;
   status: string | null;
+  reviewId: number | null;
   onPress: () => void;
 }) {
   if (status) {
     return (
-      <View style={styles.statusPill}>
-        <Text style={styles.statusText}>{label}: {status === 'published' ? 'Published' : 'In review'}</Text>
+      <View style={styles.reviewActionGroup}>
+        <View style={styles.statusPill}>
+          <Text style={styles.statusText}>{label}: {status === 'published' ? 'Published' : 'In review'}</Text>
+        </View>
+        {reviewId ? (
+          <Pressable accessibilityRole="button" onPress={onPress} style={styles.secondaryButton}>
+            <Text style={styles.secondaryText}>Edit {label.toLowerCase()} review</Text>
+          </Pressable>
+        ) : null}
       </View>
     );
   }
@@ -228,6 +256,7 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.6 },
   error: { color: '#9e2929', lineHeight: 20 },
   centered: { alignItems: 'center', padding: 20, gap: 10 },
+  reviewActionGroup: { gap: 6 },
   statusPill: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 999, backgroundColor: '#e8f3ec' },
   statusText: { color: '#087f5b', fontSize: 13, fontWeight: '700' },
 });

@@ -80,6 +80,7 @@ module.exports = ({ config }) => {
     variant,
     `com.makazigo.mobile.${variant}`,
   );
+  const scheme = variant === 'production' ? appConfig.scheme : `${appConfig.scheme}-${variant}`;
   const googleServicesFile = variant === 'preview' ? './google-services.json' : null;
   if (googleServicesFile) {
     const firebaseConfig = require(googleServicesFile);
@@ -98,7 +99,7 @@ module.exports = ({ config }) => {
   return {
     ...config,
     name: variant === 'preview' ? `${appConfig.name} Preview` : appConfig.name,
-    scheme: variant === 'production' ? appConfig.scheme : `${appConfig.scheme}-${variant}`,
+    scheme,
     ios: {
       ...config.ios,
       bundleIdentifier: iosBundleIdentifier,
@@ -106,6 +107,15 @@ module.exports = ({ config }) => {
     android: {
       ...config.android,
       package: androidPackage,
+      intentFilters: [
+        ...(config.android?.intentFilters || []),
+        {
+          action: 'VIEW',
+          autoVerify: false,
+          data: [{ scheme, host: 'auth', path: '/google' }],
+          category: ['BROWSABLE', 'DEFAULT'],
+        },
+      ],
       ...(googleServicesFile ? { googleServicesFile } : {}),
     },
     extra: {

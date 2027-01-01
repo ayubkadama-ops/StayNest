@@ -10,5 +10,6 @@ const googleAuthButton = await readFile(
 test('Google auth returns the browser code to the initiating sign-in or signup screen', () => {
   assert.match(googleAuthButton, /WebBrowser\.openAuthSessionAsync/);
   assert.match(googleAuthButton, /await onCode\(code\)/);
+  assert.match(googleAuthButton, /Google sign-in did not return to Makazi Go/);
   assert.doesNotMatch(googleAuthButton, /Linking\.openURL\(result\.url\)/);
 });

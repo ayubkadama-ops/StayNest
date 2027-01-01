@@ -329,7 +329,7 @@ export default function AgentProfileScreen() {
               </View>
               <Text style={styles.verified}>Verified completed stay</Text>
               {review.listingTitle ? <Text style={styles.bodyText}>{review.listingTitle}</Text> : null}
-              <Text style={styles.bodyText}>{review.comment}</Text>
+              {review.comment ? <Text style={styles.bodyText}>{review.comment}</Text> : null}
               {review.agentReply ? (
                 <View style={styles.reply}>
                   <Text style={styles.replyLabel}>Agent response</Text>

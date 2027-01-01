@@ -26,6 +26,7 @@ import { playHaptic } from '@/constants/haptics';
 import {
   createBookingRequest,
   getListingDetails,
+  replyToListingReview,
   reportReview,
   reportListing,
   resolveMediaUrl,
@@ -66,6 +67,8 @@ export default function ListingScreen() {
   const [confirmationDismissed, setConfirmationDismissed] = useState(false);
   const [savingListing, setSavingListing] = useState(false);
   const [updatingLike, setUpdatingLike] = useState(false);
+  const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
+  const [replyingToReview, setReplyingToReview] = useState<number | null>(null);
   const idempotencyKey = useRef<string | null>(null);
   const bookingInFlight = useRef(false);
   const confirmationScale = useRef(new Animated.Value(0)).current;
@@ -400,6 +403,30 @@ export default function ListingScreen() {
         },
       ],
     );
+  };
+
+  const submitReviewReply = async (reviewId: number) => {
+    if (!listing) return;
+    const reply = (replyDrafts[reviewId] || '').trim();
+    if (!reply || replyingToReview !== null) return;
+    setReplyingToReview(reviewId);
+    try {
+      await replyToListingReview(listing.id, reviewId, reply);
+      setDetails((current) => current ? {
+        ...current,
+        reviews: current.reviews.map((review) => review.id === reviewId
+          ? { ...review, hostReply: reply }
+          : review),
+      } : current);
+      setReplyDrafts((current) => ({ ...current, [reviewId]: '' }));
+    } catch (requestError: unknown) {
+      Alert.alert(
+        'Response not published',
+        requestError instanceof Error ? requestError.message : 'Please try again.',
+      );
+    } finally {
+      setReplyingToReview(null);
+    }
   };
 
   return (
@@ -921,6 +948,29 @@ export default function ListingScreen() {
                     <View style={styles.reviewReply}>
                       <Text style={styles.reviewer}>Host response</Text>
                       <Text style={styles.bodyText}>{review.hostReply}</Text>
+                    </View>
+                  ) : null}
+                  {listing.canRespondToReviews && !review.hostReply ? (
+                    <View style={styles.replyForm}>
+                      <TextInput
+                        accessibilityLabel="Response to property review"
+                        maxLength={2000}
+                        multiline
+                        onChangeText={(value) => setReplyDrafts((current) => ({ ...current, [review.id]: value }))}
+                        placeholder="Write a respectful response"
+                        placeholderTextColor="#68796f"
+                        style={styles.replyInput}
+                        value={replyDrafts[review.id] || ''}
+                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={replyingToReview !== null}
+                        onPress={() => void submitReviewReply(review.id)}
+                        style={[styles.reportButton, replyingToReview !== null && styles.disabled]}>
+                        <Text style={styles.reportText}>
+                          {replyingToReview === review.id ? 'Publishing…' : 'Publish response'}
+                        </Text>
+                      </Pressable>
                     </View>
                   ) : null}
                   {user ? (
@@ -1564,6 +1614,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#eef5ef',
     gap: 4,
   },
+  replyForm: { marginTop: 8, gap: 6 },
+  replyInput: {
+    minHeight: 72,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#dce8df',
+    borderRadius: 9,
+    color: '#173222',
+    textAlignVertical: 'top',
+  },
+  disabled: { opacity: 0.6 },
   reportButton: {
     alignSelf: 'flex-start',
     marginTop: 8,
